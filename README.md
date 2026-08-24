@@ -51,11 +51,11 @@ EngineAgent 将自然语言任务编排、本地代理模型和工程求解软�
 
 ### 2.1 准备 Python 环境
 
-项目要求 Python `>=3.11,<3.12`。本仓库开发与测试统一使用 conda 环境 `engine-agent`：
+项目要求 Python `>=3.11,<3.12`。本仓库开发与测试统一使用历史 conda 环境名 `turbo-agent`；项目与发行包仍名为 EngineAgent 和 `engine-agent`：
 
 ```powershell
-conda create -n engine-agent python=3.11 -y
-conda activate engine-agent
+conda create -n turbo-agent python=3.11 -y
+conda activate turbo-agent
 python --version
 python -m pip install --upgrade pip
 ```
@@ -108,7 +108,7 @@ OPENAI_MODEL_NAME=your_model_name
 ### 2.3 启动主 Web 应用
 
 ```powershell
-conda activate engine-agent
+conda activate turbo-agent
 engine-agent-web
 ```
 
@@ -528,7 +528,7 @@ var/assets/compressor/
 只读盘点当前机器：
 
 ```powershell
-conda activate engine-agent
+conda activate turbo-agent
 python scripts/validate_external.py inspect
 ```
 
@@ -539,7 +539,7 @@ python scripts/validate_external.py inspect
 Viewer 用于按目录型 Artifact ID 打开已登记的 CFD 或结构结果。它不接受浏览器提交的本机目录或服务器绝对路径：
 
 ```powershell
-conda activate engine-agent
+conda activate turbo-agent
 engine-agent-viewer --artifact-id a_<16hex> --host 127.0.0.1 --port 9000
 ```
 
@@ -577,10 +577,10 @@ engine-agent-storage prune --apply
 
 ### 10.1 日常本地套件
 
-在 `engine-agent` 环境中执行：
+在 `turbo-agent` 环境中执行：
 
 ```powershell
-conda activate engine-agent
+conda activate turbo-agent
 python -m pytest -q --ignore=tests/external
 ```
 
@@ -719,12 +719,12 @@ CFX 停止入口只保留在主工作区。系统先调用 `cfx5stop`（命令�
 
 ### 安装时报 Python 版本不兼容
 
-项目只支持 Python 3.11，不支持系统 Python 3.10/3.12/3.13。先执行 `conda activate engine-agent`，再确认 `python --version` 与 `python -m pip --version` 指向同一环境。
+项目只支持 Python 3.11，不支持系统 Python 3.10/3.12/3.13。先执行 `conda activate turbo-agent`，再确认 `python --version` 与 `python -m pip --version` 指向同一环境。
 
 ### `engine-agent-web` 无法识别
 
 ```powershell
-conda activate engine-agent
+conda activate turbo-agent
 python -m pip show engine-agent
 python -m pip install -e ".[dev,visualization]"
 ```
