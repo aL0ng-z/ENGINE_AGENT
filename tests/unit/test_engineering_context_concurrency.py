@@ -3,13 +3,13 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from turbo_agent.engineering.compressor.component import build_compressor_runtime
-from turbo_agent.engineering.compressor.context import (
+from engine_agent.engineering.compressor.component import build_compressor_runtime
+from engine_agent.engineering.compressor.context import (
     current_compressor_runtime,
     current_engineering_context,
 )
-from turbo_agent.platform import RuntimePaths, Settings
-from turbo_agent.tooling import ExecutionContext
+from engine_agent.platform import RuntimePaths, Settings
+from engine_agent.tooling import ExecutionContext
 
 
 def test_request_scoped_paths_do_not_mutate_shared_runtime(tmp_path: Path) -> None:
@@ -54,7 +54,7 @@ def test_characteristic_search_threads_inherit_bound_runtime(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from turbo_agent.engineering.compressor.characteristic import step_windows
+    from engine_agent.engineering.compressor.characteristic import step_windows
 
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
     runtime = build_compressor_runtime(settings, RuntimePaths.from_settings(settings))
@@ -120,9 +120,9 @@ def test_multi_scheme_visualization_workers_bind_explicit_runtime(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from turbo_agent.engineering.compressor.geometry import plot
-    from turbo_agent.engineering.compressor.geometry import step as geometry_step
-    from turbo_agent.engineering.compressor.visualization import service
+    from engine_agent.engineering.compressor.geometry import plot
+    from engine_agent.engineering.compressor.geometry import step as geometry_step
+    from engine_agent.engineering.compressor.visualization import service
 
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
     runtime = build_compressor_runtime(settings, RuntimePaths.from_settings(settings))
@@ -183,8 +183,8 @@ def test_versioned_visualization_streams_pathless_counts_and_identified_images(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from turbo_agent.engineering.compressor.geometry import step as geometry_step
-    from turbo_agent.engineering.compressor.visualization import service
+    from engine_agent.engineering.compressor.geometry import step as geometry_step
+    from engine_agent.engineering.compressor.visualization import service
 
     class Progress:
         def __init__(self) -> None:

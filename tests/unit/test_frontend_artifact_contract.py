@@ -1,9 +1,9 @@
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-APP_ASSETS = PROJECT_ROOT / "src" / "turbo_agent" / "web" / "static" / "js" / "app"
+APP_ASSETS = PROJECT_ROOT / "src" / "engine_agent" / "web" / "static" / "js" / "app"
 INDEX_TEMPLATE = (
-    PROJECT_ROOT / "src" / "turbo_agent" / "web" / "templates" / "index_multi_agent.html"
+    PROJECT_ROOT / "src" / "engine_agent" / "web" / "templates" / "index_multi_agent.html"
 )
 
 

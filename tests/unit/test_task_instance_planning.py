@@ -5,7 +5,7 @@ import json
 from langchain_core.messages import AIMessage
 import pytest
 
-from turbo_agent.agents.compressor import planning
+from engine_agent.agents.compressor import planning
 
 
 class BadLLM:

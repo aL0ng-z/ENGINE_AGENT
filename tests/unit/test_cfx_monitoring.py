@@ -6,17 +6,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from turbo_agent.engineering.compressor.cfd import monitoring as monitoring_module
-from turbo_agent.engineering.compressor.cfd.monitoring import (
+from engine_agent.engineering.compressor.cfd import monitoring as monitoring_module
+from engine_agent.engineering.compressor.cfd.monitoring import (
     CfxPipelineMonitor,
     MonitorGroupKey,
     publish_convergence_artifact_reference,
 )
-from turbo_agent.engineering.compressor.characteristic.monitoring import (
+from engine_agent.engineering.compressor.characteristic.monitoring import (
     CharacteristicMonitorBridge,
 )
-from turbo_agent.platform import Settings
-from turbo_agent.web import cfd_monitor_launcher
+from engine_agent.platform import Settings
+from engine_agent.web import cfd_monitor_launcher
 
 
 def _iteration(number: int, equation: str = "U-Mom") -> str:
@@ -255,7 +255,7 @@ def test_hub_reuses_group_and_reap_is_atomic_with_reacquire(monkeypatch, tmp_pat
         fake_launch,
     )
     settings = Settings.from_env(
-        {"TURBO_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": "1"},
+        {"ENGINE_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": "1"},
         project_root=tmp_path,
         warn_legacy=False,
     )
@@ -310,7 +310,7 @@ def test_hub_snapshot_activity_extends_idle_lifetime(monkeypatch, tmp_path):
         fake_launch,
     )
     settings = Settings.from_env(
-        {"TURBO_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": "1"},
+        {"ENGINE_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": "1"},
         project_root=tmp_path,
         warn_legacy=False,
     )

@@ -3,8 +3,8 @@ from __future__ import annotations
 from pydantic import BaseModel
 import pytest
 
-from turbo_agent.tooling import TaskResult, TaskStatus, ToolSpec
-from turbo_agent.tooling.mcp import register_specs_with_mcp
+from engine_agent.tooling import TaskResult, TaskStatus, ToolSpec
+from engine_agent.tooling.mcp import register_specs_with_mcp
 
 
 class _Input(BaseModel):

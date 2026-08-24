@@ -54,7 +54,7 @@ def sweep_module(monkeypatch):
     openai_module.ChatOpenAI = type("ChatOpenAI", (), {})
     monkeypatch.setitem(sys.modules, "langchain_openai", openai_module)
 
-    config_module = types.ModuleType("turbo_agent.agents.state")
+    config_module = types.ModuleType("engine_agent.agents.state")
     config_module.MultiAgentState = dict
     config_module.AgentNames = type(
         "AgentNames",
@@ -99,7 +99,7 @@ def sweep_module(monkeypatch):
         )
 
     config_module.log_collaboration = log_collaboration
-    monkeypatch.setitem(sys.modules, "turbo_agent.agents.state", config_module)
+    monkeypatch.setitem(sys.modules, "engine_agent.agents.state", config_module)
 
     evaluation_tool = _Tool()
     tools_module = types.SimpleNamespace()
@@ -117,15 +117,15 @@ def sweep_module(monkeypatch):
     tools_module.set_optimization_token_usage_callback = lambda callback: None
 
     memory = _Memory()
-    memory_module = types.ModuleType("turbo_agent.agents.session")
-    agents_root = Path(__file__).resolve().parents[1] / "src" / "turbo_agent" / "agents"
+    memory_module = types.ModuleType("engine_agent.agents.session")
+    agents_root = Path(__file__).resolve().parents[1] / "src" / "engine_agent" / "agents"
     memory_module.__path__ = [str(agents_root / "session")]
     memory_module.get_memory = lambda: memory
     memory_module.reset_memory = lambda: None
     memory_module.validate_session_id = lambda value: value
-    monkeypatch.setitem(sys.modules, "turbo_agent.agents.session", memory_module)
+    monkeypatch.setitem(sys.modules, "engine_agent.agents.session", memory_module)
 
-    i18n_module = types.ModuleType("turbo_agent.agents.compressor.prompts")
+    i18n_module = types.ModuleType("engine_agent.agents.compressor.prompts")
     i18n_module.get_msg = lambda key, lang="zh", **kwargs: key.format(**kwargs)
     i18n_module.get_lang_from_state = lambda state: state.get("language", "zh")
     i18n_module.get_metric_name = lambda metric, lang="zh": metric
@@ -133,29 +133,29 @@ def sweep_module(monkeypatch):
     i18n_module.get_chat_system_prompt = lambda lang="zh": ""
     monkeypatch.setitem(
         sys.modules,
-        "turbo_agent.agents.compressor.prompts",
+        "engine_agent.agents.compressor.prompts",
         i18n_module,
     )
 
     module_names = (
-        "turbo_agent.agents.shared.callbacks",
-        "turbo_agent.agents.tool_execution",
-        "turbo_agent.agents.compressor.planning",
-        "turbo_agent.agents.compressor",
-        "turbo_agent.agents.compressor.design",
-        "turbo_agent.tooling.langchain",
+        "engine_agent.agents.shared.callbacks",
+        "engine_agent.agents.tool_execution",
+        "engine_agent.agents.compressor.planning",
+        "engine_agent.agents.compressor",
+        "engine_agent.agents.compressor.design",
+        "engine_agent.tooling.langchain",
     )
     for module_name in module_names:
         sys.modules.pop(module_name, None)
-    compressor_package = types.ModuleType("turbo_agent.agents.compressor")
+    compressor_package = types.ModuleType("engine_agent.agents.compressor")
     compressor_package.__path__ = [str(agents_root / "compressor")]
     monkeypatch.setitem(
         sys.modules,
-        "turbo_agent.agents.compressor",
+        "engine_agent.agents.compressor",
         compressor_package,
     )
-    module = importlib.import_module("turbo_agent.agents.compressor.design")
-    callbacks = importlib.import_module("turbo_agent.agents.shared.callbacks")
+    module = importlib.import_module("engine_agent.agents.compressor.design")
+    callbacks = importlib.import_module("engine_agent.agents.shared.callbacks")
     monkeypatch.setattr(
         module,
         "invoke_registered_tool",
@@ -168,9 +168,9 @@ def sweep_module(monkeypatch):
     for module_name in module_names:
         sys.modules.pop(module_name, None)
     parent_modules = (
-        ("turbo_agent.agents.shared", "callbacks", callbacks),
-        ("turbo_agent.agents", "session", memory_module),
-        ("turbo_agent.agents", "compressor", compressor_package),
+        ("engine_agent.agents.shared", "callbacks", callbacks),
+        ("engine_agent.agents", "session", memory_module),
+        ("engine_agent.agents", "compressor", compressor_package),
     )
     for parent_name, attribute, injected_module in parent_modules:
         parent = sys.modules.get(parent_name)

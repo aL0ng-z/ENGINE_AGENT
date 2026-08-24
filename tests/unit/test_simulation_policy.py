@@ -1,7 +1,7 @@
 import pytest
 
-from turbo_agent.agents.compressor import simulation
-from turbo_agent.engineering.compressor.contracts.simulation import (
+from engine_agent.agents.compressor import simulation
+from engine_agent.engineering.compressor.contracts.simulation import (
     CFD_STAGES,
     STRUCTURAL_STAGES,
     SimulationTargetError,

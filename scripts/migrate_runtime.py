@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manifest-driven TurboAgent 0.2 runtime and asset migration.
+"""Manifest-driven EngineAgent 0.2 runtime and asset migration.
 
 The public CLI exposes explicit ``plan``, ``copy``, ``verify``, ``cutover``,
 ``quarantine``, ``rollback`` and ``purge`` stages.  The immutable plan hashes
@@ -1885,18 +1885,18 @@ def run_cutover(
     environment = dict(os.environ)
     environment.update(
         {
-            "TURBO_AGENT_DATA_DIR": str(root / "var" / "runtime"),
-            "TURBO_AGENT_ASSET_DIR": str(root / "var" / "assets"),
-            "TURBO_AGENT_MODEL_DIR": str(root / "var" / "assets" / "compressor" / "models"),
-            "TURBO_AGENT_GEOMETRY_ASSET_DIR": str(
+            "ENGINE_AGENT_DATA_DIR": str(root / "var" / "runtime"),
+            "ENGINE_AGENT_ASSET_DIR": str(root / "var" / "assets"),
+            "ENGINE_AGENT_MODEL_DIR": str(root / "var" / "assets" / "compressor" / "models"),
+            "ENGINE_AGENT_GEOMETRY_ASSET_DIR": str(
                 root / "var" / "assets" / "compressor" / "geometry"
             ),
-            "TURBO_AGENT_CFX_SEED_DIR": str(root / "var" / "assets" / "compressor" / "cfx"),
-            "TURBO_AGENT_STRUCTURAL_ASSET_DIR": str(
+            "ENGINE_AGENT_CFX_SEED_DIR": str(root / "var" / "assets" / "compressor" / "cfx"),
+            "ENGINE_AGENT_STRUCTURAL_ASSET_DIR": str(
                 root / "var" / "assets" / "compressor" / "structural"
             ),
-            "TURBO_AGENT_ALLOW_LEGACY_PATHS": "0",
-            "TURBO_AGENT_DISABLE_LEGACY_FALLBACK": "1",
+            "ENGINE_AGENT_ALLOW_LEGACY_PATHS": "0",
+            "ENGINE_AGENT_DISABLE_LEGACY_FALLBACK": "1",
         }
     )
     execute = subprocess.run if runner is None else runner
@@ -1931,13 +1931,13 @@ def run_cutover(
         "environment": {
             name: environment[name]
             for name in (
-                "TURBO_AGENT_ASSET_DIR",
-                "TURBO_AGENT_CFX_SEED_DIR",
-                "TURBO_AGENT_DATA_DIR",
-                "TURBO_AGENT_DISABLE_LEGACY_FALLBACK",
-                "TURBO_AGENT_GEOMETRY_ASSET_DIR",
-                "TURBO_AGENT_MODEL_DIR",
-                "TURBO_AGENT_STRUCTURAL_ASSET_DIR",
+                "ENGINE_AGENT_ASSET_DIR",
+                "ENGINE_AGENT_CFX_SEED_DIR",
+                "ENGINE_AGENT_DATA_DIR",
+                "ENGINE_AGENT_DISABLE_LEGACY_FALLBACK",
+                "ENGINE_AGENT_GEOMETRY_ASSET_DIR",
+                "ENGINE_AGENT_MODEL_DIR",
+                "ENGINE_AGENT_STRUCTURAL_ASSET_DIR",
             )
         },
         "returncode": int(result.returncode),
@@ -2350,7 +2350,7 @@ def purge_pipeline(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Manifest-driven TurboAgent 0.2 project-local data migration"
+        description="Manifest-driven EngineAgent 0.2 project-local data migration"
     )
     commands = parser.add_subparsers(dest="command_name", required=True)
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from turbo_agent.agents.pending_actions import (
+from engine_agent.agents.pending_actions import (
     classify_cfd_acceptance_reply,
     classify_pending_reply,
     format_pending_confirmation,

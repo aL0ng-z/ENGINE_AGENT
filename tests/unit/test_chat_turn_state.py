@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from turbo_agent.web.blueprints.chat import (
+from engine_agent.web.blueprints.chat import (
     _accepted_state,
     _initial_state,
     _log_assistant_response_persisted,
@@ -102,8 +102,8 @@ def test_persisted_log_is_structured_and_bounded(capsys) -> None:
     )
 
     line = capsys.readouterr().out.strip()
-    assert line.startswith("[TurboAgentEvent] ")
-    payload = json.loads(line.removeprefix("[TurboAgentEvent] "))
+    assert line.startswith("[EngineAgentEvent] ")
+    payload = json.loads(line.removeprefix("[EngineAgentEvent] "))
     assert payload["event"] == "assistant_response_persisted"
     assert payload["persisted"] is True
     assert len(payload["preview"]) <= 160

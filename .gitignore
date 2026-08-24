@@ -45,7 +45,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# TurboAgent 0.2 local runtime data, machine assets, migration evidence,
+# EngineAgent 0.2 local runtime data, machine assets, migration evidence,
 # quarantine, temporary verification environments, and release artifacts.
 /var/
 

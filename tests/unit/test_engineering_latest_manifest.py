@@ -1,19 +1,19 @@
 from pathlib import Path
 import json
 
-from turbo_agent.agents.session.repository import SqliteSessionRepository
-from turbo_agent.engineering.compressor.component import build_compressor_runtime
-from turbo_agent.engineering.compressor.geometry.status import find_latest_result_version
-from turbo_agent.engineering.compressor.cfd.service import cfd_status_check_tool
-from turbo_agent.engineering.compressor.paths import VersionedPaths
-from turbo_agent.platform import RuntimePaths, Settings
-from turbo_agent.platform.run_manager import RunManager
-from turbo_agent.tooling import ExecutionContext
+from engine_agent.agents.session.repository import SqliteSessionRepository
+from engine_agent.engineering.compressor.component import build_compressor_runtime
+from engine_agent.engineering.compressor.geometry.status import find_latest_result_version
+from engine_agent.engineering.compressor.cfd.service import cfd_status_check_tool
+from engine_agent.engineering.compressor.paths import VersionedPaths
+from engine_agent.platform import RuntimePaths, Settings
+from engine_agent.platform.run_manager import RunManager
+from engine_agent.tooling import ExecutionContext
 
 
 def _stack(tmp_path):
     settings = Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": "runtime"},
+        {"ENGINE_AGENT_DATA_DIR": "runtime"},
         project_root=tmp_path,
         warn_legacy=False,
     )

@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WEB_ROOT = PROJECT_ROOT / "src" / "turbo_agent" / "web"
+WEB_ROOT = PROJECT_ROOT / "src" / "engine_agent" / "web"
 NODE = shutil.which("node")
 
 

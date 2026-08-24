@@ -7,21 +7,21 @@ from types import SimpleNamespace
 import pytest
 from pydantic import BaseModel
 
-from turbo_agent.agents.session import ConversationMemory
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.component import _runtime_bound_spec
-from turbo_agent.engineering.compressor.characteristic.command_log import (
+from engine_agent.agents.session import ConversationMemory
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.component import _runtime_bound_spec
+from engine_agent.engineering.compressor.characteristic.command_log import (
     record_characteristic_command,
 )
-from turbo_agent.platform import Settings
-from turbo_agent.tooling import (
+from engine_agent.platform import Settings
+from engine_agent.tooling import (
     ExecutionCancelled,
     TaskResult,
     TaskStatus,
     ToolSpec,
 )
-from turbo_agent.web.services import WebServices
-from turbo_agent.web.services.artifacts import ArtifactService
+from engine_agent.web.services import WebServices
+from engine_agent.web.services.artifacts import ArtifactService
 
 
 class _Input(BaseModel):
@@ -468,7 +468,7 @@ def test_publication_failure_keeps_recoverable_presentation_without_ready_artifa
     tmp_path,
     monkeypatch,
 ):
-    from turbo_agent.platform.maintenance import StorageMaintenance, StorageSafetyError
+    from engine_agent.platform.maintenance import StorageMaintenance, StorageSafetyError
 
     container, context, progress = _container_and_context(
         tmp_path,
@@ -730,11 +730,11 @@ def test_production_cfd_preflight_reports_all_missing_executables_without_a_run(
     assert result.data["status"] == "error"
     assert result.data["code"] == "external_prerequisite_missing"
     assert result.data["missing_configuration"] == [
-        "TURBO_AGENT_NUMECA_EXE",
-        "TURBO_AGENT_CFX_PRE_EXE",
-        "TURBO_AGENT_CFX_SOLVE_EXE",
-        "TURBO_AGENT_CFX_POST_EXE",
-        "TURBO_AGENT_CFX_STOP_EXE",
+        "ENGINE_AGENT_NUMECA_EXE",
+        "ENGINE_AGENT_CFX_PRE_EXE",
+        "ENGINE_AGENT_CFX_SOLVE_EXE",
+        "ENGINE_AGENT_CFX_POST_EXE",
+        "ENGINE_AGENT_CFX_STOP_EXE",
     ]
     assert container.session_repository.list_runs(session_id="session_cfd_preflight") == []
 
@@ -1001,7 +1001,7 @@ def test_versioned_design_operation_registers_directory_and_key_file(tmp_path):
 
 
 def _production_design_batch_handler(task_id: str, scheme_count: int = 5):
-    from turbo_agent.engineering.compressor.geometry.step import (
+    from engine_agent.engineering.compressor.geometry.step import (
         save_versioned_scheme_csv,
     )
 
@@ -1134,7 +1134,7 @@ def test_production_top5_design_batch_publishes_one_identity_and_five_versions(t
 def test_design_batch_registration_failure_rolls_back_all_schemes_then_retries(
     tmp_path, monkeypatch
 ):
-    from turbo_agent.engineering.compressor import run_lifecycle
+    from engine_agent.engineering.compressor import run_lifecycle
 
     task_id = "task_20260722_072000"
     session_id = "session_design_batch_rollback"
@@ -1266,7 +1266,7 @@ def test_successful_design_batch_rerun_is_idempotent(tmp_path):
 
 
 def test_design_reference_boundary_never_treats_artifact_url_as_a_local_path(tmp_path, monkeypatch):
-    from turbo_agent.engineering.compressor.design import references
+    from engine_agent.engineering.compressor.design import references
 
     task_id = "task_20260722_073000"
     session_id = "session_design_reference_url"
@@ -1311,7 +1311,7 @@ def test_design_reference_boundary_never_treats_artifact_url_as_a_local_path(tmp
 
 
 def test_design_reference_boundary_rejects_an_unregistered_canonical_csv(tmp_path):
-    from turbo_agent.engineering.compressor.design.references import DesignReferenceError
+    from engine_agent.engineering.compressor.design.references import DesignReferenceError
 
     task_id = "task_20260722_073500"
     session_id = "session_design_reference_missing"
@@ -1438,7 +1438,7 @@ def test_design_promotion_rejects_linked_task_ancestor_without_external_writes(
 def test_visualization_batch_operations_use_distinct_run_scoped_engineering_roots(
     tmp_path, monkeypatch
 ):
-    from turbo_agent.engineering.compressor.visualization import service
+    from engine_agent.engineering.compressor.visualization import service
 
     container, first_context, _progress = _container_and_context(
         tmp_path, session_id="session_batch_1", turn_id="turn_batch_1"
@@ -1496,7 +1496,7 @@ def test_visualization_batch_operations_use_distinct_run_scoped_engineering_root
 
 
 def test_failed_design_removes_only_claimed_version_and_retry_can_publish(tmp_path):
-    from turbo_agent.engineering.compressor.context import current_compressor_runtime
+    from engine_agent.engineering.compressor.context import current_compressor_runtime
 
     task_id = "task_20260721_230000"
     container, _context, _progress = _container_and_context(
@@ -1579,7 +1579,7 @@ def test_failed_design_removes_only_claimed_version_and_retry_can_publish(tmp_pa
 def test_engineering_writers_publish_under_run_result(
     tmp_path, tool_name, expected_kind, relative_output
 ):
-    from turbo_agent.engineering.compressor.context import current_compressor_runtime
+    from engine_agent.engineering.compressor.context import current_compressor_runtime
 
     task_id = "task_20260721_235000"
     container, _context, _progress = _container_and_context(
@@ -1654,9 +1654,9 @@ def test_official_direct_invocation_auto_persists_session_turn_and_run(tmp_path)
 
 
 def test_writing_tool_without_manager_is_fail_closed_unless_explicitly_compatible(tmp_path):
-    from turbo_agent.engineering.compressor.component import build_compressor_runtime
-    from turbo_agent.platform import RuntimePaths
-    from turbo_agent.tooling import ExecutionContext
+    from engine_agent.engineering.compressor.component import build_compressor_runtime
+    from engine_agent.platform import RuntimePaths
+    from engine_agent.tooling import ExecutionContext
 
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
     runtime = build_compressor_runtime(settings, RuntimePaths.from_settings(settings))
@@ -1687,7 +1687,7 @@ def test_writing_tool_without_manager_is_fail_closed_unless_explicitly_compatibl
 def test_design_publication_failure_leaves_no_final_version_and_retry_succeeds(
     tmp_path, monkeypatch
 ):
-    from turbo_agent.platform.maintenance import StorageMaintenance
+    from engine_agent.platform.maintenance import StorageMaintenance
 
     task_id = "task_20260722_030000"
     container, context, progress = _container_and_context(
@@ -1770,8 +1770,8 @@ def test_design_publication_failure_leaves_no_final_version_and_retry_succeeds(
 
 
 def test_identity_write_followed_by_copy_oserror_rolls_back_immediately(tmp_path, monkeypatch):
-    from turbo_agent.engineering.compressor import run_lifecycle
-    from turbo_agent.platform.maintenance import StorageMaintenance
+    from engine_agent.engineering.compressor import run_lifecycle
+    from engine_agent.platform.maintenance import StorageMaintenance
 
     task_id = "task_20260722_035000"
     container, context, _progress = _container_and_context(
@@ -1812,7 +1812,7 @@ def test_identity_write_followed_by_copy_oserror_rolls_back_immediately(tmp_path
 
 
 def test_successful_design_version_is_never_overwritten_by_rerun(tmp_path):
-    from turbo_agent.engineering.compressor.paths import DesignVersionConflictError
+    from engine_agent.engineering.compressor.paths import DesignVersionConflictError
 
     task_id = "task_20260722_040000"
     container, context, _progress = _container_and_context(
@@ -1853,7 +1853,7 @@ def test_successful_design_version_is_never_overwritten_by_rerun(tmp_path):
 
 
 def test_reconcile_cleans_hard_crash_design_promotion_window(tmp_path, monkeypatch):
-    from turbo_agent.platform.maintenance import StorageMaintenance
+    from engine_agent.platform.maintenance import StorageMaintenance
 
     task_id = "task_20260722_050000"
     container, context, _progress = _container_and_context(
@@ -1922,8 +1922,8 @@ def test_reconcile_cleans_hard_crash_design_promotion_window(tmp_path, monkeypat
 
 
 def test_reconcile_cleans_identity_write_before_version_rename(tmp_path, monkeypatch):
-    from turbo_agent.engineering.compressor import run_lifecycle
-    from turbo_agent.platform.maintenance import StorageMaintenance
+    from engine_agent.engineering.compressor import run_lifecycle
+    from engine_agent.platform.maintenance import StorageMaintenance
 
     task_id = "task_20260722_060000"
     container, context, _progress = _container_and_context(

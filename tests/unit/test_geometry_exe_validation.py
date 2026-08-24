@@ -5,10 +5,10 @@ import platform
 from pandas.errors import EmptyDataError
 import pytest
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.geometry import atomic as geometry
-from turbo_agent.engineering.compressor.geometry import step as geometry_steps
-from turbo_agent.platform import CommandResult, Settings
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.geometry import atomic as geometry
+from engine_agent.engineering.compressor.geometry import step as geometry_steps
+from engine_agent.platform import CommandResult, Settings
 
 
 @pytest.fixture(autouse=True)

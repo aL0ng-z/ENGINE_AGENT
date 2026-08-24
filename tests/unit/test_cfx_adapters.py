@@ -9,19 +9,19 @@ from types import SimpleNamespace
 import h5py
 import pytest
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.cfd import atomic_pre as mesh_pre
-from turbo_agent.engineering.compressor.cfd import atomic_solve as solve_module
-from turbo_agent.engineering.compressor.cfd import atomic_stop
-from turbo_agent.engineering.compressor.cfd import (
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.cfd import atomic_pre as mesh_pre
+from engine_agent.engineering.compressor.cfd import atomic_solve as solve_module
+from engine_agent.engineering.compressor.cfd import atomic_stop
+from engine_agent.engineering.compressor.cfd import (
     shutdown as shutdown_module,
     step_batch,
     step_mesh,
     step_solve,
     step_support,
 )
-from turbo_agent.engineering.compressor.cfd.atomic_numeca import render_autogrid_script
-from turbo_agent.platform import Settings
+from engine_agent.engineering.compressor.cfd.atomic_numeca import render_autogrid_script
+from engine_agent.platform import Settings
 
 
 def _result(*, succeeded=True, returncode=0, **overrides):
@@ -48,7 +48,7 @@ def _write_minimal_cgns(path: Path) -> None:
 def _container(tmp_path):
     return create_application_container(
         Settings.from_env(
-            {"TURBO_AGENT_DATA_DIR": "runtime"},
+            {"ENGINE_AGENT_DATA_DIR": "runtime"},
             project_root=tmp_path,
             warn_legacy=False,
         ),
@@ -613,9 +613,9 @@ def test_main_mesh_pre_file_contains_final_solver_settings(monkeypatch, tmp_path
     container = create_application_container(
         Settings.from_env(
             {
-                "TURBO_AGENT_DATA_DIR": "runtime",
-                "TURBO_AGENT_CFX_MAX_ITERATIONS": "417",
-                "TURBO_AGENT_CFX_TURBULENCE_MODEL": "SST",
+                "ENGINE_AGENT_DATA_DIR": "runtime",
+                "ENGINE_AGENT_CFX_MAX_ITERATIONS": "417",
+                "ENGINE_AGENT_CFX_TURBULENCE_MODEL": "SST",
             },
             project_root=tmp_path,
             warn_legacy=False,
@@ -1195,8 +1195,8 @@ def test_main_solve_assesses_convergence_even_when_dashboard_is_disabled(
     container = create_application_container(
         Settings.from_env(
             {
-                "TURBO_AGENT_DATA_DIR": "runtime",
-                "TURBO_AGENT_CFX_CONVERGENCE_GATE": "true",
+                "ENGINE_AGENT_DATA_DIR": "runtime",
+                "ENGINE_AGENT_CFX_CONVERGENCE_GATE": "true",
             },
             project_root=tmp_path,
             warn_legacy=False,

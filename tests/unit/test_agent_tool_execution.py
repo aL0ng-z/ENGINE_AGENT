@@ -8,22 +8,22 @@ from typing import Any, Mapping
 import pytest
 from pydantic import BaseModel
 
-from turbo_agent.agents.tool_execution import (
+from engine_agent.agents.tool_execution import (
     bind_tool_execution,
     current_tool_execution,
     invoke_registered_tool,
     new_execution_task_id,
 )
-from turbo_agent.engineering.compressor.contracts import TASK_ID_PATTERN
-from turbo_agent.tooling import (
+from engine_agent.engineering.compressor.contracts import TASK_ID_PATTERN
+from engine_agent.tooling import (
     CancellationToken,
     ExecutionCancelled,
     ExecutionContext,
     TaskResult,
     TaskStatus,
 )
-from turbo_agent.tooling.contracts import ToolSpec
-from turbo_agent.tooling.registry import ToolRegistry
+from engine_agent.tooling.contracts import ToolSpec
+from engine_agent.tooling.registry import ToolRegistry
 
 
 class _Input(BaseModel):
@@ -493,7 +493,7 @@ def test_simulation_parallel_executor_explicitly_propagates_contextvars():
     source = (
         Path(__file__).resolve().parents[2]
         / "src"
-        / "turbo_agent"
+        / "engine_agent"
         / "agents"
         / "compressor"
         / "simulation.py"

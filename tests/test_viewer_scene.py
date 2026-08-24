@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from turbo_agent.viewer.scene import (
+from engine_agent.viewer.scene import (
     add_scalar_meshes,
     export_scene_html,
     repeat_rotated_mesh,

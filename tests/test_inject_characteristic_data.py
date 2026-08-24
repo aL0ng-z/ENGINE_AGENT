@@ -130,7 +130,7 @@ class InjectCharacteristicDataTests(unittest.TestCase):
         )
         (scheme_dir / self.csv_path.name).write_text(CSV_CONTENT, encoding="utf-8")
 
-        with patch.dict("os.environ", {"TURBO_AGENT_DATA_DIR": str(data_root)}, clear=False):
+        with patch.dict("os.environ", {"ENGINE_AGENT_DATA_DIR": str(data_root)}, clear=False):
             summary = injector.inject_characteristic_data(
                 project_root=self.project_root,
                 session_path=session_path,

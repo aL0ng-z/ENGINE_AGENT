@@ -29,7 +29,7 @@
       "role": "cache"
     }
   ],
-  "contract": "turbo-agent-0.3-manifest-artifact-urls",
+  "contract": "engine-agent-0.3-manifest-artifact-urls",
   "invalid_cases": [
     "/api/artifacts/not-an-artifact",
     "/api/artifacts/a_%2e%2e%2fescape"

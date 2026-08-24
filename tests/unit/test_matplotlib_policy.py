@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from turbo_agent.engineering.compressor.characteristic.artifacts import (
+from engine_agent.engineering.compressor.characteristic.artifacts import (
     plot_characteristics,
 )
 
@@ -15,12 +15,12 @@ def test_plotting_import_orders_always_select_agg():
     project_root = Path(__file__).resolve().parents[2]
     module_orders = (
         (
-            "turbo_agent.engineering.compressor.geometry.plot",
-            "turbo_agent.engineering.compressor.visualization.service",
+            "engine_agent.engineering.compressor.geometry.plot",
+            "engine_agent.engineering.compressor.visualization.service",
         ),
         (
-            "turbo_agent.engineering.compressor.visualization.service",
-            "turbo_agent.engineering.compressor.geometry.plot",
+            "engine_agent.engineering.compressor.visualization.service",
+            "engine_agent.engineering.compressor.geometry.plot",
         ),
     )
     for first, second in module_orders:

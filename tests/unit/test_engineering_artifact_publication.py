@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from turbo_agent.engineering.compressor.component import build_compressor_runtime
-from turbo_agent.engineering.compressor.visualization.tool import build_tool_spec
-from turbo_agent.platform import RuntimePaths, Settings
-from turbo_agent.tooling import ExecutionContext, TaskStatus
+from engine_agent.engineering.compressor.component import build_compressor_runtime
+from engine_agent.engineering.compressor.visualization.tool import build_tool_spec
+from engine_agent.platform import RuntimePaths, Settings
+from engine_agent.tooling import ExecutionContext, TaskStatus
 
 
 class _RecordingArtifactStore:

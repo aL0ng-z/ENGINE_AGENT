@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from turbo_agent.platform import Settings
-from turbo_agent.web.cfd_monitor_launcher import build_packaged_cfd_monitor_launcher
+from engine_agent.platform import Settings
+from engine_agent.web.cfd_monitor_launcher import build_packaged_cfd_monitor_launcher
 
 
 def test_built_monitor_launcher_binds_settings_and_controller(monkeypatch, tmp_path):
-    from turbo_agent.web import cfd_monitor
+    from engine_agent.web import cfd_monitor
 
     calls = []
 

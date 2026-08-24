@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from turbo_agent.engineering.compressor.cfd import control, service
+from engine_agent.engineering.compressor.cfd import control, service
 
 
 @pytest.mark.parametrize(

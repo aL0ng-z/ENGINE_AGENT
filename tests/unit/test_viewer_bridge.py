@@ -1,19 +1,19 @@
 from __future__ import annotations
 
-from turbo_agent.platform import RuntimePaths, Settings
-from turbo_agent.viewer.launcher import build_packaged_viewer_launcher
+from engine_agent.platform import RuntimePaths, Settings
+from engine_agent.viewer.launcher import build_packaged_viewer_launcher
 
 
 def _settings(tmp_path, component: str) -> Settings:
     return Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": str(tmp_path / component)},
+        {"ENGINE_AGENT_DATA_DIR": str(tmp_path / component)},
         project_root=tmp_path,
         warn_legacy=False,
     )
 
 
 def test_built_viewer_launcher_reuses_only_its_own_lazy_runtime(monkeypatch, tmp_path):
-    from turbo_agent.viewer import app as viewer_app
+    from engine_agent.viewer import app as viewer_app
 
     calls = []
 

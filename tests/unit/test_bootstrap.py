@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import pytest
 
-from turbo_agent.bootstrap import ApplicationContainer, create_application_container
-from turbo_agent.engineering.compressor.component import TOOL_NAMES
-from turbo_agent.platform.settings import Settings
+from engine_agent.bootstrap import ApplicationContainer, create_application_container
+from engine_agent.engineering.compressor.component import TOOL_NAMES
+from engine_agent.platform.settings import Settings
 
 
 def _container(tmp_path, label: str = "app") -> ApplicationContainer:
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_DATA_DIR": f"runtime-{label}",
-            "TURBO_AGENT_ASSET_DIR": f"assets-{label}",
+            "ENGINE_AGENT_DATA_DIR": f"runtime-{label}",
+            "ENGINE_AGENT_ASSET_DIR": f"assets-{label}",
         },
         project_root=tmp_path / label,
         warn_legacy=False,
@@ -88,7 +88,7 @@ def test_execution_context_metadata_can_override_default_settings(tmp_path):
 
 
 def test_agent_execution_scope_binds_container_session_registry(tmp_path):
-    from turbo_agent.agents.session import get_default_registry
+    from engine_agent.agents.session import get_default_registry
 
     container = _container(tmp_path)
 
@@ -120,9 +120,9 @@ def test_agent_execution_scope_injects_session_token_reporter(tmp_path):
 
 
 def test_future_components_are_importable_but_not_registered(tmp_path):
-    from turbo_agent.engineering.combustion.component import IMPLEMENTED as combustion
-    from turbo_agent.engineering.performance.component import IMPLEMENTED as performance
-    from turbo_agent.engineering.turbine.component import IMPLEMENTED as turbine
+    from engine_agent.engineering.combustion.component import IMPLEMENTED as combustion
+    from engine_agent.engineering.performance.component import IMPLEMENTED as performance
+    from engine_agent.engineering.turbine.component import IMPLEMENTED as turbine
 
     container = _container(tmp_path)
 
@@ -131,8 +131,8 @@ def test_future_components_are_importable_but_not_registered(tmp_path):
 
 
 def test_bootstrap_can_skip_web_runtime_recovery(tmp_path, monkeypatch):
-    from turbo_agent.agents.session import SqliteSessionRepository
-    from turbo_agent.platform.maintenance import StorageMaintenance
+    from engine_agent.agents.session import SqliteSessionRepository
+    from engine_agent.platform.maintenance import StorageMaintenance
 
     interrupted = []
     reconciled = []

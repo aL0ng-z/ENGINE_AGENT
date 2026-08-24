@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 import torch
 
-from turbo_agent.engineering.compressor.contracts import BLADE_PARAMETER_BOUNDS
-from turbo_agent.engineering.compressor.design import service as design_service
-from turbo_agent.engineering.compressor.evaluation import service as evaluation_service
-from turbo_agent.engineering.compressor.optimization import service as optimization_service
+from engine_agent.engineering.compressor.contracts import BLADE_PARAMETER_BOUNDS
+from engine_agent.engineering.compressor.design import service as design_service
+from engine_agent.engineering.compressor.evaluation import service as evaluation_service
+from engine_agent.engineering.compressor.optimization import service as optimization_service
 
 
 def test_auto_device_order_is_cuda_then_mps_then_cpu(monkeypatch: pytest.MonkeyPatch) -> None:

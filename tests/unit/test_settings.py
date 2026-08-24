@@ -3,15 +3,15 @@ import warnings
 
 import pytest
 
-from turbo_agent.platform.settings import (
+from engine_agent.platform.settings import (
     LegacyEnvironmentVariableWarning,
     Settings,
     SettingsError,
     resolve_environment_value,
 )
-from turbo_agent.platform.paths import RuntimePaths
-from turbo_agent.engineering.compressor.config import CompressorConfig
-from turbo_agent.engineering.compressor.paths import CompressorPaths
+from engine_agent.platform.paths import RuntimePaths
+from engine_agent.engineering.compressor.config import CompressorConfig
+from engine_agent.engineering.compressor.paths import CompressorPaths
 
 
 def test_canonical_environment_variable_has_priority_and_warns_about_legacy():
@@ -48,7 +48,7 @@ def test_legacy_environment_variable_is_supported_with_warning():
 def test_cfx_mondata_setting_supports_canonical_and_legacy_alias(tmp_path):
     canonical = Settings.from_env(
         {
-            "TURBO_AGENT_CFX_MONDATA_EXE": "C:/ANSYS/cfx5mondata.exe",
+            "ENGINE_AGENT_CFX_MONDATA_EXE": "C:/ANSYS/cfx5mondata.exe",
             "CFX_MONDATA_EXE": "D:/legacy/cfx5mondata.exe",
         },
         project_root=tmp_path,
@@ -62,7 +62,7 @@ def test_cfx_mondata_setting_supports_canonical_and_legacy_alias(tmp_path):
 
     assert canonical.cfx_mondata_executable == "C:/ANSYS/cfx5mondata.exe"
     assert (
-        canonical.canonical_environment()["TURBO_AGENT_CFX_MONDATA_EXE"]
+        canonical.canonical_environment()["ENGINE_AGENT_CFX_MONDATA_EXE"]
         == "C:/ANSYS/cfx5mondata.exe"
     )
     assert legacy.cfx_mondata_executable == "D:/legacy/cfx5mondata.exe"
@@ -71,12 +71,12 @@ def test_cfx_mondata_setting_supports_canonical_and_legacy_alias(tmp_path):
 def test_settings_resolve_relative_runtime_and_asset_paths_from_project(tmp_path):
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_DATA_DIR": "runtime-data",
-            "TURBO_AGENT_ASSET_DIR": "asset-data",
-            "TURBO_AGENT_MODEL_DIR": "models",
-            "TURBO_AGENT_GEOMETRY_ASSET_DIR": "geometry-assets",
-            "TURBO_AGENT_CFX_SEED_DIR": "cfx-assets",
-            "TURBO_AGENT_STRUCTURAL_ASSET_DIR": "structural-assets",
+            "ENGINE_AGENT_DATA_DIR": "runtime-data",
+            "ENGINE_AGENT_ASSET_DIR": "asset-data",
+            "ENGINE_AGENT_MODEL_DIR": "models",
+            "ENGINE_AGENT_GEOMETRY_ASSET_DIR": "geometry-assets",
+            "ENGINE_AGENT_CFX_SEED_DIR": "cfx-assets",
+            "ENGINE_AGENT_STRUCTURAL_ASSET_DIR": "structural-assets",
         },
         project_root=tmp_path,
     )
@@ -129,9 +129,9 @@ def test_settings_use_project_local_0_2_layout_by_default(tmp_path):
 def test_generative_design_defaults_can_be_configured_from_environment(tmp_path):
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_DESIGN_TOP_K": "5",
-            "TURBO_AGENT_DESIGN_BATCH_SIZE": "80",
-            "TURBO_AGENT_DESIGN_TIMESTEPS": "120",
+            "ENGINE_AGENT_DESIGN_TOP_K": "5",
+            "ENGINE_AGENT_DESIGN_BATCH_SIZE": "80",
+            "ENGINE_AGENT_DESIGN_TIMESTEPS": "120",
         },
         project_root=tmp_path,
     )
@@ -139,17 +139,17 @@ def test_generative_design_defaults_can_be_configured_from_environment(tmp_path)
     assert settings.design_top_k == 5
     assert settings.design_batch_size == 80
     assert settings.design_timesteps == 120
-    assert settings.canonical_environment()["TURBO_AGENT_DESIGN_TOP_K"] == "5"
-    assert settings.canonical_environment()["TURBO_AGENT_DESIGN_BATCH_SIZE"] == "80"
-    assert settings.canonical_environment()["TURBO_AGENT_DESIGN_TIMESTEPS"] == "120"
+    assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_TOP_K"] == "5"
+    assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_BATCH_SIZE"] == "80"
+    assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_TIMESTEPS"] == "120"
 
 
 def test_simulation_concurrency_can_be_configured_and_exported(tmp_path):
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_CFD_MAX_CONCURRENCY": "3",
-            "TURBO_AGENT_CFX_SOLVE_PARTITIONS": "16",
-            "TURBO_AGENT_STRUCTURAL_MAX_CONCURRENCY": "4",
+            "ENGINE_AGENT_CFD_MAX_CONCURRENCY": "3",
+            "ENGINE_AGENT_CFX_SOLVE_PARTITIONS": "16",
+            "ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY": "4",
         },
         project_root=tmp_path,
     )
@@ -157,16 +157,16 @@ def test_simulation_concurrency_can_be_configured_and_exported(tmp_path):
     assert settings.cfd_max_concurrency == 3
     assert settings.cfx_solve_partitions == 16
     assert settings.structural_max_concurrency == 4
-    assert settings.canonical_environment()["TURBO_AGENT_CFD_MAX_CONCURRENCY"] == "3"
-    assert settings.canonical_environment()["TURBO_AGENT_CFX_SOLVE_PARTITIONS"] == "16"
-    assert settings.canonical_environment()["TURBO_AGENT_STRUCTURAL_MAX_CONCURRENCY"] == "4"
+    assert settings.canonical_environment()["ENGINE_AGENT_CFD_MAX_CONCURRENCY"] == "3"
+    assert settings.canonical_environment()["ENGINE_AGENT_CFX_SOLVE_PARTITIONS"] == "16"
+    assert settings.canonical_environment()["ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY"] == "4"
 
 
 def test_cfx_physics_solver_settings_are_typed_and_exported(tmp_path):
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_CFX_MAX_ITERATIONS": "640",
-            "TURBO_AGENT_CFX_TURBULENCE_MODEL": "k epsilon",
+            "ENGINE_AGENT_CFX_MAX_ITERATIONS": "640",
+            "ENGINE_AGENT_CFX_TURBULENCE_MODEL": "k epsilon",
         },
         project_root=tmp_path,
     )
@@ -174,19 +174,19 @@ def test_cfx_physics_solver_settings_are_typed_and_exported(tmp_path):
     assert settings.cfx_max_iterations == 640
     assert settings.cfx_turbulence_model == "k epsilon"
     canonical = settings.canonical_environment()
-    assert canonical["TURBO_AGENT_CFX_MAX_ITERATIONS"] == "640"
-    assert canonical["TURBO_AGENT_CFX_TURBULENCE_MODEL"] == "k epsilon"
+    assert canonical["ENGINE_AGENT_CFX_MAX_ITERATIONS"] == "640"
+    assert canonical["ENGINE_AGENT_CFX_TURBULENCE_MODEL"] == "k epsilon"
 
 
 def test_cfx_monitor_and_convergence_settings_are_typed_and_exported(tmp_path):
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS": "1500",
-            "TURBO_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": "60",
-            "TURBO_AGENT_CFD_MONITOR_LOG_TAIL_CHARS": "8000",
-            "TURBO_AGENT_CFX_CONVERGENCE_RMS_LIMIT": "5e-5",
-            "TURBO_AGENT_CFX_CONVERGENCE_MAX_LIMIT": "2e-3",
-            "TURBO_AGENT_CFX_CONVERGENCE_GATE": "true",
+            "ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS": "1500",
+            "ENGINE_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": "60",
+            "ENGINE_AGENT_CFD_MONITOR_LOG_TAIL_CHARS": "8000",
+            "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT": "5e-5",
+            "ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT": "2e-3",
+            "ENGINE_AGENT_CFX_CONVERGENCE_GATE": "true",
         },
         project_root=tmp_path,
     )
@@ -198,49 +198,49 @@ def test_cfx_monitor_and_convergence_settings_are_typed_and_exported(tmp_path):
     assert settings.cfx_convergence_max_limit == 2e-3
     assert settings.cfx_convergence_gate is True
     canonical = settings.canonical_environment()
-    assert canonical["TURBO_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS"] == "1500"
-    assert canonical["TURBO_AGENT_CFX_CONVERGENCE_GATE"] == "true"
+    assert canonical["ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS"] == "1500"
+    assert canonical["ENGINE_AGENT_CFX_CONVERGENCE_GATE"] == "true"
 
 
 @pytest.mark.parametrize(
     ("name", "value"),
     [
-        ("TURBO_AGENT_PORT", "not-an-int"),
-        ("TURBO_AGENT_PORT", "70000"),
-        ("TURBO_AGENT_DEBUG", "sometimes"),
-        ("TURBO_AGENT_COMMAND_TIMEOUT_SECONDS", "0"),
-        ("TURBO_AGENT_CFX_SOLVE_TIMEOUT_SECONDS", "not-a-number"),
-        ("TURBO_AGENT_CFX_SOLVE_TIMEOUT_SECONDS", "-1"),
-        ("TURBO_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "0"),
-        ("TURBO_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "0.5"),
-        ("TURBO_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "nan"),
-        ("TURBO_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "inf"),
-        ("TURBO_AGENT_DESIGN_TOP_K", "0"),
-        ("TURBO_AGENT_DESIGN_BATCH_SIZE", "501"),
-        ("TURBO_AGENT_DESIGN_TIMESTEPS", "not-an-int"),
-        ("TURBO_AGENT_CFD_MAX_CONCURRENCY", "0"),
-        ("TURBO_AGENT_CFD_MAX_CONCURRENCY", "-1"),
-        ("TURBO_AGENT_CFD_MAX_CONCURRENCY", "not-an-int"),
-        ("TURBO_AGENT_CFD_MAX_CONCURRENCY", "21"),
-        ("TURBO_AGENT_CFX_SOLVE_PARTITIONS", "0"),
-        ("TURBO_AGENT_CFX_SOLVE_PARTITIONS", "not-an-int"),
-        ("TURBO_AGENT_CFX_SOLVE_PARTITIONS", "257"),
-        ("TURBO_AGENT_CFX_MAX_ITERATIONS", "0"),
-        ("TURBO_AGENT_CFX_MAX_ITERATIONS", "not-an-int"),
-        ("TURBO_AGENT_CFX_MAX_ITERATIONS", "1000001"),
-        ("TURBO_AGENT_CFX_TURBULENCE_MODEL", "SST\nSOLVER CONTROL"),
-        ("TURBO_AGENT_CFX_TURBULENCE_MODEL", "SST#comment"),
-        ("TURBO_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS", "249"),
-        ("TURBO_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS", "0"),
-        ("TURBO_AGENT_CFD_MONITOR_LOG_TAIL_CHARS", "-1"),
-        ("TURBO_AGENT_CFX_CONVERGENCE_RMS_LIMIT", "nan"),
-        ("TURBO_AGENT_CFX_CONVERGENCE_RMS_LIMIT", "0"),
-        ("TURBO_AGENT_CFX_CONVERGENCE_MAX_LIMIT", "inf"),
-        ("TURBO_AGENT_CFX_CONVERGENCE_GATE", "maybe"),
-        ("TURBO_AGENT_STRUCTURAL_MAX_CONCURRENCY", "0"),
-        ("TURBO_AGENT_STRUCTURAL_MAX_CONCURRENCY", "-1"),
-        ("TURBO_AGENT_STRUCTURAL_MAX_CONCURRENCY", "not-an-int"),
-        ("TURBO_AGENT_STRUCTURAL_MAX_CONCURRENCY", "21"),
+        ("ENGINE_AGENT_PORT", "not-an-int"),
+        ("ENGINE_AGENT_PORT", "70000"),
+        ("ENGINE_AGENT_DEBUG", "sometimes"),
+        ("ENGINE_AGENT_COMMAND_TIMEOUT_SECONDS", "0"),
+        ("ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS", "not-a-number"),
+        ("ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS", "-1"),
+        ("ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "0"),
+        ("ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "0.5"),
+        ("ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "nan"),
+        ("ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS", "inf"),
+        ("ENGINE_AGENT_DESIGN_TOP_K", "0"),
+        ("ENGINE_AGENT_DESIGN_BATCH_SIZE", "501"),
+        ("ENGINE_AGENT_DESIGN_TIMESTEPS", "not-an-int"),
+        ("ENGINE_AGENT_CFD_MAX_CONCURRENCY", "0"),
+        ("ENGINE_AGENT_CFD_MAX_CONCURRENCY", "-1"),
+        ("ENGINE_AGENT_CFD_MAX_CONCURRENCY", "not-an-int"),
+        ("ENGINE_AGENT_CFD_MAX_CONCURRENCY", "21"),
+        ("ENGINE_AGENT_CFX_SOLVE_PARTITIONS", "0"),
+        ("ENGINE_AGENT_CFX_SOLVE_PARTITIONS", "not-an-int"),
+        ("ENGINE_AGENT_CFX_SOLVE_PARTITIONS", "257"),
+        ("ENGINE_AGENT_CFX_MAX_ITERATIONS", "0"),
+        ("ENGINE_AGENT_CFX_MAX_ITERATIONS", "not-an-int"),
+        ("ENGINE_AGENT_CFX_MAX_ITERATIONS", "1000001"),
+        ("ENGINE_AGENT_CFX_TURBULENCE_MODEL", "SST\nSOLVER CONTROL"),
+        ("ENGINE_AGENT_CFX_TURBULENCE_MODEL", "SST#comment"),
+        ("ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS", "249"),
+        ("ENGINE_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS", "0"),
+        ("ENGINE_AGENT_CFD_MONITOR_LOG_TAIL_CHARS", "-1"),
+        ("ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT", "nan"),
+        ("ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT", "0"),
+        ("ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT", "inf"),
+        ("ENGINE_AGENT_CFX_CONVERGENCE_GATE", "maybe"),
+        ("ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY", "0"),
+        ("ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY", "-1"),
+        ("ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY", "not-an-int"),
+        ("ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY", "21"),
     ],
 )
 def test_settings_reject_invalid_values(tmp_path, name, value):
@@ -254,15 +254,15 @@ def test_cfx_solve_timeout_defaults_overrides_and_allows_unlimited(tmp_path):
     assert default.cfx_solve_timeout_seconds == 14400.0
 
     configured = Settings.from_env(
-        {"TURBO_AGENT_CFX_SOLVE_TIMEOUT_SECONDS": "7200"},
+        {"ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS": "7200"},
         project_root=tmp_path,
     )
     assert configured.cfx_solve_timeout_seconds == 7200.0
-    assert configured.canonical_environment()["TURBO_AGENT_CFX_SOLVE_TIMEOUT_SECONDS"] == "7200.0"
+    assert configured.canonical_environment()["ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS"] == "7200.0"
 
     # 0 关闭求解超时（使用点转换为 None），而全局命令超时不接受 0。
     unlimited = Settings.from_env(
-        {"TURBO_AGENT_CFX_SOLVE_TIMEOUT_SECONDS": "0"},
+        {"ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS": "0"},
         project_root=tmp_path,
     )
     assert unlimited.cfx_solve_timeout_seconds == 0.0
@@ -274,13 +274,13 @@ def test_cfx_stop_confirmation_timeout_defaults_overrides_and_exports(tmp_path):
     assert default.cfx_stop_confirm_timeout_seconds == 60.0
 
     configured = Settings.from_env(
-        {"TURBO_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS": "75.5"},
+        {"ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS": "75.5"},
         project_root=tmp_path,
     )
     assert configured.cfx_stop_confirm_timeout_seconds == 75.5
     assert (
         configured.canonical_environment()[
-            "TURBO_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS"
+            "ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS"
         ]
         == "75.5"
     )
@@ -294,7 +294,7 @@ def test_env_example_declares_cfx_stop_confirmation_timeout():
     env_example = Path(__file__).parents[2] / ".env.example"
     text = env_example.read_text(encoding="utf-8")
 
-    assert "TURBO_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS=60" in text
+    assert "ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS=60" in text
 
 
 def test_export_canonical_environment_does_not_overwrite_by_default(tmp_path):
@@ -308,14 +308,14 @@ def test_export_canonical_environment_does_not_overwrite_by_default(tmp_path):
     settings.export_canonical_environment(target)
 
     assert target["OPENAI_API_KEY"] == "existing-key"
-    assert target["TURBO_AGENT_DATA_DIR"] == str((tmp_path / "var" / "runtime").resolve())
-    assert target["TURBO_AGENT_ASSET_DIR"] == str((tmp_path / "var" / "assets").resolve())
+    assert target["ENGINE_AGENT_DATA_DIR"] == str((tmp_path / "var" / "runtime").resolve())
+    assert target["ENGINE_AGENT_ASSET_DIR"] == str((tmp_path / "var" / "assets").resolve())
 
 
 def test_absolute_data_dir_is_not_rebased(tmp_path):
     absolute_data_dir = (tmp_path / "elsewhere").resolve()
     settings = Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": str(absolute_data_dir)},
+        {"ENGINE_AGENT_DATA_DIR": str(absolute_data_dir)},
         project_root=tmp_path / "project",
     )
     assert settings.data_dir == absolute_data_dir
@@ -324,14 +324,14 @@ def test_absolute_data_dir_is_not_rebased(tmp_path):
 @pytest.mark.parametrize(
     "environment",
     [
-        {"TURBO_AGENT_ALLOW_LEGACY_PATHS": "true"},
+        {"ENGINE_AGENT_ALLOW_LEGACY_PATHS": "true"},
         {
-            "TURBO_AGENT_ALLOW_LEGACY_PATHS": "true",
-            "TURBO_AGENT_DISABLE_LEGACY_FALLBACK": "false",
+            "ENGINE_AGENT_ALLOW_LEGACY_PATHS": "true",
+            "ENGINE_AGENT_DISABLE_LEGACY_FALLBACK": "false",
         },
         {
-            "TURBO_AGENT_ALLOW_LEGACY_PATHS": "not-a-boolean",
-            "TURBO_AGENT_DISABLE_LEGACY_FALLBACK": "not-a-boolean",
+            "ENGINE_AGENT_ALLOW_LEGACY_PATHS": "not-a-boolean",
+            "ENGINE_AGENT_DISABLE_LEGACY_FALLBACK": "not-a-boolean",
         },
     ],
 )
@@ -341,10 +341,10 @@ def test_legacy_path_environment_switches_are_ignored(tmp_path, environment):
         project_root=tmp_path,
     )
     assert settings.allow_legacy_paths is False
-    assert settings.environment_value("TURBO_AGENT_ALLOW_LEGACY_PATHS") is None
-    assert settings.environment_value("TURBO_AGENT_DISABLE_LEGACY_FALLBACK") is None
-    assert "TURBO_AGENT_ALLOW_LEGACY_PATHS" not in settings.canonical_environment()
-    assert "TURBO_AGENT_DISABLE_LEGACY_FALLBACK" not in settings.canonical_environment()
+    assert settings.environment_value("ENGINE_AGENT_ALLOW_LEGACY_PATHS") is None
+    assert settings.environment_value("ENGINE_AGENT_DISABLE_LEGACY_FALLBACK") is None
+    assert "ENGINE_AGENT_ALLOW_LEGACY_PATHS" not in settings.canonical_environment()
+    assert "ENGINE_AGENT_DISABLE_LEGACY_FALLBACK" not in settings.canonical_environment()
     runtime_paths = RuntimePaths.from_settings(settings)
     compressor_paths = CompressorPaths.from_settings(settings)
     assert runtime_paths.allow_legacy is False

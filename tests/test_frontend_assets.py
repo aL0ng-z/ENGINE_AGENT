@@ -4,7 +4,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_main_template_uses_split_versioned_assets():
-    web_root = PROJECT_ROOT / "src" / "turbo_agent" / "web"
+    web_root = PROJECT_ROOT / "src" / "engine_agent" / "web"
     template = (web_root / "templates" / "index_multi_agent.html").read_text(encoding="utf-8")
     assert "<style" not in template
     assert '<link rel="stylesheet" href="/static/css/main.css">' in template
@@ -31,7 +31,7 @@ def test_main_template_uses_split_versioned_assets():
 
 
 def test_main_styles_are_external_assets():
-    web_root = PROJECT_ROOT / "src" / "turbo_agent" / "web"
+    web_root = PROJECT_ROOT / "src" / "engine_agent" / "web"
     for relative in ("static/css/main.css", "static/css/language.css"):
         asset = web_root / relative
         assert asset.is_file()
@@ -39,7 +39,7 @@ def test_main_styles_are_external_assets():
 
 
 def test_send_handlers_are_bound_after_send_message_is_defined():
-    web_root = PROJECT_ROOT / "src" / "turbo_agent" / "web"
+    web_root = PROJECT_ROOT / "src" / "engine_agent" / "web"
     progress_script = (web_root / "static" / "js" / "app" / "progress.js").read_text(
         encoding="utf-8"
     )
@@ -56,7 +56,7 @@ def test_send_handlers_are_bound_after_send_message_is_defined():
 
 
 def test_language_switch_preserves_dynamic_runtime_content():
-    web_root = PROJECT_ROOT / "src" / "turbo_agent" / "web"
+    web_root = PROJECT_ROOT / "src" / "engine_agent" / "web"
     i18n_script = (web_root / "static" / "js" / "i18n.js").read_text(encoding="utf-8")
     solutions_script = (web_root / "static" / "js" / "app" / "solutions.js").read_text(
         encoding="utf-8"
@@ -76,8 +76,8 @@ def test_language_switch_preserves_dynamic_runtime_content():
 
 
 def test_browser_shell_avoids_expected_console_warnings():
-    web_root = PROJECT_ROOT / "src" / "turbo_agent" / "web"
-    viewer_root = PROJECT_ROOT / "src" / "turbo_agent" / "viewer"
+    web_root = PROJECT_ROOT / "src" / "engine_agent" / "web"
+    viewer_root = PROJECT_ROOT / "src" / "engine_agent" / "viewer"
     main_template = (web_root / "templates" / "index_multi_agent.html").read_text(encoding="utf-8")
     viewer_template = (viewer_root / "templates" / "index.html").read_text(encoding="utf-8")
 
@@ -91,7 +91,7 @@ def test_browser_shell_avoids_expected_console_warnings():
 
 def test_session_restore_checks_persistence_before_posting_restore():
     sessions_script = (
-        PROJECT_ROOT / "src" / "turbo_agent" / "web" / "static" / "js" / "app" / "sessions.js"
+        PROJECT_ROOT / "src" / "engine_agent" / "web" / "static" / "js" / "app" / "sessions.js"
     ).read_text(encoding="utf-8")
 
     list_request = sessions_script.index("fetch('/api/sessions?include_archived=true')")

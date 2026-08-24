@@ -7,8 +7,8 @@ import threading
 
 import pytest
 
-from turbo_agent.engineering.compressor.characteristic import step_windows
-from turbo_agent.engineering.compressor.characteristic.step import SearchOutcome
+from engine_agent.engineering.compressor.characteristic import step_windows
+from engine_agent.engineering.compressor.characteristic.step import SearchOutcome
 
 
 def _point(pressure: int) -> dict:

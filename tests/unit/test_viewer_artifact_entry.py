@@ -7,12 +7,12 @@ import time
 
 import pytest
 
-from turbo_agent.agents.session import ConversationMemory, SqliteSessionRepository
-from turbo_agent.platform import RuntimePaths, Settings
-from turbo_agent.platform.public_payload import PUBLIC_PATH_REDACTION
-from turbo_agent.platform.run_manager import RunManager
+from engine_agent.agents.session import ConversationMemory, SqliteSessionRepository
+from engine_agent.platform import RuntimePaths, Settings
+from engine_agent.platform.public_payload import PUBLIC_PATH_REDACTION
+from engine_agent.platform.run_manager import RunManager
 
-viewer_module = import_module("turbo_agent.viewer.app")
+viewer_module = import_module("engine_agent.viewer.app")
 
 
 class FakeProcessor:
@@ -40,7 +40,7 @@ class RecordRepository:
 
 def _settings(tmp_path: Path, name: str = "runtime") -> Settings:
     return Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": str(tmp_path / name)},
+        {"ENGINE_AGENT_DATA_DIR": str(tmp_path / name)},
         project_root=tmp_path,
         warn_legacy=False,
     )
@@ -105,8 +105,8 @@ def test_viewer_runtime_injects_repository_or_builds_it_from_state_db(tmp_path):
     automatic, automatic_paths = _runtime(tmp_path, name="automatic")
     configured_settings = Settings.from_env(
         {
-            "TURBO_AGENT_DATA_DIR": str(tmp_path / "configured"),
-            "TURBO_AGENT_VIZ_START_TIMEOUT_SECONDS": "21",
+            "ENGINE_AGENT_DATA_DIR": str(tmp_path / "configured"),
+            "ENGINE_AGENT_VIZ_START_TIMEOUT_SECONDS": "21",
         },
         project_root=tmp_path,
         warn_legacy=False,

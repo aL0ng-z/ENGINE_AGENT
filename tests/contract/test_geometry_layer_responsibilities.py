@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-GEOMETRY_ROOT = PROJECT_ROOT / "src" / "turbo_agent" / "engineering" / "compressor" / "geometry"
+GEOMETRY_ROOT = PROJECT_ROOT / "src" / "engine_agent" / "engineering" / "compressor" / "geometry"
 
 
 def _module_tree(name: str) -> ast.Module:

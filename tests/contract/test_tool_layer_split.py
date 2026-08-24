@@ -3,17 +3,17 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from turbo_agent.engineering.compressor.component import TOOL_NAMES
+from engine_agent.engineering.compressor.component import TOOL_NAMES
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE_ROOT = PROJECT_ROOT / "src" / "turbo_agent"
+PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 COMPRESSOR_ROOT = PACKAGE_ROOT / "engineering" / "compressor"
 
 
 def test_each_langchain_wrapper_is_owned_by_its_lowercase_tool_module(tmp_path):
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
-    from turbo_agent.tooling.langchain import registry_to_structured_tools
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
+    from engine_agent.tooling.langchain import registry_to_structured_tools
 
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
     container = create_application_container(
@@ -51,13 +51,13 @@ def test_each_langchain_wrapper_is_owned_by_its_lowercase_tool_module(tmp_path):
 def test_formal_compressor_tool_layer_has_no_agent_or_legacy_dependencies():
     offenders = []
     forbidden = (
-        "turbo_agent.agents",
-        "turbo_agent.web",
-        "turbo_agent.viewer",
-        "turbo_agent.domains",
-        "turbo_agent.infrastructure",
-        "turbo_agent.simulation",
-        "turbo_agent.tools",
+        "engine_agent.agents",
+        "engine_agent.web",
+        "engine_agent.viewer",
+        "engine_agent.domains",
+        "engine_agent.infrastructure",
+        "engine_agent.simulation",
+        "engine_agent.tools",
         "langchain",
     )
     tool_sources = sorted(COMPRESSOR_ROOT.glob("*/tool.py"))

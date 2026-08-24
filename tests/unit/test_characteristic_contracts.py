@@ -9,27 +9,27 @@ from typing import Any
 
 import pytest
 
-from turbo_agent.engineering.compressor.characteristic import service as characteristic_service
-from turbo_agent.engineering.compressor.characteristic.contracts import (
+from engine_agent.engineering.compressor.characteristic import service as characteristic_service
+from engine_agent.engineering.compressor.characteristic.contracts import (
     CharacteristicExecutionPlan,
     CharacteristicParameters,
     CharacteristicValidationError,
 )
-from turbo_agent.engineering.compressor.characteristic.service import (
+from engine_agent.engineering.compressor.characteristic.service import (
     _ExecutionStopEvent,
     _find_resume_cache_dirs,
     _outlet_pressure_from_payload,
     _published_cfd_identity,
     _write_characteristic_input_manifest,
 )
-from turbo_agent.engineering.compressor.characteristic.step import (
+from engine_agent.engineering.compressor.characteristic.step import (
     find_converged_seed,
     search_choke_curve,
     search_stall_curve,
 )
-from turbo_agent.engineering.compressor.cfd.control import SimulationController
-from turbo_agent.platform import RuntimePaths, Settings
-from turbo_agent.tooling import CancellationToken, RunContext
+from engine_agent.engineering.compressor.cfd.control import SimulationController
+from engine_agent.platform import RuntimePaths, Settings
+from engine_agent.tooling import CancellationToken, RunContext
 
 
 @pytest.mark.unit
@@ -192,7 +192,7 @@ def test_input_fingerprint_is_stable_and_includes_source_and_solver_identity():
 @pytest.mark.unit
 def test_published_result_wrapper_recovers_cfd_outlet_pressure():
     payload = {
-        "schema": "turbo-agent-run-result",
+        "schema": "engine-agent-run-result",
         "result": {
             "status": "success",
             "data": {"config": {"outlet_pressure": 7350.0}},
@@ -205,7 +205,7 @@ def test_published_result_wrapper_recovers_cfd_outlet_pressure():
 @pytest.mark.unit
 def test_published_result_preserves_fractional_outlet_pressure_as_incompatible():
     payload = {
-        "schema": "turbo-agent-run-result",
+        "schema": "engine-agent-run-result",
         "result": {
             "status": "success",
             "data": {"config": {"outlet_pressure": 6000.5}},

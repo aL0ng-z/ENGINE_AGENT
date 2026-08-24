@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from turbo_agent.engineering.compressor.contracts import (
+from engine_agent.engineering.compressor.contracts import (
     BLADE_PARAMETER_BOUNDS,
     BLADE_PARAMETER_DEFAULTS,
     BLADE_PARAMETER_NAMES,
@@ -50,7 +50,7 @@ def test_agent_parser_numeric_metadata_is_derived_from_domain_contract():
     pytest.importorskip("langchain_core")
     pytest.importorskip("langchain_openai")
     pytest.importorskip("langgraph")
-    from turbo_agent.agents.compressor.planning import BLADE_21D_PARAMS
+    from engine_agent.agents.compressor.planning import BLADE_21D_PARAMS
 
     for spec in BLADE_PARAMETER_SPECS:
         metadata = BLADE_21D_PARAMS[spec.name]

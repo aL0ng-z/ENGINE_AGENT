@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from turbo_agent.agents.compressor.optimization import normalize_optimization_semantics
-from turbo_agent.agents.compressor.planning import (
+from engine_agent.agents.compressor.optimization import normalize_optimization_semantics
+from engine_agent.agents.compressor.planning import (
     normalize_optimization_algorithms,
     normalize_task_plan,
     parse_optimization_algorithms,

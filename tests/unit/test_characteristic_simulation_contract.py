@@ -4,8 +4,8 @@ from copy import deepcopy
 
 import pytest
 
-from turbo_agent.agents.compressor import simulation
-from turbo_agent.agents.state import CHARACTERISTIC_CONFIG_DEFAULTS
+from engine_agent.agents.compressor import simulation
+from engine_agent.agents.state import CHARACTERISTIC_CONFIG_DEFAULTS
 
 
 class _Settings:

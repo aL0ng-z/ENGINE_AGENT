@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from turbo_agent.engineering.compressor.capabilities import (
+from engine_agent.engineering.compressor.capabilities import (
     capability_status,
     missing_cfd_configuration,
 )
-from turbo_agent.platform import Settings
+from engine_agent.platform import Settings
 
 
 def _strings(value):
@@ -52,11 +52,11 @@ def test_cfd_executable_preflight_returns_only_canonical_configuration_keys(tmp_
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
 
     assert missing_cfd_configuration(settings) == [
-        "TURBO_AGENT_NUMECA_EXE",
-        "TURBO_AGENT_CFX_PRE_EXE",
-        "TURBO_AGENT_CFX_SOLVE_EXE",
-        "TURBO_AGENT_CFX_POST_EXE",
-        "TURBO_AGENT_CFX_STOP_EXE",
+        "ENGINE_AGENT_NUMECA_EXE",
+        "ENGINE_AGENT_CFX_PRE_EXE",
+        "ENGINE_AGENT_CFX_SOLVE_EXE",
+        "ENGINE_AGENT_CFX_POST_EXE",
+        "ENGINE_AGENT_CFX_STOP_EXE",
     ]
 
 
@@ -78,17 +78,17 @@ def test_cfd_preflight_does_not_treat_legacy_aliases_as_ready(tmp_path):
     assert all(
         getattr(settings, attribute)
         for _variable, attribute in (
-            ("TURBO_AGENT_NUMECA_EXE", "numeca_executable"),
-            ("TURBO_AGENT_CFX_PRE_EXE", "cfx_pre_executable"),
-            ("TURBO_AGENT_CFX_SOLVE_EXE", "cfx_solve_executable"),
-            ("TURBO_AGENT_CFX_POST_EXE", "cfx_post_executable"),
-            ("TURBO_AGENT_CFX_STOP_EXE", "cfx_stop_executable"),
+            ("ENGINE_AGENT_NUMECA_EXE", "numeca_executable"),
+            ("ENGINE_AGENT_CFX_PRE_EXE", "cfx_pre_executable"),
+            ("ENGINE_AGENT_CFX_SOLVE_EXE", "cfx_solve_executable"),
+            ("ENGINE_AGENT_CFX_POST_EXE", "cfx_post_executable"),
+            ("ENGINE_AGENT_CFX_STOP_EXE", "cfx_stop_executable"),
         )
     )
     assert missing_cfd_configuration(settings) == [
-        "TURBO_AGENT_NUMECA_EXE",
-        "TURBO_AGENT_CFX_PRE_EXE",
-        "TURBO_AGENT_CFX_SOLVE_EXE",
-        "TURBO_AGENT_CFX_POST_EXE",
-        "TURBO_AGENT_CFX_STOP_EXE",
+        "ENGINE_AGENT_NUMECA_EXE",
+        "ENGINE_AGENT_CFX_PRE_EXE",
+        "ENGINE_AGENT_CFX_SOLVE_EXE",
+        "ENGINE_AGENT_CFX_POST_EXE",
+        "ENGINE_AGENT_CFX_STOP_EXE",
     ]

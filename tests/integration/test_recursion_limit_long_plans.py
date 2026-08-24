@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from langchain_core.messages import HumanMessage
 
-from turbo_agent.agents.compressor import coordinator
-from turbo_agent.agents.state import AgentNames, GRAPH_RECURSION_LIMIT
-from turbo_agent.agents.workflow import build_multi_agent_workflow
+from engine_agent.agents.compressor import coordinator
+from engine_agent.agents.state import AgentNames, GRAPH_RECURSION_LIMIT
+from engine_agent.agents.workflow import build_multi_agent_workflow
 
 
 class _Memory:
@@ -88,7 +88,7 @@ def _stub_evaluation_node(monkeypatch):
     patch must target that module-level name.
     """
 
-    import turbo_agent.agents.workflow as workflow_module
+    import engine_agent.agents.workflow as workflow_module
 
     def fake_evaluation_node(state):
         state["current_task_index"] = state.get("current_task_index", 0) + 1

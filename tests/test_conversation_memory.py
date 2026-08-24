@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.agents import session as memory_module
-from turbo_agent.agents.session import ConversationMemory
-from turbo_agent.agents.session import JsonSessionStore, SessionRegistry
-from turbo_agent.agents.session import store as session_store
+from engine_agent.agents import session as memory_module
+from engine_agent.agents.session import ConversationMemory
+from engine_agent.agents.session import JsonSessionStore, SessionRegistry
+from engine_agent.agents.session import store as session_store
 
 
 @pytest.fixture(autouse=True)
@@ -72,7 +72,7 @@ def test_session_round_trip_uses_safe_location(tmp_path):
 
 
 def test_root_import_is_the_packaged_module_object():
-    packaged = importlib.import_module("turbo_agent.agents.session")
+    packaged = importlib.import_module("engine_agent.agents.session")
 
     assert memory_module is packaged
     assert memory_module.ConversationMemory is packaged.ConversationMemory
@@ -439,7 +439,7 @@ def test_recalculation_snapshot_does_not_include_later_designs():
 
 
 def test_missing_current_csv_never_falls_back_to_v1(monkeypatch, tmp_path):
-    from turbo_agent.engineering.compressor.paths import VersionedPaths
+    from engine_agent.engineering.compressor.paths import VersionedPaths
 
     monkeypatch.setattr(VersionedPaths, "GEOMETRY_DIR", str(tmp_path / "geometry"))
     task_id = "task_20260711_120000"

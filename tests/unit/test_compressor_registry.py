@@ -3,11 +3,11 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.component import TOOL_CAPABILITIES, TOOL_NAMES
-from turbo_agent.platform.settings import Settings
-from turbo_agent.tooling import ExecutionContext, TaskResult, TaskStatus, ToolSpec
-from turbo_agent.tooling.langchain import (
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.component import TOOL_CAPABILITIES, TOOL_NAMES
+from engine_agent.platform.settings import Settings
+from engine_agent.tooling import ExecutionContext, TaskResult, TaskStatus, ToolSpec
+from engine_agent.tooling.langchain import (
     adapt_legacy_result,
     registry_to_structured_tools,
     task_result_to_legacy_payload,

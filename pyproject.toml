@@ -3,7 +3,7 @@ requires = ["setuptools>=75,<81"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "turbo-agent"
+name = "engine-agent"
 version = "0.3.0"
 description = "Multi-agent compressor blade design, optimization, and simulation system"
 readme = "README.md"
@@ -37,9 +37,9 @@ dependencies = [
 ]
 
 [project.scripts]
-turbo-agent-web = "turbo_agent.cli:web_main"
-turbo-agent-viewer = "turbo_agent.cli:viewer_main"
-turbo-agent-storage = "turbo_agent.cli:storage_main"
+engine-agent-web = "engine_agent.cli:web_main"
+engine-agent-viewer = "engine_agent.cli:viewer_main"
+engine-agent-storage = "engine_agent.cli:storage_main"
 
 [project.optional-dependencies]
 visualization = [
@@ -57,12 +57,12 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["turbo_agent", "turbo_agent.*"]
+include = ["engine_agent", "engine_agent.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-"turbo_agent.web" = ["templates/*.html", "static/**/*"]
-"turbo_agent.viewer" = ["templates/*.html", "static/**/*"]
+"engine_agent.web" = ["templates/*.html", "static/**/*"]
+"engine_agent.viewer" = ["templates/*.html", "static/**/*"]
 
 [tool.black]
 line-length = 100

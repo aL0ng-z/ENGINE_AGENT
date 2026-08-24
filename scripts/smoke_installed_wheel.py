@@ -12,12 +12,12 @@ def _require(condition: bool, message: str) -> None:
 
 
 def main() -> int:
-    from turbo_agent.agents.session import ConversationMemory
-    from turbo_agent.bootstrap import create_application_container
+    from engine_agent.agents.session import ConversationMemory
+    from engine_agent.bootstrap import create_application_container
 
     container = create_application_container()
-    web_module = import_module("turbo_agent.web.app")
-    viewer_module = import_module("turbo_agent.viewer.app")
+    web_module = import_module("engine_agent.web.app")
+    viewer_module = import_module("engine_agent.viewer.app")
 
     web = web_module.create_app({"TESTING": True}, initialize=False, container=container)
     _require(
@@ -38,15 +38,17 @@ def main() -> int:
         web_client.get("/api/status").status_code == 200,
         "Web status endpoint is unavailable",
     )
-    services = web.extensions["turbo_agent.web_services"]
+    services = web.extensions["engine_agent.web_services"]
     services.runtime_config.workflow = object()
 
     generated_image = container.runtime_paths.outputs_dir / "images" / "smoke.png"
     generated_image.parent.mkdir(parents=True, exist_ok=True)
     generated_image.write_bytes(b"wheel-smoke")
+    generated_image_response = web_client.get("/static/images/smoke.png")
     _require(
-        web_client.get("/static/images/smoke.png").data == b"wheel-smoke",
-        "generated image routing failed",
+        generated_image_response.status_code == 404
+        and generated_image_response.data != b"wheel-smoke",
+        "runtime image leaked through the packaged static route",
     )
 
     _require(
@@ -96,7 +98,7 @@ def main() -> int:
     health = viewer.test_client().get("/healthz")
     _require(health.status_code == 200, "Viewer health endpoint is unavailable")
     _require(
-        health.get_json()["service"] == "turbo-agent-visualization-v3",
+        health.get_json()["service"] == "engine-agent-visualization-v3",
         "Viewer health payload has the wrong service identity",
     )
 
@@ -116,12 +118,12 @@ def main() -> int:
     )
     for layer in ("agents", "engineering"):
         for component in ("turbine", "combustion", "performance"):
-            skeleton = import_module(f"turbo_agent.{layer}.{component}")
+            skeleton = import_module(f"engine_agent.{layer}.{component}")
             _require(
                 skeleton.IMPLEMENTED is False,
                 f"{layer}/{component} skeleton has the wrong implementation marker",
             )
-    print(f"turbo-agent {version('turbo-agent')} installed-wheel smoke test passed")
+    print(f"engine-agent {version('engine-agent')} installed-wheel smoke test passed")
     return 0
 
 

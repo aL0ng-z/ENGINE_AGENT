@@ -18,13 +18,13 @@ from scripts.validate_external import (
     main,
     run_validation,
 )
-from turbo_agent.engineering.compressor.contracts import (
+from engine_agent.engineering.compressor.contracts import (
     BLADE_PARAMETER_DEFAULTS,
     BLADE_PARAMETER_NAMES,
     BLADE_PARAMETER_SPECS,
 )
-from turbo_agent.platform.process import CommandResult, CommandSpec
-from turbo_agent.platform.settings import Settings
+from engine_agent.platform.process import CommandResult, CommandSpec
+from engine_agent.platform.settings import Settings
 
 pytestmark = pytest.mark.unit
 
@@ -118,16 +118,16 @@ def _configured_project(tmp_path: Path) -> tuple[Settings, dict[str, str], dict[
     for name in ("Bladename.dat", "MeshPar.dat", "strBC.dat", "strmat.dat"):
         _write(tmp_path / "assets/structural" / name, f"structural:{name}".encode())
     environ = {
-        "TURBO_AGENT_ASSET_DIR": str(tmp_path / "assets"),
-        "TURBO_AGENT_MODEL_DIR": str(tmp_path / "assets/models"),
-        "TURBO_AGENT_GEOMETRY_ASSET_DIR": str(tmp_path / "assets/geometry"),
-        "TURBO_AGENT_CFX_SEED_DIR": str(tmp_path / "assets/cfx"),
-        "TURBO_AGENT_STRUCTURAL_ASSET_DIR": str(tmp_path / "assets/structural"),
-        "TURBO_AGENT_NUMECA_EXE": str(paths["numeca"]),
-        "TURBO_AGENT_CFX_PRE_EXE": str(paths["cfx_pre"]),
-        "TURBO_AGENT_CFX_SOLVE_EXE": str(paths["cfx_solve"]),
-        "TURBO_AGENT_CFX_POST_EXE": str(paths["cfx_post"]),
-        "TURBO_AGENT_CFX_STOP_EXE": str(paths["cfx_stop"]),
+        "ENGINE_AGENT_ASSET_DIR": str(tmp_path / "assets"),
+        "ENGINE_AGENT_MODEL_DIR": str(tmp_path / "assets/models"),
+        "ENGINE_AGENT_GEOMETRY_ASSET_DIR": str(tmp_path / "assets/geometry"),
+        "ENGINE_AGENT_CFX_SEED_DIR": str(tmp_path / "assets/cfx"),
+        "ENGINE_AGENT_STRUCTURAL_ASSET_DIR": str(tmp_path / "assets/structural"),
+        "ENGINE_AGENT_NUMECA_EXE": str(paths["numeca"]),
+        "ENGINE_AGENT_CFX_PRE_EXE": str(paths["cfx_pre"]),
+        "ENGINE_AGENT_CFX_SOLVE_EXE": str(paths["cfx_solve"]),
+        "ENGINE_AGENT_CFX_POST_EXE": str(paths["cfx_post"]),
+        "ENGINE_AGENT_CFX_STOP_EXE": str(paths["cfx_stop"]),
     }
     settings = Settings.from_env(environ, project_root=tmp_path, warn_legacy=False)
     return settings, environ, paths
@@ -307,7 +307,7 @@ def test_license_health_reports_services_port_and_hostname_mismatch(
     report = collect_license_health(
         environ={
             "COMPUTERNAME": "DTRC-ZXL-PC",
-            "TURBO_AGENT_SIEMENS_LICENSE_FILE": str(lic),
+            "ENGINE_AGENT_SIEMENS_LICENSE_FILE": str(lic),
             "SPLM_LICENSE_SERVER": "28000@dtrc-zxl",
         },
         run_powershell=fake_powershell,
@@ -652,8 +652,8 @@ def test_inspect_requires_complete_default_assets_or_explicit_complete_sets(
     assert incomplete["assets"]["cfx_seed"]["missing_required_files"] == ["1.5.info"]
 
     explicit = dict(environ)
-    explicit["TURBO_AGENT_REQUIRED_MODEL_ASSETS"] = json.dumps(["best_model_in_testdataset.pth"])
-    explicit["TURBO_AGENT_REQUIRED_CFX_SEED_ASSETS"] = json.dumps(["0_4000.def"])
+    explicit["ENGINE_AGENT_REQUIRED_MODEL_ASSETS"] = json.dumps(["best_model_in_testdataset.pth"])
+    explicit["ENGINE_AGENT_REQUIRED_CFX_SEED_ASSETS"] = json.dumps(["0_4000.def"])
     configured = build_inspection(settings=settings, environ=explicit)
 
     assert configured["ready"]["models"] is True
@@ -664,7 +664,7 @@ def test_inspect_requires_complete_default_assets_or_explicit_complete_sets(
 
 def test_invalid_explicit_asset_set_is_refused(tmp_path: Path) -> None:
     settings, environ, _ = _configured_project(tmp_path)
-    environ["TURBO_AGENT_REQUIRED_MODEL_ASSETS"] = '["../outside.pth"]'
+    environ["ENGINE_AGENT_REQUIRED_MODEL_ASSETS"] = '["../outside.pth"]'
 
     with pytest.raises(ValidationRefused, match="relative paths"):
         build_inspection(settings=settings, environ=environ)

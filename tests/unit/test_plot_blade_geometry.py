@@ -8,8 +8,8 @@ import pytest
 
 matplotlib.use("Agg", force=True)
 
-from turbo_agent.engineering.compressor.geometry import plot as plot_blade
-from turbo_agent.tooling import ExecutionContext
+from engine_agent.engineering.compressor.geometry import plot as plot_blade
+from engine_agent.tooling import ExecutionContext
 
 pytestmark = pytest.mark.unit
 
@@ -304,12 +304,12 @@ def test_saved_render_keeps_result_json_and_sse_contract(monkeypatch, tmp_path):
     x, y = np.meshgrid(chord, span)
     z = 0.2 * x**2 + y
 
-    from turbo_agent.agents.session import ConversationMemory
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
+    from engine_agent.agents.session import ConversationMemory
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
 
     settings = Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": str(tmp_path / "runtime")},
+        {"ENGINE_AGENT_DATA_DIR": str(tmp_path / "runtime")},
         project_root=tmp_path,
         warn_legacy=False,
     )

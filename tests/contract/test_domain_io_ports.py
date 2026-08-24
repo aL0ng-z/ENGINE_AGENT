@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DOMAIN_ROOT = PROJECT_ROOT / "src" / "turbo_agent" / "domains"
+DOMAIN_ROOT = PROJECT_ROOT / "src" / "engine_agent" / "domains"
 
 
 FORBIDDEN_CALLS = {

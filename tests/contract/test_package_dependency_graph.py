@@ -6,14 +6,14 @@ import ast
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE_ROOT = PROJECT_ROOT / "src" / "turbo_agent"
+PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 
 
 def _module_name(path: Path) -> str:
     parts = list(path.relative_to(PACKAGE_ROOT).with_suffix("").parts)
     if parts[-1] == "__init__":
         parts.pop()
-    return "turbo_agent" + (f".{'.'.join(parts)}" if parts else "")
+    return "engine_agent" + (f".{'.'.join(parts)}" if parts else "")
 
 
 def _module_sources() -> dict[str, Path]:
@@ -128,7 +128,7 @@ def test_low_layers_do_not_import_high_layers_or_legacy_tools():
                     offenders.append((relative.as_posix(), node.lineno, name))
                 if name in {"conversation_memory", "i18n_messages"}:
                     offenders.append((relative.as_posix(), node.lineno, name))
-                if name.startswith("turbo_agent."):
+                if name.startswith("engine_agent."):
                     target_layer = name.split(".", 2)[1]
                     if target_layer in forbidden_by_layer.get(layer, set()):
                         offenders.append((relative.as_posix(), node.lineno, name))

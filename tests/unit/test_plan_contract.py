@@ -7,22 +7,22 @@ import threading
 
 import pytest
 
-from turbo_agent.agents.compressor.planning import (
+from engine_agent.agents.compressor.planning import (
     clear_followup_state,
     derive_pending_interaction,
     is_followup_response,
     trigger_followup_question,
 )
-from turbo_agent.agents.session.context_compression import (
+from engine_agent.agents.session.context_compression import (
     ContextCompressionError,
     ContextCompressionService,
     compress_after_context_length,
     compress_if_needed,
 )
-from turbo_agent.agents.session.context_builder import ContextPurpose
-from turbo_agent.agents.session.model import ConversationMemory
-from turbo_agent.agents.session._utils import ensure_message_id
-from turbo_agent.agents.state import AgentNames
+from engine_agent.agents.session.context_builder import ContextPurpose
+from engine_agent.agents.session.model import ConversationMemory
+from engine_agent.agents.session._utils import ensure_message_id
+from engine_agent.agents.state import AgentNames
 
 
 def _base_state():
@@ -312,14 +312,14 @@ def test_compress_after_context_length_returns_rebuilt_context():
 
 def test_chat_turn_rolls_back_memory_on_node_failure(tmp_path):
     """节点 2 修改 Memory 后异常：state、Memory 恢复到节点 1。"""
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
-    from turbo_agent.web.app import create_app
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
+    from engine_agent.web.app import create_app
 
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
     container = create_application_container(settings)
     services = __import__(
-        "turbo_agent.web.services", fromlist=["WebServices"]
+        "engine_agent.web.services", fromlist=["WebServices"]
     ).WebServices.from_container(container)
     observed = {}
 

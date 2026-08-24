@@ -15,15 +15,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 @pytest.mark.parametrize(
     ("function", "expected"),
     [
-        ("web_main", "TurboAgent Web service"),
-        ("viewer_main", "TurboAgent CFD/structural viewer"),
-        ("storage_main", "TurboAgent storage"),
+        ("web_main", "EngineAgent Web service"),
+        ("viewer_main", "EngineAgent CFD/structural viewer"),
+        ("storage_main", "EngineAgent storage"),
     ],
 )
 def test_canonical_cli_help_from_source_checkout(function, expected):
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(PROJECT_ROOT / "src")
-    script = f"from turbo_agent.cli import {function}; " f"{function}(['--help'])"
+    script = f"from engine_agent.cli import {function}; " f"{function}(['--help'])"
     completed = subprocess.run(
         [sys.executable, "-c", script],
         cwd=PROJECT_ROOT,

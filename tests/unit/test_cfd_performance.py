@@ -6,17 +6,17 @@ from pathlib import Path
 from pydantic import BaseModel
 import pytest
 
-from turbo_agent.agents.session import ConversationMemory
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.component import _runtime_bound_spec
-from turbo_agent.engineering.compressor.cfd import atomic_post, step_post
-from turbo_agent.engineering.compressor.cfd.performance import (
+from engine_agent.agents.session import ConversationMemory
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.component import _runtime_bound_spec
+from engine_agent.engineering.compressor.cfd import atomic_post, step_post
+from engine_agent.engineering.compressor.cfd.performance import (
     read_cfd_performance_tsv,
     resolve_cfd_performance_artifact,
     resolve_latest_cfd_performance_artifact,
 )
-from turbo_agent.platform import Settings
-from turbo_agent.tooling import ExecutionContext, TaskResult, TaskStatus, ToolSpec
+from engine_agent.platform import Settings
+from engine_agent.tooling import ExecutionContext, TaskResult, TaskStatus, ToolSpec
 
 
 @pytest.mark.parametrize(
@@ -47,7 +47,7 @@ def test_cfd_performance_parser_rejects_empty_missing_and_nonfinite_values(
 
 def _container(tmp_path: Path):
     settings = Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": "runtime"},
+        {"ENGINE_AGENT_DATA_DIR": "runtime"},
         project_root=tmp_path,
         warn_legacy=False,
     )

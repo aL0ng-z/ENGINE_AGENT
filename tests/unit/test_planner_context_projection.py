@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from turbo_agent.agents.session.context_builder import (
+from engine_agent.agents.session.context_builder import (
     ContextBuilder,
     ContextInputs,
     ContextPurpose,
     ContextSectionName,
 )
-from turbo_agent.agents.session.context_projection import build_memory_context
-from turbo_agent.agents.session.model import ConversationMemory
+from engine_agent.agents.session.context_projection import build_memory_context
+from engine_agent.agents.session.model import ConversationMemory
 
 
 def test_planner_keeps_large_single_item_and_all_sections_without_budget_skip() -> None:
@@ -105,7 +105,7 @@ def test_chat_projection_resolves_legacy_cfd_performance_without_mutating_memory
         }
 
     monkeypatch.setattr(
-        "turbo_agent.agents.session.context_projection.invoke_component_operation",
+        "engine_agent.agents.session.context_projection.invoke_component_operation",
         resolve,
     )
 

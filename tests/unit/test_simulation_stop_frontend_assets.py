@@ -8,10 +8,10 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 VISUALIZATION_PATH = (
-    PROJECT_ROOT / "src" / "turbo_agent" / "web" / "static" / "js" / "app" / "visualization.js"
+    PROJECT_ROOT / "src" / "engine_agent" / "web" / "static" / "js" / "app" / "visualization.js"
 )
 PROGRESS_PATH = (
-    PROJECT_ROOT / "src" / "turbo_agent" / "web" / "static" / "js" / "app" / "progress.js"
+    PROJECT_ROOT / "src" / "engine_agent" / "web" / "static" / "js" / "app" / "progress.js"
 )
 
 

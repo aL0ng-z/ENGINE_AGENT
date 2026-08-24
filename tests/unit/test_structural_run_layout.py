@@ -6,15 +6,15 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from turbo_agent.agents.session import ConversationMemory
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.component import _runtime_bound_spec
-from turbo_agent.engineering.compressor.structural.step import (
+from engine_agent.agents.session import ConversationMemory
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.component import _runtime_bound_spec
+from engine_agent.engineering.compressor.structural.step import (
     run_structural_strength_analysis,
 )
-from turbo_agent.platform import Settings
-from turbo_agent.platform.process import CommandResult
-from turbo_agent.tooling import TaskResult, TaskStatus, ToolSpec
+from engine_agent.platform import Settings
+from engine_agent.platform.process import CommandResult
+from engine_agent.tooling import TaskResult, TaskStatus, ToolSpec
 
 
 class _Input(BaseModel):
@@ -166,7 +166,7 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
     input_manifest = json.loads(
         (run_root / "input" / "manifest.json").read_text(encoding="utf-8")
     )
-    assert input_manifest["schema"] == "turbo-agent-run-input"
+    assert input_manifest["schema"] == "engine-agent-run-input"
     assert input_manifest["design"] == {
         "design_task_id": "task_20260724_120000_layout",
         "scheme_index": 1,

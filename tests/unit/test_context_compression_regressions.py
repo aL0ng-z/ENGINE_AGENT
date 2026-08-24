@@ -2,15 +2,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from turbo_agent.agents.session.context_builder import ContextPurpose
-from turbo_agent.agents.session.context_compression import (
+from engine_agent.agents.session.context_builder import ContextPurpose
+from engine_agent.agents.session.context_compression import (
     CompressionOutcome,
     ContextCompressionError,
     ContextCompressionService,
     compress_if_needed,
 )
-from turbo_agent.agents.session.model import ConversationMemory
-from turbo_agent.agents.shared import chat
+from engine_agent.agents.session.model import ConversationMemory
+from engine_agent.agents.shared import chat
 
 
 class _CapturingSummaryModel:

@@ -5,8 +5,8 @@ import json
 from langchain_core.messages import AIMessage
 import pytest
 
-from turbo_agent.agents.compressor import optimization
-from turbo_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
+from engine_agent.agents.compressor import optimization
+from engine_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
 
 
 class _Memory:

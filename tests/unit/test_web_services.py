@@ -10,14 +10,14 @@ import threading
 import pytest
 from langchain_core.messages import AIMessage
 
-from turbo_agent.agents.session import ConversationMemory, get_memory, validate_session_id
-from turbo_agent.agents.shared.callbacks import get_task_result_callback
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.platform import Settings
-from turbo_agent.platform.session_trash import SessionTrashError, SessionTrashManager
-from turbo_agent.web.app import create_app
-from turbo_agent.web.services import WebServices
-from turbo_agent.web.services.progress import ProgressBroker
+from engine_agent.agents.session import ConversationMemory, get_memory, validate_session_id
+from engine_agent.agents.shared.callbacks import get_task_result_callback
+from engine_agent.bootstrap import create_application_container
+from engine_agent.platform import Settings
+from engine_agent.platform.session_trash import SessionTrashError, SessionTrashManager
+from engine_agent.web.app import create_app
+from engine_agent.web.services import WebServices
+from engine_agent.web.services.progress import ProgressBroker
 
 
 def _container(tmp_path):
@@ -216,20 +216,20 @@ def test_factory_registers_six_real_blueprints_and_injected_extensions(tmp_path)
     services = WebServices.from_container(container)
     application = create_app({"TESTING": True}, services=services, initialize=False)
 
-    assert application.extensions["turbo_agent.container"] is container
-    assert application.extensions["turbo_agent.web_services"] is services
+    assert application.extensions["engine_agent.container"] is container
+    assert application.extensions["engine_agent.web_services"] is services
     endpoint_owners = {
         rule.endpoint.split(".", 1)[0]
         for rule in application.url_map.iter_rules()
         if rule.endpoint != "static"
     }
     assert endpoint_owners == {
-        "turbo_agent_artifacts",
-        "turbo_agent_chat",
-        "turbo_agent_config",
-        "turbo_agent_progress",
-        "turbo_agent_sessions",
-        "turbo_agent_simulation",
+        "engine_agent_artifacts",
+        "engine_agent_chat",
+        "engine_agent_config",
+        "engine_agent_progress",
+        "engine_agent_sessions",
+        "engine_agent_simulation",
     }
     assert len(list(application.url_map.iter_rules())) == 24
 
@@ -238,8 +238,8 @@ def test_monitor_activation_replays_verified_artifacts_and_projection_uses_live_
     tmp_path,
     monkeypatch,
 ):
-    from turbo_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
-    from turbo_agent.web import cfd_monitor_launcher
+    from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
+    from engine_agent.web import cfd_monitor_launcher
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -323,8 +323,8 @@ def test_monitor_activation_binds_multi_case_artifacts_by_monitor_case_id(
     tmp_path,
     monkeypatch,
 ):
-    from turbo_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
-    from turbo_agent.web import cfd_monitor_launcher
+    from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
+    from engine_agent.web import cfd_monitor_launcher
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -382,7 +382,7 @@ def test_monitor_activation_enforces_session_artifact_and_startup_boundaries(
     tmp_path,
     monkeypatch,
 ):
-    from turbo_agent.web import cfd_monitor_launcher
+    from engine_agent.web import cfd_monitor_launcher
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -430,8 +430,8 @@ def test_archived_monitor_artifacts_remain_replayable_but_trash_closes_dashboard
     tmp_path,
     monkeypatch,
 ):
-    from turbo_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
-    from turbo_agent.web import cfd_monitor_launcher
+    from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
+    from engine_agent.web import cfd_monitor_launcher
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -485,8 +485,8 @@ def test_factories_have_isolated_web_state_and_progress_brokers(tmp_path):
     container = _container(tmp_path)
     first = create_app(container=container, initialize=False)
     second = create_app(container=container, initialize=False)
-    first_services = first.extensions["turbo_agent.web_services"]
-    second_services = second.extensions["turbo_agent.web_services"]
+    first_services = first.extensions["engine_agent.web_services"]
+    second_services = second.extensions["engine_agent.web_services"]
 
     first_services.state.sessions["session-one"] = {"state": {}}
     first_services.progress.publish("session-one", {"type": "progress"})
@@ -502,7 +502,7 @@ def test_main_stop_api_accepts_only_when_a_running_solver_handle_matches(
     monkeypatch,
     kind,
 ):
-    from turbo_agent.web.blueprints import simulation as simulation_blueprint
+    from engine_agent.web.blueprints import simulation as simulation_blueprint
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -567,7 +567,7 @@ def test_main_stop_api_accepts_only_when_a_running_solver_handle_matches(
 
 
 def test_main_stop_api_reports_idle_without_a_matched_handle(tmp_path, monkeypatch):
-    from turbo_agent.web.blueprints import simulation as simulation_blueprint
+    from engine_agent.web.blueprints import simulation as simulation_blueprint
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -603,7 +603,7 @@ def test_main_stop_api_reports_idle_without_a_matched_handle(tmp_path, monkeypat
 
 
 def test_main_stop_api_rejects_removed_force_even_for_exact_run(tmp_path, monkeypatch):
-    from turbo_agent.web.blueprints import simulation as simulation_blueprint
+    from engine_agent.web.blueprints import simulation as simulation_blueprint
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -665,7 +665,7 @@ def test_main_stop_api_rejects_invalid_exact_run_controls(
     monkeypatch,
     payload,
 ):
-    from turbo_agent.web.blueprints import simulation as simulation_blueprint
+    from engine_agent.web.blueprints import simulation as simulation_blueprint
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -690,7 +690,7 @@ def test_main_stop_api_reports_idle_for_no_active_job_and_structural_run(
     tmp_path,
     monkeypatch,
 ):
-    from turbo_agent.web.blueprints import simulation as simulation_blueprint
+    from engine_agent.web.blueprints import simulation as simulation_blueprint
 
     container = _container(tmp_path)
     services = WebServices.from_container(container)
@@ -1580,7 +1580,7 @@ def test_chat_persists_user_and_accepted_checkpoint_before_workflow_failure(tmp_
     restored = restored_app.test_client().post("/api/sessions/durable-failure/restore")
     assert restored.status_code == 200
     assert restored.get_json()["conversation_history"][0]["content"] == ("persist before the LLM")
-    restored_state = restored_app.extensions["turbo_agent.web_services"].state.sessions[
+    restored_state = restored_app.extensions["engine_agent.web_services"].state.sessions[
         "durable-failure"
     ]["state"]
     assert restored_state["turn_id"] == turn_id
@@ -1633,7 +1633,7 @@ def test_waiting_checkpoint_survives_application_restart(tmp_path):
     assert continuation["resumable"] is True
     assert continuation["pending_agent"] == "design_expert"
     assert continuation["user_question"] == "Which pressure ratio?"
-    restored_state = restored_app.extensions["turbo_agent.web_services"].state.sessions[
+    restored_state = restored_app.extensions["engine_agent.web_services"].state.sessions[
         "durable-waiting"
     ]["state"]
     assert restored_state["waiting_for_user"] is True
@@ -1641,7 +1641,7 @@ def test_waiting_checkpoint_survives_application_restart(tmp_path):
 
 
 def test_web_package_has_no_legacy_node_dependency():
-    web_root = Path(__file__).resolve().parents[2] / "src" / "turbo_agent" / "web"
+    web_root = Path(__file__).resolve().parents[2] / "src" / "engine_agent" / "web"
     offenders = [
         path
         for path in web_root.rglob("*.py")

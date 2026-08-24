@@ -8,13 +8,13 @@ import matplotlib
 from matplotlib.figure import Figure
 import pytest
 
-from turbo_agent.engineering.compressor.characteristic import artifacts
-from turbo_agent.engineering.compressor.characteristic import service
-from turbo_agent.engineering.compressor.characteristic import stage
-from turbo_agent.engineering.compressor.characteristic import step_windows
-from turbo_agent.engineering.compressor.component import build_compressor_runtime
-from turbo_agent.platform import RuntimePaths, Settings
-from turbo_agent.tooling import ExecutionContext, RunContext
+from engine_agent.engineering.compressor.characteristic import artifacts
+from engine_agent.engineering.compressor.characteristic import service
+from engine_agent.engineering.compressor.characteristic import stage
+from engine_agent.engineering.compressor.characteristic import step_windows
+from engine_agent.engineering.compressor.component import build_compressor_runtime
+from engine_agent.platform import RuntimePaths, Settings
+from engine_agent.tooling import ExecutionContext, RunContext
 
 SAMPLE_DATA = [
     {

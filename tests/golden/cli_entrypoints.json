@@ -1,8 +1,8 @@
 {
-  "contract": "turbo-agent-0.1-cli-entrypoints",
+  "contract": "engine-agent-0.1-cli-entrypoints",
   "entrypoints": {
-    "turbo-agent-storage": "turbo_agent.cli:storage_main",
-    "turbo-agent-viewer": "turbo_agent.cli:viewer_main",
-    "turbo-agent-web": "turbo_agent.cli:web_main"
+    "engine-agent-storage": "engine_agent.cli:storage_main",
+    "engine-agent-viewer": "engine_agent.cli:viewer_main",
+    "engine-agent-web": "engine_agent.cli:web_main"
   }
 }

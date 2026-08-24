@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from turbo_agent.agents.compressor import coordinator, simulation
+from engine_agent.agents.compressor import coordinator, simulation
 
 
 class _Memory:

@@ -1,5 +1,5 @@
 {
-  "contract": "turbo-agent-0.1-blade-parameters",
+  "contract": "engine-agent-0.1-blade-parameters",
   "dimension": 21,
   "ordered_parameters": [
     {

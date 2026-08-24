@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from turbo_agent.agents.shared.chat import _guard_execution_claim
+from engine_agent.agents.shared.chat import _guard_execution_claim
 
 
 class _Memory:

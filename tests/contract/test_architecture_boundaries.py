@@ -3,7 +3,7 @@ from collections import Counter
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE_ROOT = PROJECT_ROOT / "src" / "turbo_agent"
+PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 
 
 def _python_sources(root: Path):
@@ -32,9 +32,9 @@ def test_packaged_source_never_mutates_import_search_path():
 
 def test_simulation_layer_does_not_depend_on_web_or_langgraph():
     forbidden = (
-        "turbo_agent.agents",
-        "turbo_agent.web",
-        "turbo_agent.viewer",
+        "engine_agent.agents",
+        "engine_agent.web",
+        "engine_agent.viewer",
         "flask",
         "langgraph",
         "langchain",
@@ -53,7 +53,7 @@ def test_cfd_monitor_flask_implementation_is_owned_by_web_layer():
     )
     web_monitor = (PACKAGE_ROOT / "web" / "cfd_monitor.py").read_text(encoding="utf-8")
     assert "from flask" not in solver
-    assert "turbo_agent.web" not in solver
+    assert "engine_agent.web" not in solver
     assert "monitor_launcher" in solver
     assert "from flask" in web_monitor
     assert "def start_web_monitor" in web_monitor
@@ -66,8 +66,8 @@ def test_agent_nodes_do_not_import_workflow_backwards():
     ]
     for source in sources:
         imports = _absolute_imports(source)
-        assert "turbo_agent.agents.workflow" not in imports
-        assert not any(value.startswith("turbo_agent.engineering") for value in imports)
+        assert "engine_agent.agents.workflow" not in imports
+        assert not any(value.startswith("engine_agent.engineering") for value in imports)
 
 
 def test_agent_workflow_uses_split_experts_without_legacy_monolith():
@@ -106,7 +106,7 @@ def test_agent_workflow_uses_split_experts_without_legacy_monolith():
         for root in (agents_root / "compressor", agents_root / "shared")
         for path in root.glob("*.py")
     )
-    assert "turbo_agent.engineering" not in agent_source
+    assert "engine_agent.engineering" not in agent_source
     assert "invoke_registered_tool" in agent_source
     assert not [
         name
@@ -170,7 +170,7 @@ def test_bootstrap_owns_agent_execution_context_composition():
     bridge_imports = {
         node.module for node in ast.parse(bridge).body if isinstance(node, ast.ImportFrom)
     }
-    assert "turbo_agent.bootstrap" not in bridge_imports
+    assert "engine_agent.bootstrap" not in bridge_imports
     assert "ApplicationContainer" not in bridge
     assert "def agent_execution_scope" in bootstrap
     assert "use_session_registry(self.session_registry)" in bootstrap

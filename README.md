@@ -1,8 +1,8 @@
-# TurboAgent 0.3
+# EngineAgent 0.3
 
 > LLM 多智能体驱动的压气机叶片设计、评估、优化、仿真与可视化系统。
 
-TurboAgent 将自然语言任务编排、本地代理模型和工程求解软件接入同一条工作流。用户可以从 Web 页面提出“生成多个叶片方案，评估后优化，并对最优方案做 CFD 仿真”之类的连续任务；协调者会拆解任务、路由专家、调用领域工具，并把过程与结果保存到可恢复的会话中。
+EngineAgent 将自然语言任务编排、本地代理模型和工程求解软件接入同一条工作流。用户可以从 Web 页面提出“生成多个叶片方案，评估后优化，并对最优方案做 CFD 仿真”之类的连续任务；协调者会拆解任务、路由专家、调用领域工具，并把过程与结果保存到可恢复的会话中。
 
 当前版本为 `0.3.0`，只注册 `compressor`（压气机）组件。主要技术栈为 Python 3.11、LangGraph、LangChain、Flask、PyTorch、NumPy/SciPy；工程链可对接 NUMECA/AutoGrid、ANSYS CFX 和本机结构强度程序。
 
@@ -51,11 +51,11 @@ TurboAgent 将自然语言任务编排、本地代理模型和工程求解软件
 
 ### 2.1 准备 Python 环境
 
-项目要求 Python `>=3.11,<3.12`。本仓库开发与测试统一使用 conda 环境 `turbo-agent`：
+项目要求 Python `>=3.11,<3.12`。本仓库开发与测试统一使用 conda 环境 `engine-agent`：
 
 ```powershell
-conda create -n turbo-agent python=3.11 -y
-conda activate turbo-agent
+conda create -n engine-agent python=3.11 -y
+conda activate engine-agent
 python --version
 python -m pip install --upgrade pip
 ```
@@ -66,7 +66,7 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev,visualization]"
 ```
 
-- `-e`：可编辑安装，修改 `src/turbo_agent/` 后无需重新安装；已经运行的进程仍需重启。
+- `-e`：可编辑安装，修改 `src/engine_agent/` 后无需重新安装；已经运行的进程仍需重启。
 - `dev`：安装 pytest、Black 等开发依赖。
 - `visualization`：安装 PyVista、pywebview、scikit-learn 等独立 Viewer 依赖。
 - 只运行主 Web 应用时可安装 `python -m pip install -e .`。
@@ -76,10 +76,10 @@ python -m pip install -e ".[dev,visualization]"
 确认安装和三个 CLI 入口：
 
 ```powershell
-python -c "import turbo_agent; print(turbo_agent.__version__)"
-turbo-agent-web --help
-turbo-agent-viewer --help
-turbo-agent-storage --help
+python -c "import engine_agent; print(engine_agent.__version__)"
+engine-agent-web --help
+engine-agent-viewer --help
+engine-agent-storage --help
 ```
 
 ### 2.2 配置 LLM
@@ -98,7 +98,7 @@ OPENAI_BASE_URL=https://api.openai.com/v1
 OPENAI_MODEL_NAME=your_model_name
 ```
 
-使用自定义 OpenAI 兼容服务时，还要把它的精确主机名加入 `TURBO_AGENT_ALLOWED_API_HOSTS`。进程环境变量优先于 `.env`；配置在应用启动时形成快照，修改后需要重启。
+使用自定义 OpenAI 兼容服务时，还要把它的精确主机名加入 `ENGINE_AGENT_ALLOWED_API_HOSTS`。进程环境变量优先于 `.env`；配置在应用启动时形成快照，修改后需要重启。
 
 > [!CAUTION]
 > `.env` 已被 Git 忽略。不要在日志、问题描述、提交或截图中泄露真实密钥。
@@ -108,8 +108,8 @@ OPENAI_MODEL_NAME=your_model_name
 ### 2.3 启动主 Web 应用
 
 ```powershell
-conda activate turbo-agent
-turbo-agent-web
+conda activate engine-agent
+engine-agent-web
 ```
 
 默认访问地址：<http://127.0.0.1:5002>。
@@ -123,7 +123,7 @@ Invoke-RestMethod http://127.0.0.1:5002/api/status
 `initialized: true` 表示 LLM 工作流已初始化。需要更换监听地址或端口时：
 
 ```powershell
-turbo-agent-web --host 127.0.0.1 --port 5010
+engine-agent-web --host 127.0.0.1 --port 5010
 ```
 
 按 `Ctrl+C` 停止服务。
@@ -189,8 +189,8 @@ flowchart LR
 ### 4.1 仓库根目录
 
 ```text
-TURBO_AGENT/
-├── src/turbo_agent/                 # 唯一生产包，详见 4.2
+ENGINE_AGENT/
+├── src/engine_agent/                 # 唯一生产包，详见 4.2
 ├── tests/                            # unit / integration / contract / golden / external
 ├── scripts/                          # 外部检查、历史迁移和 wheel 审计
 ├── docs/DevLog.md                    # 开发变更日志
@@ -204,10 +204,10 @@ TURBO_AGENT/
 
 根目录受 `tests/contract/test_release_boundaries.py` 白名单保护。
 
-### 4.2 生产源码：`src/turbo_agent/`
+### 4.2 生产源码：`src/engine_agent/`
 
 ```text
-src/turbo_agent/
+src/engine_agent/
 ├── bootstrap.py                     # ApplicationContainer 与组件装配
 ├── cli.py                           # 3 个稳定控制台入口
 ├── agents/
@@ -302,7 +302,7 @@ var/
 │
 ├── runtime/                          # 输出：程序自动生成
 │   ├── state/
-│   │   └── turbo_agent.sqlite3       # 会话、checkpoint、run 与 Artifact 真源
+│   │   └── engine_agent.sqlite3       # 会话、checkpoint、run 与 Artifact 真源
 │   ├── designs/
 │   │   └── d_<16hex>/scheme_0001/v0001/
 │   ├── runs/
@@ -323,7 +323,7 @@ var/
 
 | 如果文件是…… | 应放到…… | 不应放到…… |
 |---|---|---|
-| Python 生产代码 | `src/turbo_agent/` | 仓库根目录或 `var/` |
+| Python 生产代码 | `src/engine_agent/` | 仓库根目录或 `var/` |
 | 固定测试合同/小型 fixture | `tests/golden/` 或相邻测试目录 | `var/runtime/` |
 | 模型、EXE、商业 seed | `var/assets/` 或配置的受控绝对路径 | `src/`、`tests/`、Git |
 | 会话、图片、网格、求解结果 | `var/runtime/` | `src/`、仓库根目录 |
@@ -334,7 +334,7 @@ var/
 
 以浏览器调用 `POST /api/chat` 为主线：
 
-1. `turbo_agent.cli.web_main()` 创建 `ApplicationContainer`，再调用 Web application factory。
+1. `engine_agent.cli.web_main()` 创建 `ApplicationContainer`，再调用 Web application factory。
 2. `web/app.py::create_app()` 注册 6 个 Blueprint 和应用级 `WebServices`。
 3. `web/services/runtime.py::RuntimeConfigService` 校验 LLM 配置并编译 LangGraph。
 4. `web/blueprints/chat.py` 校验消息、`session_id` 和语言，绑定会话、进度与工具执行上下文。
@@ -363,7 +363,7 @@ var/
 - 不同 `ApplicationContainer` 的配置、callback、停止事件和工程路径互不串线；SQLite 提供事务边界，但当前工程调度仍面向单机。
 - 相邻、无条件且方案集合一致的 CFD→结构任务采用按方案流水线：没有既定性能目标时沿用状态、`run_id` 与完成校验；存在设计目标时增加工程验收门，要求 CFD 求解收敛、流量与压比绝对误差分别位于当前优化配置的容差内（默认均为 `0.005`），并且效率不低于设计目标。通过的方案立即进入结构队列，无需等待其余方案 CFD；未通过的方案暂停结构任务并询问用户选择“继续强度校核”或“继续优化→重新 CFD 验收”，其他方案继续运行。
 - CFD 与结构强度分别使用可配置的进程内并发上限，并按各自实际任务数裁剪；流水线同时运行时，单进程工程任务峰值可达到两项上限之和。单方案直接执行；多转速特性线按线串行，单根线的堵塞端与失速端最多并行两个 CFX 工况。这些上限不提供跨进程或跨机器的全局许可证配额。
-- 打包的 `turbo-agent-web` 使用单进程多线程模式。不要直接配置多个 WSGI worker；多进程调度仍需额外的租约和任务协调机制，以免把另一进程中的运行误判为重启中断。
+- 打包的 `engine-agent-web` 使用单进程多线程模式。不要直接配置多个 WSGI worker；多进程调度仍需额外的租约和任务协调机制，以免把另一进程中的运行误判为重启中断。
 
 ## 6. 开发定位指南
 
@@ -396,7 +396,7 @@ var/
 ### 6.3 推荐源码阅读路线
 
 1. `pyproject.toml`：Python 版本、依赖、CLI 和测试配置；
-2. `src/turbo_agent/cli.py`：三个进程从哪里进入；
+2. `src/engine_agent/cli.py`：三个进程从哪里进入；
 3. `platform/settings.py` 与 `paths.py`：配置和通用目录如何解析；
 4. `bootstrap.py`：依赖如何装配；
 5. `web/app.py` 与 `web/blueprints/chat.py`：HTTP 请求边界；
@@ -466,36 +466,36 @@ tip : Angle_in, Angle_out, Chord, THmax_CH, THmaxP, SWA, BOWA
 | `OPENAI_API_KEY` | LLM 密钥，无默认值 |
 | `OPENAI_BASE_URL` | OpenAI 兼容 API 根地址 |
 | `OPENAI_MODEL_NAME` | 模型名称 |
-| `TURBO_AGENT_ALLOWED_API_HOSTS` | 允许动态配置的 API 精确主机名 |
-| `TURBO_AGENT_HOST` / `TURBO_AGENT_PORT` | `127.0.0.1` / `5002` |
-| `TURBO_AGENT_DATA_DIR` | `./var/runtime` |
-| `TURBO_AGENT_ASSET_DIR` | `./var/assets` |
-| `TURBO_AGENT_MODEL_DIR` | `./var/assets/compressor/models` |
-| `TURBO_AGENT_GEOMETRY_ASSET_DIR` | 几何 EXE/模板目录 |
-| `TURBO_AGENT_CFX_SEED_DIR` | CFX seed 与模板目录 |
-| `TURBO_AGENT_STRUCTURAL_ASSET_DIR` | 结构程序与配置目录 |
-| `TURBO_AGENT_CFX_*_EXE` | CFX-Pre/Solve/Post/Stop 可执行文件 |
-| `TURBO_AGENT_NUMECA_EXE` | NUMECA/AutoGrid 可执行文件 |
-| `TURBO_AGENT_COMMAND_TIMEOUT_SECONDS` | 通用外部命令超时，默认 300 秒 |
-| `TURBO_AGENT_CFX_SOLVE_TIMEOUT_SECONDS` | CFX 求解超时，默认 14400 秒；`0` 不限时 |
-| `TURBO_AGENT_CFD_MAX_CONCURRENCY` | 单个 CFD 批次的进程内并发上限，默认 `2`，范围 `1～20` |
-| `TURBO_AGENT_CFX_SOLVE_PARTITIONS` | 单个 CFX 求解任务的 MPI 并行分区数，默认 `20`，范围 `1～256` |
-| `TURBO_AGENT_CFX_MAX_ITERATIONS` | 设计点 CFD 与特性工况的 CFX 最大迭代次数，默认 `300`，范围 `1～1000000` |
-| `TURBO_AGENT_CFX_TURBULENCE_MODEL` | 两类 CFX 求解共用的湍流模型 Option，默认 `SST` |
-| `TURBO_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS` | CFX Dashboard snapshot 刷新间隔，默认 `2000 ms` |
-| `TURBO_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS` | 同一设计版本全部相关求解结束后的 Dashboard 保留时间，默认 `1800 s` |
-| `TURBO_AGENT_CFD_MONITOR_LOG_TAIL_CHARS` | CFX 监控内部诊断日志缓冲容量，默认 `120000` 字符；不进入公开 snapshot |
-| `TURBO_AGENT_CFX_CONVERGENCE_RMS_LIMIT` | CFX 工程收敛 RMS 阈值，默认 `1e-4` |
-| `TURBO_AGENT_CFX_CONVERGENCE_MAX_LIMIT` | CFX 工程收敛 Max Residual 阈值，默认 `1e-3` |
-| `TURBO_AGENT_CFX_CONVERGENCE_GATE` | 收敛门控，默认 `false`（仅记录与展示） |
-| `TURBO_AGENT_STRUCTURAL_MAX_CONCURRENCY` | 单个结构强度批次的进程内并发上限，默认 `2`，范围 `1～20` |
-| `TURBO_AGENT_VIZ_HOST` / `TURBO_AGENT_VIZ_PORT` | `127.0.0.1` / `9000` |
-| `TURBO_AGENT_VIZ_DEFAULT_ARTIFACT_ID` | Viewer 启动时默认打开的目录型 Artifact ID |
-| `TURBO_AGENT_VIZ_START_TIMEOUT_SECONDS` | Viewer 冷启动等待期限，默认 15 秒 |
+| `ENGINE_AGENT_ALLOWED_API_HOSTS` | 允许动态配置的 API 精确主机名 |
+| `ENGINE_AGENT_HOST` / `ENGINE_AGENT_PORT` | `127.0.0.1` / `5002` |
+| `ENGINE_AGENT_DATA_DIR` | `./var/runtime` |
+| `ENGINE_AGENT_ASSET_DIR` | `./var/assets` |
+| `ENGINE_AGENT_MODEL_DIR` | `./var/assets/compressor/models` |
+| `ENGINE_AGENT_GEOMETRY_ASSET_DIR` | 几何 EXE/模板目录 |
+| `ENGINE_AGENT_CFX_SEED_DIR` | CFX seed 与模板目录 |
+| `ENGINE_AGENT_STRUCTURAL_ASSET_DIR` | 结构程序与配置目录 |
+| `ENGINE_AGENT_CFX_*_EXE` | CFX-Pre/Solve/Post/Stop 可执行文件 |
+| `ENGINE_AGENT_NUMECA_EXE` | NUMECA/AutoGrid 可执行文件 |
+| `ENGINE_AGENT_COMMAND_TIMEOUT_SECONDS` | 通用外部命令超时，默认 300 秒 |
+| `ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS` | CFX 求解超时，默认 14400 秒；`0` 不限时 |
+| `ENGINE_AGENT_CFD_MAX_CONCURRENCY` | 单个 CFD 批次的进程内并发上限，默认 `2`，范围 `1～20` |
+| `ENGINE_AGENT_CFX_SOLVE_PARTITIONS` | 单个 CFX 求解任务的 MPI 并行分区数，默认 `20`，范围 `1～256` |
+| `ENGINE_AGENT_CFX_MAX_ITERATIONS` | 设计点 CFD 与特性工况的 CFX 最大迭代次数，默认 `300`，范围 `1～1000000` |
+| `ENGINE_AGENT_CFX_TURBULENCE_MODEL` | 两类 CFX 求解共用的湍流模型 Option，默认 `SST` |
+| `ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS` | CFX Dashboard snapshot 刷新间隔，默认 `2000 ms` |
+| `ENGINE_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS` | 同一设计版本全部相关求解结束后的 Dashboard 保留时间，默认 `1800 s` |
+| `ENGINE_AGENT_CFD_MONITOR_LOG_TAIL_CHARS` | CFX 监控内部诊断日志缓冲容量，默认 `120000` 字符；不进入公开 snapshot |
+| `ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT` | CFX 工程收敛 RMS 阈值，默认 `1e-4` |
+| `ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT` | CFX 工程收敛 Max Residual 阈值，默认 `1e-3` |
+| `ENGINE_AGENT_CFX_CONVERGENCE_GATE` | 收敛门控，默认 `false`（仅记录与展示） |
+| `ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY` | 单个结构强度批次的进程内并发上限，默认 `2`，范围 `1～20` |
+| `ENGINE_AGENT_VIZ_HOST` / `ENGINE_AGENT_VIZ_PORT` | `127.0.0.1` / `9000` |
+| `ENGINE_AGENT_VIZ_DEFAULT_ARTIFACT_ID` | Viewer 启动时默认打开的目录型 Artifact ID |
+| `ENGINE_AGENT_VIZ_START_TIMEOUT_SECONDS` | Viewer 冷启动等待期限，默认 15 秒 |
 
 完整变量、容量限制、TTL、CFD 监控和 Viewer 配置见 [.env.example](.env.example)。上述并发值在应用启动时进入不可变配置快照，修改 `.env` 后需要重启服务。不要在领域代码中散落 `os.getenv()`；新增变量应在 `Settings` 中解析和校验，再由组合根传入使用方。
 
-`TURBO_AGENT_CFX_MAX_ITERATIONS` 与 `TURBO_AGENT_CFX_TURBULENCE_MODEL` 会进入 CFX 输入的完整物理定义：设计点和兼容前处理在 CFX-Pre 会话中加载只读基础 DEF，在唯一的 `>writeCaseFile` 前写入求解设置并生成运行 DEF，随后由 `cfx5solve` 直接求解该 DEF；特性线则修改并使用保留完整物理模型与监控定义的工况 CCL。两条链路都不会修改 `var/assets` 中的基础 DEF 或 CCL seed，也不会用最小顶层 CCL 覆盖监控定义。绕过 CFX-Pre 的现成 DEF 被视为最终定义，不会在独立求解入口隐式改写；湍流模型必须是当前 CFX 版本支持、且与 seed 物理设置兼容的单行 `Option` 值。修改湍流模型后应先重新计算设计点 CFD，再以该结果作为特性工况初场，避免复用由另一模型生成的旧 `.res`。
+`ENGINE_AGENT_CFX_MAX_ITERATIONS` 与 `ENGINE_AGENT_CFX_TURBULENCE_MODEL` 会进入 CFX 输入的完整物理定义：设计点和兼容前处理在 CFX-Pre 会话中加载只读基础 DEF，在唯一的 `>writeCaseFile` 前写入求解设置并生成运行 DEF，随后由 `cfx5solve` 直接求解该 DEF；特性线则修改并使用保留完整物理模型与监控定义的工况 CCL。两条链路都不会修改 `var/assets` 中的基础 DEF 或 CCL seed，也不会用最小顶层 CCL 覆盖监控定义。绕过 CFX-Pre 的现成 DEF 被视为最终定义，不会在独立求解入口隐式改写；湍流模型必须是当前 CFX 版本支持、且与 seed 物理设置兼容的单行 `Option` 值。修改湍流模型后应先重新计算设计点 CFD，再以该结果作为特性工况初场，避免复用由另一模型生成的旧 `.res`。
 
 ## 9. 本机资产与运行数据
 
@@ -528,7 +528,7 @@ var/assets/compressor/
 只读盘点当前机器：
 
 ```powershell
-conda activate turbo-agent
+conda activate engine-agent
 python scripts/validate_external.py inspect
 ```
 
@@ -539,11 +539,11 @@ python scripts/validate_external.py inspect
 Viewer 用于按目录型 Artifact ID 打开已登记的 CFD 或结构结果。它不接受浏览器提交的本机目录或服务器绝对路径：
 
 ```powershell
-conda activate turbo-agent
-turbo-agent-viewer --artifact-id a_<16hex> --host 127.0.0.1 --port 9000
+conda activate engine-agent
+engine-agent-viewer --artifact-id a_<16hex> --host 127.0.0.1 --port 9000
 ```
 
-浏览器访问 <http://127.0.0.1:9000>。也可设置 `TURBO_AGENT_VIZ_DEFAULT_ARTIFACT_ID`，或从主 Web 页面返回的 `visualization_url` 打开。Viewer 会从 SQLite 解析相对路径并复验 Artifact 类型、范围、大小和 SHA-256；删除 `cache/scenes` 中的临时 scene 不影响原始结果。
+浏览器访问 <http://127.0.0.1:9000>。也可设置 `ENGINE_AGENT_VIZ_DEFAULT_ARTIFACT_ID`，或从主 Web 页面返回的 `visualization_url` 打开。Viewer 会从 SQLite 解析相对路径并复验 Artifact 类型、范围、大小和 SHA-256；删除 `cache/scenes` 中的临时 scene 不影响原始结果。
 
 ### 9.4 持久化、恢复与存储维护
 
@@ -565,10 +565,10 @@ SQLite 是会话和产物元数据的唯一真源；大型工程文件保存在 
 存储维护命令不会进入 `var/assets/`；`prune` 默认为 dry-run：
 
 ```powershell
-turbo-agent-storage inspect
-turbo-agent-storage reconcile
-turbo-agent-storage prune
-turbo-agent-storage prune --apply
+engine-agent-storage inspect
+engine-agent-storage reconcile
+engine-agent-storage prune
+engine-agent-storage prune --apply
 ```
 
 `inspect` 报告数据库表记录、保留类别空间、缺失文件和未登记目录；`reconcile` 只修复可验证的 manifest 状态和带可信完成标记的发布中断，不会启动或终止商业求解器。
@@ -577,10 +577,10 @@ turbo-agent-storage prune --apply
 
 ### 10.1 日常本地套件
 
-在 `turbo-agent` 环境中执行：
+在 `engine-agent` 环境中执行：
 
 ```powershell
-conda activate turbo-agent
+conda activate engine-agent
 python -m pytest -q --ignore=tests/external
 ```
 
@@ -703,7 +703,7 @@ Invoke-RestMethod `
 
 CFX 停止入口只保留在主工作区。系统先调用 `cfx5stop`（命令最多等待 30 秒），并从用户请求开始最多等待 60 秒让求解器原生退出；Windows 上逾期后使用 `taskkill.exe` 强制终止启动器及其完整子进程树。结果会明确区分原生停止、强制停止和无法确认停止，强制停止可能使未完成的 `.res` 不可用。
 
-每个实际求解工况生成 `convergence.csv`、RMS/Max 双图 `convergence.png` 与 `convergence.json`。默认仅观察，不改变求解器正常退出的成功语义；开启 `TURBO_AGENT_CFX_CONVERGENCE_GATE` 后，`not_converged` 或 `unknown` 会阻止 CFD 自动进入后续工程步骤，并把对应特性工况作为未收敛点处理，同时保留 `.res`、日志与诊断制品。
+每个实际求解工况生成 `convergence.csv`、RMS/Max 双图 `convergence.png` 与 `convergence.json`。默认仅观察，不改变求解器正常退出的成功语义；开启 `ENGINE_AGENT_CFX_CONVERGENCE_GATE` 后，`not_converged` 或 `unknown` 会阻止 CFD 自动进入后续工程步骤，并把对应特性工况作为未收敛点处理，同时保留 `.res`、日志与诊断制品。
 
 每根成功转速线输出 CSV/TXT，并在 `generate_plots=true` 时输出 PNG；至少两根转速线成功后才生成合并 CSV/PNG。设为 `false` 时仍保留数值结果及 CSV/TXT，不调用绘图；绘图失败只写入 `plot_warnings`，不会丢弃已经完成的 CFX 结果。结果清单同时记录计划预算、实际点数、缓存命中、失败点、逐线停止原因和来源 CFD run 身份。只有部分转速线成功时会明确标记为部分成功并报告成功/失败线数，不会描述为整张特性图完整成功；取消后保留已完成点和可恢复的中断状态。
 
@@ -719,13 +719,13 @@ CFX 停止入口只保留在主工作区。系统先调用 `cfx5stop`（命令�
 
 ### 安装时报 Python 版本不兼容
 
-项目只支持 Python 3.11，不支持系统 Python 3.10/3.12/3.13。先执行 `conda activate turbo-agent`，再确认 `python --version` 与 `python -m pip --version` 指向同一环境。
+项目只支持 Python 3.11，不支持系统 Python 3.10/3.12/3.13。先执行 `conda activate engine-agent`，再确认 `python --version` 与 `python -m pip --version` 指向同一环境。
 
-### `turbo-agent-web` 无法识别
+### `engine-agent-web` 无法识别
 
 ```powershell
-conda activate turbo-agent
-python -m pip show turbo-agent
+conda activate engine-agent
+python -m pip show engine-agent
 python -m pip install -e ".[dev,visualization]"
 ```
 
@@ -735,11 +735,11 @@ python -m pip install -e ".[dev,visualization]"
 
 ### 设计或评估提示模型不存在
 
-确认 `TURBO_AGENT_MODEL_DIR` 中有上文列出的 5 个精确文件名，运行 `validate_external.py inspect` 核对文件信息与哈希，并通过显式模型 golden 验证数据版本。不要把权重复制到 `src/`。
+确认 `ENGINE_AGENT_MODEL_DIR` 中有上文列出的 5 个精确文件名，运行 `validate_external.py inspect` 核对文件信息与哈希，并通过显式模型 golden 验证数据版本。不要把权重复制到 `src/`。
 
 ### Viewer 拒绝读取目录
 
-这是预期安全边界。Viewer 只接收 SQLite 中状态可用、类型为目录且校验通过的 Artifact ID；先用 `turbo-agent-storage inspect` 检查记录和缺失文件，再确认使用的是 `a_<16hex>`，不要改回绝对路径或目录选择器。
+这是预期安全边界。Viewer 只接收 SQLite 中状态可用、类型为目录且校验通过的 Artifact ID；先用 `engine-agent-storage inspect` 检查记录和缺失文件，再确认使用的是 `a_<16hex>`，不要改回绝对路径或目录选择器。
 
 ### 普通测试为什么没有发现求解器问题
 
@@ -749,12 +749,12 @@ python -m pip install -e ".[dev,visualization]"
 
 这些旧入口已在 0.2 删除：
 
-- Python 包：`src/turbo_agent/`
+- Python 包：`src/engine_agent/`
 - 依赖：`pyproject.toml`
 - 运行数据：`var/runtime/`
 - 机器资产：`var/assets/`
 
-不要重新创建导入 shim，也不要向根级 `sessions/`、`outputs/` 或 `geometry_generate/` 写入数据。当前导入与路径合同以 `src/turbo_agent/` 和 `tests/contract/` 为准。
+不要重新创建导入 shim，也不要向根级 `sessions/`、`outputs/` 或 `geometry_generate/` 写入数据。当前导入与路径合同以 `src/engine_agent/` 和 `tests/contract/` 为准。
 
 ### 中文控制台日志乱码
 

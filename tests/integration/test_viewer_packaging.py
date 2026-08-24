@@ -8,12 +8,12 @@ pytest.importorskip("pyvista")
 
 @pytest.mark.integration
 def test_packaged_viewer_health_endpoint():
-    from turbo_agent.viewer.app import app
+    from engine_agent.viewer.app import app
 
     response = app.test_client().get("/healthz")
     assert response.status_code == 200
     assert response.get_json() == {
-        "service": "turbo-agent-visualization-v3",
+        "service": "engine-agent-visualization-v3",
         "status": "ok",
     }
 
@@ -22,15 +22,15 @@ def test_packaged_viewer_health_endpoint():
 def test_viewer_application_factory_returns_independent_apps():
     from importlib import import_module
 
-    viewer_module = import_module("turbo_agent.viewer.app")
+    viewer_module = import_module("engine_agent.viewer.app")
 
     first = viewer_module.create_app({"TESTING": True})
     second = viewer_module.create_app({"TESTING": True})
 
     assert first is not second
     assert (
-        first.extensions["turbo_agent.viewer_runtime"]
-        is not second.extensions["turbo_agent.viewer_runtime"]
+        first.extensions["engine_agent.viewer_runtime"]
+        is not second.extensions["engine_agent.viewer_runtime"]
     )
     assert first.config["TESTING"] is True
     assert first.test_client().get("/healthz").status_code == 200
@@ -40,7 +40,7 @@ def test_viewer_application_factory_returns_independent_apps():
 def test_rendered_scene_url_is_served(monkeypatch, tmp_path):
     from importlib import import_module
 
-    viewer_module = import_module("turbo_agent.viewer.app")
+    viewer_module = import_module("engine_agent.viewer.app")
 
     class FakeProcessor:
         meshes = {"0.5": object()}
@@ -50,11 +50,11 @@ def test_rendered_scene_url_is_served(monkeypatch, tmp_path):
         def export_html(filepath, _settings):
             Path(filepath).write_text("<html>scene ready</html>", encoding="utf-8")
 
-    from turbo_agent.platform import RuntimePaths, Settings
+    from engine_agent.platform import RuntimePaths, Settings
 
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_DATA_DIR": str(tmp_path / "runtime"),
+            "ENGINE_AGENT_DATA_DIR": str(tmp_path / "runtime"),
         },
         project_root=tmp_path,
         warn_legacy=False,
@@ -96,7 +96,7 @@ def test_rendered_scene_url_is_served(monkeypatch, tmp_path):
 def test_viewer_readyz_loads_the_requested_artifact_before_reporting_ready(monkeypatch):
     from importlib import import_module
 
-    viewer_module = import_module("turbo_agent.viewer.app")
+    viewer_module = import_module("engine_agent.viewer.app")
     loaded = []
 
     def fake_load(artifact_id):
@@ -116,7 +116,7 @@ def test_viewer_readyz_loads_the_requested_artifact_before_reporting_ready(monke
     assert response.status_code == 200
     assert response.get_json() == {
         "data_type": "flow_field",
-        "service": "turbo-agent-visualization-v3",
+        "service": "engine-agent-visualization-v3",
         "status": "ok",
     }
     assert loaded == ["a_0123456789abcdef"]
@@ -128,7 +128,7 @@ def test_one_viewer_instance_loads_cfd_and_structural_datasets_independently(
 ):
     from importlib import import_module
 
-    viewer_module = import_module("turbo_agent.viewer.app")
+    viewer_module = import_module("engine_agent.viewer.app")
     loaded = []
     data_types = {
         "a_1111111111111111": "flow_field",
@@ -158,7 +158,7 @@ def test_one_viewer_instance_loads_cfd_and_structural_datasets_independently(
 def test_viewer_readyz_rejects_an_artifact_that_cannot_be_loaded(monkeypatch):
     from importlib import import_module
 
-    viewer_module = import_module("turbo_agent.viewer.app")
+    viewer_module = import_module("engine_agent.viewer.app")
 
     def reject_artifact(_artifact_id):
         raise viewer_module.ArtifactResolutionError("Artifact is unavailable")
@@ -182,7 +182,7 @@ def test_viewer_readyz_rejects_an_artifact_that_cannot_be_loaded(monkeypatch):
 def test_background_viewer_reuse_requires_artifact_readiness(monkeypatch):
     from importlib import import_module
 
-    viewer_module = import_module("turbo_agent.viewer.app")
+    viewer_module = import_module("engine_agent.viewer.app")
     monkeypatch.setattr(viewer_module, "_is_local_port_in_use", lambda _port: True)
     monkeypatch.setattr(viewer_module, "_probe_visualization_service", lambda _port: True)
     checked = []
@@ -204,7 +204,7 @@ def test_background_viewer_reuse_requires_artifact_readiness(monkeypatch):
 def test_background_viewer_waits_for_an_already_binding_service(monkeypatch):
     from importlib import import_module
 
-    viewer_module = import_module("turbo_agent.viewer.app")
+    viewer_module = import_module("engine_agent.viewer.app")
     monkeypatch.setattr(viewer_module, "_is_local_port_in_use", lambda _port: True)
     health_results = iter((False, False, True))
     health_checks = []

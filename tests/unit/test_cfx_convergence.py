@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.engineering.compressor.cfd.convergence import (
+from engine_agent.engineering.compressor.cfd.convergence import (
     ConvergenceRecord,
     IncrementalCfxOutReader,
     assess_cfx_convergence,
@@ -143,7 +143,7 @@ def test_malformed_residual_row_makes_assessment_unknown(tmp_path: Path):
         "+------------------------------------------------+\n",
         encoding="utf-8",
     )
-    from turbo_agent.engineering.compressor.cfd.convergence import (
+    from engine_agent.engineering.compressor.cfd.convergence import (
         assess_cfx_convergence,
     )
 

@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE_ROOT = PROJECT_ROOT / "src" / "turbo_agent"
+PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 
 
 def _imports(path: Path) -> list[str]:
@@ -27,13 +27,13 @@ def test_path_modules_have_no_agent_web_or_legacy_dependencies():
     forbidden = (
         "Tools",
         "conversation_memory",
-        "turbo_agent.agents",
-        "turbo_agent.web",
-        "turbo_agent.viewer",
-        "turbo_agent.domains",
-        "turbo_agent.infrastructure",
-        "turbo_agent.simulation",
-        "turbo_agent.tools",
+        "engine_agent.agents",
+        "engine_agent.web",
+        "engine_agent.viewer",
+        "engine_agent.domains",
+        "engine_agent.infrastructure",
+        "engine_agent.simulation",
+        "engine_agent.tools",
     )
     for relative in ("platform/paths.py", "engineering/compressor/paths.py"):
         imports = _imports(PACKAGE_ROOT / relative)
@@ -49,10 +49,10 @@ def test_importing_path_primitives_does_not_load_orchestration_or_web():
     environment["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     script = """
 import sys
-from turbo_agent.platform.paths import RuntimePaths
-from turbo_agent.engineering.compressor.paths import CompressorPaths, CFDPaths, VersionedPaths
-assert not any(name.startswith('turbo_agent.web') for name in sys.modules)
-assert 'turbo_agent.engineering.compressor.pipeline' not in sys.modules
+from engine_agent.platform.paths import RuntimePaths
+from engine_agent.engineering.compressor.paths import CompressorPaths, CFDPaths, VersionedPaths
+assert not any(name.startswith('engine_agent.web') for name in sys.modules)
+assert 'engine_agent.engineering.compressor.pipeline' not in sys.modules
 assert not any(name == 'Tools' or name.startswith('Tools.') for name in sys.modules)
 """
     completed = subprocess.run(

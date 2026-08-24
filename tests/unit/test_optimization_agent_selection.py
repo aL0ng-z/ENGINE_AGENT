@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from turbo_agent.agents.compressor.optimization import (
+from engine_agent.agents.compressor.optimization import (
     _merge_optimization_warnings,
     _select_committed_optimization_result,
     _select_global_optimization_context,

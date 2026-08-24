@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 import torch
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.design import service as design_service
-from turbo_agent.engineering.compressor.evaluation import service as evaluation_service
-from turbo_agent.platform.settings import Settings
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.design import service as design_service
+from engine_agent.engineering.compressor.evaluation import service as evaluation_service
+from engine_agent.platform.settings import Settings
 
 GOLDEN_PATH = Path(__file__).resolve().parents[1] / "golden" / "model_inference.json"
 
@@ -75,7 +75,7 @@ def test_trusted_model_assets_and_cpu_inference_match_golden(monkeypatch):
 @pytest.mark.external_model
 def test_trusted_model_assets_use_cuda_in_auto_mode():
     if not torch.cuda.is_available():
-        pytest.skip("CUDA is unavailable in the active turbo-agent environment")
+        pytest.skip("CUDA is unavailable in the active engine-agent environment")
 
     golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
     settings = Settings.from_env(warn_legacy=False)

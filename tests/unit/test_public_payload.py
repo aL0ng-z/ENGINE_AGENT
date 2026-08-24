@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from turbo_agent.web.services.progress import ProgressBroker
-from turbo_agent.platform.public_payload import (
+from engine_agent.web.services.progress import ProgressBroker
+from engine_agent.platform.public_payload import (
     MAX_PUBLIC_COLLECTION_ITEMS,
     MAX_PUBLIC_DEPTH,
     MAX_PUBLIC_TEXT_CHARS,
@@ -28,7 +28,7 @@ from turbo_agent.platform.public_payload import (
             f"share {PUBLIC_PATH_REDACTION}",
         ),
         (
-            "missing /srv/turbo-agent/runs/result.res; retry later",
+            "missing /srv/engine-agent/runs/result.res; retry later",
             f"missing {PUBLIC_PATH_REDACTION}; retry later",
         ),
         (

@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from turbo_agent.platform.console import harden_console_streams
+from engine_agent.platform.console import harden_console_streams
 
 
 def _gbk_stdout() -> io.TextIOWrapper:

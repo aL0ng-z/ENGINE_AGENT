@@ -1,5 +1,5 @@
 {
-  "contract": "turbo-agent-0.1-model-state-dict-keys",
+  "contract": "engine-agent-0.1-model-state-dict-keys",
   "models": {
     "diffusion_unet": {
       "key_count": 88,

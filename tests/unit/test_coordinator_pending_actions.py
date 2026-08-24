@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from turbo_agent.agents.compressor import coordinator
-from turbo_agent.agents.shared import task_results as task_result_contract
-from turbo_agent.agents.shared.callbacks import bind_task_result_callback
-from turbo_agent.agents.state import AgentNames
+from engine_agent.agents.compressor import coordinator
+from engine_agent.agents.shared import task_results as task_result_contract
+from engine_agent.agents.shared.callbacks import bind_task_result_callback
+from engine_agent.agents.state import AgentNames
 
 
 class _Memory:

@@ -7,17 +7,17 @@ except ModuleNotFoundError:  # Python 3.10; pytest installs its conditional toml
 
 import pytest
 
-import turbo_agent
-from turbo_agent import cli
+import engine_agent
+from engine_agent import cli
 
 
 def test_stable_package_and_infrastructure_imports():
-    from turbo_agent.platform import CommandRunner, RuntimePaths, Settings
+    from engine_agent.platform import CommandRunner, RuntimePaths, Settings
 
-    assert turbo_agent.__version__
-    assert CommandRunner.__module__.startswith("turbo_agent.platform")
-    assert RuntimePaths.__module__.startswith("turbo_agent.platform")
-    assert Settings.__module__.startswith("turbo_agent.platform")
+    assert engine_agent.__version__
+    assert CommandRunner.__module__.startswith("engine_agent.platform")
+    assert RuntimePaths.__module__.startswith("engine_agent.platform")
+    assert Settings.__module__.startswith("engine_agent.platform")
 
 
 @pytest.mark.parametrize(
@@ -36,7 +36,7 @@ def test_removed_hpc_public_surfaces_are_absent():
     assert not hasattr(cli, "hpc_characteristic_main")
     assert not (
         project_root
-        / "src/turbo_agent/engineering/compressor/characteristic/hpc.py"
+        / "src/engine_agent/engineering/compressor/characteristic/hpc.py"
     ).exists()
 
 
@@ -45,12 +45,12 @@ def test_console_scripts_and_src_discovery_are_declared():
     configuration = tomllib.loads((project_root / "pyproject.toml").read_text(encoding="utf-8"))
 
     assert configuration["project"]["scripts"] == {
-        "turbo-agent-web": "turbo_agent.cli:web_main",
-        "turbo-agent-viewer": "turbo_agent.cli:viewer_main",
-        "turbo-agent-storage": "turbo_agent.cli:storage_main",
+        "engine-agent-web": "engine_agent.cli:web_main",
+        "engine-agent-viewer": "engine_agent.cli:viewer_main",
+        "engine-agent-storage": "engine_agent.cli:storage_main",
     }
     assert all("hpc" not in name.lower() for name in configuration["project"]["scripts"])
     package_find = configuration["tool"]["setuptools"]["packages"]["find"]
     assert "src" in package_find["where"]
-    assert "turbo_agent.*" in package_find["include"]
+    assert "engine_agent.*" in package_find["include"]
     assert configuration["tool"]["setuptools"]["include-package-data"] is True

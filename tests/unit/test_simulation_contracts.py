@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.engineering.shared.contracts import SimulationRequest
+from engine_agent.engineering.shared.contracts import SimulationRequest
 
 
 def test_simulation_request_is_immutable_and_resolves_working_directory(tmp_path):

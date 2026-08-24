@@ -1,6 +1,6 @@
 import pytest
 
-from turbo_agent.engineering.compressor.cfd.solver_settings import (
+from engine_agent.engineering.compressor.cfd.solver_settings import (
     CfxSolverSettingsError,
     apply_cfx_solver_settings,
     inject_cfx_pre_solver_settings,

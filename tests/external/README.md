@@ -24,8 +24,8 @@ python scripts/validate_external.py inspect --project-root . --write `
 configure the complete relative-path set explicitly as a JSON string array:
 
 ```powershell
-$env:TURBO_AGENT_REQUIRED_MODEL_ASSETS='["approved-model.pth","normalization.npy"]'
-$env:TURBO_AGENT_REQUIRED_CFX_SEED_ASSETS='["approved.def","approved.cgns"]'
+$env:ENGINE_AGENT_REQUIRED_MODEL_ASSETS='["approved-model.pth","normalization.npy"]'
+$env:ENGINE_AGENT_REQUIRED_CFX_SEED_ASSETS='["approved.def","approved.cgns"]'
 ```
 
 An empty set, duplicate, absolute path, or `..` path is refused. A single

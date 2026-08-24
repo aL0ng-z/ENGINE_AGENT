@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.web import cfd_monitor
-from turbo_agent.engineering.compressor.cfd.monitoring import (
+from engine_agent.web import cfd_monitor
+from engine_agent.engineering.compressor.cfd.monitoring import (
     CfxPipelineMonitor,
     MonitorGroupKey,
 )
-from turbo_agent.platform.public_payload import PUBLIC_PATH_REDACTION
+from engine_agent.platform.public_payload import PUBLIC_PATH_REDACTION
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WEB_ROOT = PROJECT_ROOT / "src" / "turbo_agent" / "web"
+WEB_ROOT = PROJECT_ROOT / "src" / "engine_agent" / "web"
 
 
 class _FakeServer:

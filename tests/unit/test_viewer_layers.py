@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pyvista as pv
 
-from turbo_agent.viewer.flow import FlowFieldProcessor
-from turbo_agent.viewer.structural import StructuralStrengthProcessor
+from engine_agent.viewer.flow import FlowFieldProcessor
+from engine_agent.viewer.structural import StructuralStrengthProcessor
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-VIEWER_ROOT = PROJECT_ROOT / "src" / "turbo_agent" / "viewer"
+VIEWER_ROOT = PROJECT_ROOT / "src" / "engine_agent" / "viewer"
 
 
 class RecordingPlotter:
@@ -85,15 +85,15 @@ def test_processor_facades_compose_real_layer_implementations():
         == set()
     )
 
-    assert FlowFieldProcessor.parse_file.__module__ == ("turbo_agent.viewer.parsing.flow")
-    assert FlowFieldProcessor.detect_shocks.__module__ == ("turbo_agent.viewer.analysis.flow")
-    assert FlowFieldProcessor.fit_line_to_points.__module__ == ("turbo_agent.viewer.analysis.flow")
-    assert FlowFieldProcessor._render_to_plotter.__module__ == ("turbo_agent.viewer.rendering.flow")
+    assert FlowFieldProcessor.parse_file.__module__ == ("engine_agent.viewer.parsing.flow")
+    assert FlowFieldProcessor.detect_shocks.__module__ == ("engine_agent.viewer.analysis.flow")
+    assert FlowFieldProcessor.fit_line_to_points.__module__ == ("engine_agent.viewer.analysis.flow")
+    assert FlowFieldProcessor._render_to_plotter.__module__ == ("engine_agent.viewer.rendering.flow")
     assert StructuralStrengthProcessor.parse_plt_file.__module__ == (
-        "turbo_agent.viewer.parsing.structural"
+        "engine_agent.viewer.parsing.structural"
     )
     assert StructuralStrengthProcessor._render_to_plotter.__module__ == (
-        "turbo_agent.viewer.rendering.structural"
+        "engine_agent.viewer.rendering.structural"
     )
 
 

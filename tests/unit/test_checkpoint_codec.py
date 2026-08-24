@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 import numpy as np
 import pytest
 
-from turbo_agent.agents.session.codec import (
+from engine_agent.agents.session.codec import (
     CheckpointCodec,
     CheckpointTooLargeError,
     UnsupportedCheckpointValue,

@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from turbo_agent.engineering.compressor.geometry.atomic import (
+from engine_agent.engineering.compressor.geometry.atomic import (
     copy_files_to_new_folder,
     generate_geomturbo,
 )
-from turbo_agent.engineering.compressor.geometry.status import (
+from engine_agent.engineering.compressor.geometry.status import (
     is_geomturbo_based_on_cfx_seed,
 )
 

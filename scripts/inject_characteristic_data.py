@@ -125,7 +125,7 @@ def _resolve_configured_runtime_roots(
 ) -> tuple[Path, ...]:
     """Return existing canonical then legacy roots without creating either."""
 
-    configured = Path(os.getenv("TURBO_AGENT_DATA_DIR", "var")).expanduser()
+    configured = Path(os.getenv("ENGINE_AGENT_DATA_DIR", "var")).expanduser()
     if not configured.is_absolute():
         configured = project_root / configured
     candidates = (configured.joinpath(*runtime_parts), project_root.joinpath(*legacy_parts))
@@ -594,7 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--session",
         required=True,
-        help="session JSON under TURBO_AGENT_DATA_DIR/sessions or legacy sessions/",
+        help="session JSON under ENGINE_AGENT_DATA_DIR/sessions or legacy sessions/",
     )
     parser.add_argument(
         "--input",

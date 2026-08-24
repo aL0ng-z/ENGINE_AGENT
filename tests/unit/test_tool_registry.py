@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from pydantic import BaseModel, Field, ValidationError
 import pytest
 
-from turbo_agent.tooling import (
+from engine_agent.tooling import (
     CancellationToken,
     ComponentModule,
     DuplicateComponentError,
@@ -197,7 +197,7 @@ def test_component_registration_is_atomic_and_capability_checked():
 
 
 def test_canonical_compressor_spec_invokes_with_execution_context(monkeypatch):
-    from turbo_agent.engineering.compressor.evaluation import tool as evaluation
+    from engine_agent.engineering.compressor.evaluation import tool as evaluation
 
     calls = []
 
@@ -228,7 +228,7 @@ def test_canonical_compressor_spec_invokes_with_execution_context(monkeypatch):
 
 
 def test_design_tool_uses_request_settings_for_omitted_defaults(monkeypatch):
-    from turbo_agent.engineering.compressor.design import tool as design
+    from engine_agent.engineering.compressor.design import tool as design
 
     calls = []
 
@@ -265,7 +265,7 @@ def test_design_tool_uses_request_settings_for_omitted_defaults(monkeypatch):
 def test_canonical_compressor_spec_honours_context_cancellation_before_handler(
     monkeypatch,
 ):
-    from turbo_agent.engineering.compressor.evaluation import tool as evaluation
+    from engine_agent.engineering.compressor.evaluation import tool as evaluation
 
     called = False
 

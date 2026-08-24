@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from turbo_agent.engineering.compressor.optimization import tool
-from turbo_agent.tooling import ExecutionContext, TaskStatus
+from engine_agent.engineering.compressor.optimization import tool
+from engine_agent.tooling import ExecutionContext, TaskStatus
 
 
 def test_optimization_tool_publishes_usable_partial_result(monkeypatch) -> None:

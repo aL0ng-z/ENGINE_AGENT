@@ -2,12 +2,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-from turbo_agent.engineering.compressor.cfd.adapter import (
+from engine_agent.engineering.compressor.cfd.adapter import (
     CfxCommandFactory,
     CfxRunner,
     cfx_pre_error_detail,
 )
-from turbo_agent.platform import CommandResult, CommandRunner
+from engine_agent.platform import CommandResult, CommandRunner
 
 
 def test_cfx_command_factory_builds_shell_free_batch_and_solve_specs(tmp_path):

@@ -13,12 +13,12 @@ import textwrap
 
 import pytest
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.platform import Settings
-from turbo_agent.web.app import create_app
-from turbo_agent.web.blueprints.chat import _sanitize_public_payload
-from turbo_agent.platform.public_payload import PUBLIC_PATH_REDACTION
-from turbo_agent.web.services.progress import ProgressBroker
+from engine_agent.bootstrap import create_application_container
+from engine_agent.platform import Settings
+from engine_agent.web.app import create_app
+from engine_agent.web.blueprints.chat import _sanitize_public_payload
+from engine_agent.platform.public_payload import PUBLIC_PATH_REDACTION
+from engine_agent.web.services.progress import ProgressBroker
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = json.loads(
@@ -30,11 +30,11 @@ CENSUS_GOLDEN = json.loads(
     )
 )
 SCHEMAS = {schema["id"]: schema for schema in GOLDEN["event_schemas"]}
-SOURCE_ROOT = PROJECT_ROOT / "src" / "turbo_agent"
+SOURCE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 EVENT_SOURCE_DIRS = tuple(SOURCE_ROOT / child for child in ("agents", "engineering", "web"))
 PRODUCER_DEFINITIONS = {
     (
-        contract["callable"].rsplit(".", 1)[0].removeprefix("turbo_agent.").replace(".", "/")
+        contract["callable"].rsplit(".", 1)[0].removeprefix("engine_agent.").replace(".", "/")
         + ".py",
         contract["callable"].rsplit(".", 1)[1],
     )
@@ -278,7 +278,7 @@ ENGINEERING_SAMPLES = {
 @pytest.mark.parametrize("schema_id", ENGINEERING_SAMPLES)
 def test_engineering_event_schema_through_real_progress_sse(schema_id, tmp_path):
     application = _application(tmp_path)
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     session_id = f"golden-{schema_id.replace('_', '-')}"
     services.progress.forward_engineering_event(session_id, ENGINEERING_SAMPLES[schema_id])
     if schema_id not in {"complete", "error"}:
@@ -361,7 +361,7 @@ def test_progress_logging_never_prints_payload_values(capsys):
 
 def test_heartbeat_and_subscription_error_variants_use_real_sse_endpoint(tmp_path, monkeypatch):
     application = _application(tmp_path)
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     session_id = "golden-heartbeat"
     services.progress.publish(
         session_id,
@@ -447,9 +447,9 @@ class _ArtifactBoundaryWorkflow:
             "intent": "visualization",
             "waiting_for_user": False,
             "design_params": {
-                "csv_path": "/srv/turbo-agent/design.csv",
+                "csv_path": "/srv/engine-agent/design.csv",
                 "scheme_csv_paths": {
-                    "1": "/srv/turbo-agent/scheme-1.csv",
+                    "1": "/srv/engine-agent/scheme-1.csv",
                     "2": "/api/artifacts/a_3333333333333335",
                 },
                 "plt_files": [
@@ -460,12 +460,12 @@ class _ArtifactBoundaryWorkflow:
             },
             "evaluation_results": {
                 "source_file": r"C:\runtime\evaluation.dat",
-                "summary": "result text /srv/turbo-agent/evaluation.dat stays readable",
+                "summary": "result text /srv/engine-agent/evaluation.dat stays readable",
             },
             "agent_messages": [
                 {
-                    "content": "ordinary message /srv/turbo-agent/message.txt",
-                    "source_file": "/srv/turbo-agent/private.log",
+                    "content": "ordinary message /srv/engine-agent/message.txt",
+                    "source_file": "/srv/engine-agent/private.log",
                 }
             ],
             "collaboration_log": [
@@ -482,7 +482,7 @@ class _ArtifactBoundaryWorkflow:
                     "artifact_id": "not-an-artifact-id",
                     "image_path": "/api/artifacts/a_3333333333333332",
                     "json_path": "/outputs/visualization/result.json",
-                    "dat_path": "/srv/turbo-agent/result.dat",
+                    "dat_path": "/srv/engine-agent/result.dat",
                     "nested": [
                         {
                             "plot_path": "/api/artifacts/a_3333333333333333",
@@ -515,7 +515,7 @@ def test_chat_stream_json_events_and_paired_progress_sse(
     mode, schema_id, status, terminal_schema, tmp_path, monkeypatch
 ):
     application = _application(tmp_path)
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     services.runtime_config.workflow = _ChatWorkflow(mode)
     services.callbacks.bind = _no_callbacks
     session_id = f"golden-chat-{mode.replace('_', '-')}"
@@ -556,7 +556,7 @@ def test_chat_stream_json_events_and_paired_progress_sse(
 
 def test_chat_response_recursively_rejects_non_artifact_paths(tmp_path):
     application = _application(tmp_path)
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     services.runtime_config.workflow = _ArtifactBoundaryWorkflow()
     services.callbacks.bind = _no_callbacks
 
@@ -611,15 +611,15 @@ def test_chat_response_recursively_rejects_non_artifact_paths(tmp_path):
     )
     assert "/outputs" not in structured_references
     assert "/static/images" not in structured_references
-    assert "/srv/turbo-agent" not in structured_references
+    assert "/srv/engine-agent" not in structured_references
     assert r"C:\runtime" not in structured_references
 
 
 def test_chat_exception_redacts_embedded_paths_from_http_and_progress_sse(tmp_path):
     application = _application(tmp_path)
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     windows_secret = r"C:\private\solver\case.def"
-    posix_secret = "/srv/turbo-agent/runs/result.res"
+    posix_secret = "/srv/engine-agent/runs/result.res"
 
     class FailingWorkflow:
         @staticmethod
@@ -658,7 +658,7 @@ def test_location_collections_sanitize_values_under_integer_keys():
     assert _sanitize_public_payload(
         {
             "scheme_csv_paths": {
-                1: "/srv/turbo-agent/scheme-1.csv",
+                1: "/srv/engine-agent/scheme-1.csv",
                 2: "/api/artifacts/a_4444444444444444",
             }
         }
@@ -676,9 +676,9 @@ def test_unknown_keys_redact_exact_and_embedded_absolute_paths():
             "artifacts": {
                 "plot": r"C:\runtime\plot.png",
                 "mesh": r"\\solver\share\mesh.dat",
-                "report": "/srv/turbo-agent/report.txt",
+                "report": "/srv/engine-agent/report.txt",
                 "published": "/api/artifacts/a_5555555555555555",
-                "description": "report remains at /srv/turbo-agent/report.txt",
+                "description": "report remains at /srv/engine-agent/report.txt",
             }
         }
     ) == {
@@ -694,14 +694,14 @@ def test_unknown_keys_redact_exact_and_embedded_absolute_paths():
 
 def test_history_and_restore_sanitize_structured_message_locations(tmp_path):
     application = _application(tmp_path)
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     memory = services.container.session_registry.get("artifact-history")
     memory.conversation_history.append(
         {
             "role": "assistant",
             "content": {
-                "source_file": "/srv/turbo-agent/private/result.dat",
-                "message": "ordinary text /srv/turbo-agent/private/result.dat remains",
+                "source_file": "/srv/engine-agent/private/result.dat",
+                "message": "ordinary text /srv/engine-agent/private/result.dat remains",
             },
             "timestamp": "2026-07-21T12:00:00+00:00",
             "turn_id": "turn-artifact-history",

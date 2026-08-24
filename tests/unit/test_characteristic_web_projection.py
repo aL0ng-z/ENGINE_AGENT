@@ -4,16 +4,16 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from turbo_agent.agents.compressor.simulation import (
+from engine_agent.agents.compressor.simulation import (
     _apply_characteristic_presentations,
     _characteristic_plot_warnings,
 )
-from turbo_agent.agents.session import ConversationMemory
-from turbo_agent.engineering.compressor.run_lifecycle import (
+from engine_agent.agents.session import ConversationMemory
+from engine_agent.engineering.compressor.run_lifecycle import (
     _logical_result_directories,
 )
-from turbo_agent.web.blueprints.sessions import _artifact_gallery
-from turbo_agent.web.services.progress import ProgressBroker
+from engine_agent.web.blueprints.sessions import _artifact_gallery
+from engine_agent.web.services.progress import ProgressBroker
 
 
 def test_characteristic_generate_plots_default_survives_clear_and_old_session_merge():
@@ -295,7 +295,7 @@ def test_restored_gallery_keeps_one_representative_per_characteristic_run():
 def test_frontend_uses_characteristic_scheme_type_for_gallery():
     project_root = Path(__file__).resolve().parents[2]
     progress = (
-        project_root / "src" / "turbo_agent" / "web" / "static" / "js" / "app" / "progress.js"
+        project_root / "src" / "engine_agent" / "web" / "static" / "js" / "app" / "progress.js"
     ).read_text(encoding="utf-8")
 
     assert "scheme => scheme.type === 'characteristic'" in progress
@@ -362,7 +362,7 @@ def test_characteristic_progress_projects_plan_point_and_terminal_fields():
 def test_frontend_handles_characteristic_execution_events_with_safe_percentages():
     project_root = Path(__file__).resolve().parents[2]
     progress = (
-        project_root / "src" / "turbo_agent" / "web" / "static" / "js" / "app" / "progress.js"
+        project_root / "src" / "engine_agent" / "web" / "static" / "js" / "app" / "progress.js"
     ).read_text(encoding="utf-8")
 
     for event_name in (

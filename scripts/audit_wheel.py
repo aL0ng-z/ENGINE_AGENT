@@ -1,4 +1,4 @@
-"""Audit a TurboAgent 0.3 wheel for release-boundary regressions."""
+"""Audit an EngineAgent 0.3 wheel for release-boundary regressions."""
 
 from __future__ import annotations
 
@@ -11,15 +11,15 @@ import zipfile
 
 FORBIDDEN_PREFIXES = (
     "Tools/",
-    "turbo_agent/domain/",
-    "turbo_agent/domains/",
-    "turbo_agent/infrastructure/",
-    "turbo_agent/simulation/",
-    "turbo_agent/tools/",
-    "turbo_agent/agents/experts/",
+    "engine_agent/domain/",
+    "engine_agent/domains/",
+    "engine_agent/infrastructure/",
+    "engine_agent/simulation/",
+    "engine_agent/tools/",
+    "engine_agent/agents/experts/",
 )
 FORBIDDEN_FILES = {
-    "_turbo_agent_compat.py",
+    "_engine_agent_compat.py",
     "conversation_memory.py",
     "i18n_messages.py",
     "langgraph_multi_agent_config.py",
@@ -27,9 +27,9 @@ FORBIDDEN_FILES = {
     "langgraph_multi_agent_workflow.py",
     "langgraph_tools.py",
     "web_app_multi_agent.py",
-    "turbo_agent/agents/legacy_nodes.py",
-    "turbo_agent/agents/tools.py",
-    "turbo_agent/engineering/compressor/characteristic/hpc.py",
+    "engine_agent/agents/legacy_nodes.py",
+    "engine_agent/agents/tools.py",
+    "engine_agent/engineering/compressor/characteristic/hpc.py",
 }
 FORBIDDEN_IMPORTS = (
     "Tools",
@@ -40,35 +40,35 @@ FORBIDDEN_IMPORTS = (
     "langgraph_multi_agent_workflow",
     "langgraph_tools",
     "web_app_multi_agent",
-    "turbo_agent.domain",
-    "turbo_agent.domains",
-    "turbo_agent.infrastructure",
-    "turbo_agent.simulation",
-    "turbo_agent.tools",
-    "turbo_agent.agents.experts",
-    "turbo_agent.agents.legacy_nodes",
-    "turbo_agent.agents.tools",
+    "engine_agent.domain",
+    "engine_agent.domains",
+    "engine_agent.infrastructure",
+    "engine_agent.simulation",
+    "engine_agent.tools",
+    "engine_agent.agents.experts",
+    "engine_agent.agents.legacy_nodes",
+    "engine_agent.agents.tools",
 )
 REQUIRED_PACKAGE_FILES = {
-    "turbo_agent/bootstrap.py",
-    "turbo_agent/cli.py",
-    "turbo_agent/platform/settings.py",
-    "turbo_agent/tooling/contracts.py",
-    "turbo_agent/tooling/registry.py",
-    "turbo_agent/tooling/langchain.py",
-    "turbo_agent/tooling/mcp.py",
-    "turbo_agent/engineering/compressor/component.py",
-    "turbo_agent/web/app.py",
-    "turbo_agent/web/static/vendor/PLOTLY-LICENSE.txt",
-    "turbo_agent/web/static/vendor/plotly-basic-2.27.0.min.js",
-    "turbo_agent/viewer/app.py",
+    "engine_agent/bootstrap.py",
+    "engine_agent/cli.py",
+    "engine_agent/platform/settings.py",
+    "engine_agent/tooling/contracts.py",
+    "engine_agent/tooling/registry.py",
+    "engine_agent/tooling/langchain.py",
+    "engine_agent/tooling/mcp.py",
+    "engine_agent/engineering/compressor/component.py",
+    "engine_agent/web/app.py",
+    "engine_agent/web/static/vendor/PLOTLY-LICENSE.txt",
+    "engine_agent/web/static/vendor/plotly-basic-2.27.0.min.js",
+    "engine_agent/viewer/app.py",
 }
 REQUIRED_ENTRY_POINTS = {
-    "turbo-agent-web": "turbo_agent.cli:web_main",
-    "turbo-agent-viewer": "turbo_agent.cli:viewer_main",
-    "turbo-agent-storage": "turbo_agent.cli:storage_main",
+    "engine-agent-web": "engine_agent.cli:web_main",
+    "engine-agent-viewer": "engine_agent.cli:viewer_main",
+    "engine-agent-storage": "engine_agent.cli:storage_main",
 }
-FORBIDDEN_ENTRY_POINT_NAMES = {"turbo-agent-characteristic-hpc"}
+FORBIDDEN_ENTRY_POINT_NAMES = {"engine-agent-characteristic-hpc"}
 FORBIDDEN_ASSET_SUFFIXES = {
     ".exe",
     ".dll",
@@ -138,7 +138,7 @@ def audit_wheel(path: Path) -> dict[str, object]:
         if missing:
             raise WheelAuditError("missing package entries: " + ", ".join(missing))
         plotly_javascript = archive.read(
-            "turbo_agent/web/static/vendor/plotly-basic-2.27.0.min.js"
+            "engine_agent/web/static/vendor/plotly-basic-2.27.0.min.js"
         )
         if (
             b"plotly.js (basic - minified) v2.27.0"
@@ -159,10 +159,10 @@ def audit_wheel(path: Path) -> dict[str, object]:
             for key, _, value in (line.partition(":"),)
         }
         if (
-            metadata_fields.get("Name") != "turbo-agent"
+            metadata_fields.get("Name") != "engine-agent"
             or metadata_fields.get("Version") != "0.3.0"
         ):
-            raise WheelAuditError("wheel metadata is not turbo-agent 0.3.0")
+            raise WheelAuditError("wheel metadata is not engine-agent 0.3.0")
 
         entry_names = [name for name in names if name.endswith(".dist-info/entry_points.txt")]
         if len(entry_names) != 1:
@@ -194,7 +194,7 @@ def audit_wheel(path: Path) -> dict[str, object]:
         import_offenders = []
         path_mutations = []
         for name in names:
-            if not name.startswith("turbo_agent/") or not name.endswith(".py"):
+            if not name.startswith("engine_agent/") or not name.endswith(".py"):
                 continue
             module_path = PurePosixPath(name)
             if module_path.name != "__init__.py" and module_path.stem != module_path.stem.lower():

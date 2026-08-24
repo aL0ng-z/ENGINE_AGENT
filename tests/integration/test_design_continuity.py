@@ -6,22 +6,22 @@ from pathlib import Path
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel
 
-from turbo_agent.agents.compressor.design_state import (
+from engine_agent.agents.compressor.design_state import (
     DESIGN_PARAMETER_KEYS,
     persist_manual_design,
     read_design_params,
     record_evaluated_performance,
     select_performance_superlative,
 )
-from turbo_agent.agents.compressor.planning import BLADE_21D_PARAMS_ORDER
-from turbo_agent.agents.session import ConversationMemory, get_memory
-from turbo_agent.agents.session.codec import CheckpointCodec
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.component import _runtime_bound_spec
-from turbo_agent.engineering.compressor.geometry.step import save_versioned_scheme_csv
-from turbo_agent.platform import Settings
-from turbo_agent.tooling import TaskResult, TaskStatus, ToolSpec
-from turbo_agent.web.blueprints.chat import _initial_state
+from engine_agent.agents.compressor.planning import BLADE_21D_PARAMS_ORDER
+from engine_agent.agents.session import ConversationMemory, get_memory
+from engine_agent.agents.session.codec import CheckpointCodec
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.component import _runtime_bound_spec
+from engine_agent.engineering.compressor.geometry.step import save_versioned_scheme_csv
+from engine_agent.platform import Settings
+from engine_agent.tooling import TaskResult, TaskStatus, ToolSpec
+from engine_agent.web.blueprints.chat import _initial_state
 
 
 class _Input(BaseModel):
@@ -154,7 +154,7 @@ def test_manual_21d_design_survives_a_new_turn_and_remains_optimizable(tmp_path)
 def test_compound_top5_highest_evaluated_efficiency_de_v2_then_cfd_same_identity(
     tmp_path, monkeypatch
 ):
-    from turbo_agent.agents.compressor import optimization, simulation, visualization
+    from engine_agent.agents.compressor import optimization, simulation, visualization
 
     session_id = "session_compound_design_flow"
     turn_id = "turn_compound_design_flow"

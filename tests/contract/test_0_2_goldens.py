@@ -66,7 +66,7 @@ def test_golden_files_are_canonical_utf8_json():
 
 
 def test_web_route_and_method_golden():
-    from turbo_agent.web.app import create_app
+    from engine_agent.web.app import create_app
 
     application = create_app({"TESTING": True}, initialize=False)
     actual = [
@@ -81,9 +81,9 @@ def test_web_route_and_method_golden():
 
 
 def test_web_json_field_goldens(monkeypatch, tmp_path):
-    from turbo_agent.web import app as web_module
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
+    from engine_agent.web import app as web_module
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
 
     contract = _load_golden("web_http.json")
     container = create_application_container(
@@ -92,7 +92,7 @@ def test_web_json_field_goldens(monkeypatch, tmp_path):
     application = web_module.create_app(
         {"TESTING": True}, container=container, initialize=False
     )
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     services.runtime_config.workflow = object()
     services.runtime_config.initialized = False
     services.state.active_job_session_id = None
@@ -138,11 +138,11 @@ def test_web_json_field_goldens(monkeypatch, tmp_path):
 
 
 def test_sse_field_and_transport_golden():
-    from turbo_agent.web import app as web_module
+    from engine_agent.web import app as web_module
 
     contract = _load_golden("web_http.json")["sse"]
     application = web_module.create_app({"TESTING": True}, initialize=False)
-    broker = application.extensions["turbo_agent.web_services"].progress
+    broker = application.extensions["engine_agent.web_services"].progress
     session_id = "golden-sse"
     broker.remove(session_id)
     broker.publish(
@@ -177,10 +177,10 @@ def test_sse_field_and_transport_golden():
 
 
 def test_langchain_tool_name_and_full_input_schema_golden():
-    from turbo_agent.engineering.compressor.component import build_compressor_component
-    from turbo_agent.platform import RuntimePaths, Settings
-    from turbo_agent.tooling import ExecutionContext
-    from turbo_agent.tooling.langchain import tool_specs_to_structured_tools
+    from engine_agent.engineering.compressor.component import build_compressor_component
+    from engine_agent.platform import RuntimePaths, Settings
+    from engine_agent.tooling import ExecutionContext
+    from engine_agent.tooling.langchain import tool_specs_to_structured_tools
 
     settings = Settings.from_env({}, project_root=PROJECT_ROOT, warn_legacy=False)
     component = build_compressor_component(settings, RuntimePaths.from_settings(settings))
@@ -190,7 +190,7 @@ def test_langchain_tool_name_and_full_input_schema_golden():
     )
 
     actual = {
-        "contract": "turbo-agent-0.1-langchain-tools",
+        "contract": "engine-agent-0.1-langchain-tools",
         "count": len(tools),
         "tools": [
             {
@@ -216,7 +216,7 @@ def test_cli_entrypoint_golden():
 
 
 def test_viewer_and_storage_cli_surface_contract(capsys):
-    from turbo_agent import cli
+    from engine_agent import cli
 
     with pytest.raises(SystemExit) as viewer_exit:
         cli.viewer_main(["--help"])
@@ -235,7 +235,7 @@ def test_viewer_and_storage_cli_surface_contract(capsys):
 
 
 def test_minimal_session_json_and_schema_golden():
-    from turbo_agent.agents.session import ConversationMemory, MEMORY_SCHEMA_VERSION
+    from engine_agent.agents.session import ConversationMemory, MEMORY_SCHEMA_VERSION
 
     expected = _load_golden("minimal_session.json")
     assert set(expected) == {
@@ -256,10 +256,10 @@ def test_minimal_session_json_and_schema_golden():
 
 
 def test_21d_blade_parameter_order_golden():
-    from turbo_agent.engineering.compressor.contracts.blade import BLADE_PARAMETER_SPECS
+    from engine_agent.engineering.compressor.contracts.blade import BLADE_PARAMETER_SPECS
 
     actual = {
-        "contract": "turbo-agent-0.1-blade-parameters",
+        "contract": "engine-agent-0.1-blade-parameters",
         "dimension": len(BLADE_PARAMETER_SPECS),
         "ordered_parameters": [
             {
@@ -278,11 +278,11 @@ def test_21d_blade_parameter_order_golden():
 
 def test_model_state_dict_key_goldens_without_loading_weights():
     torch = pytest.importorskip("torch")
-    from turbo_agent.engineering.compressor.models.diffusion_unet import (
+    from engine_agent.engineering.compressor.models.diffusion_unet import (
         UNet1D as DiffusionUNet,
     )
-    from turbo_agent.engineering.compressor.models.prior_unet import UNet1D as PriorUNet
-    from turbo_agent.engineering.compressor.models.vit import ViT
+    from engine_agent.engineering.compressor.models.prior_unet import UNet1D as PriorUNet
+    from engine_agent.engineering.compressor.models.vit import ViT
 
     with torch.device("meta"):
         models = {
@@ -306,7 +306,7 @@ def test_model_state_dict_key_goldens_without_loading_weights():
             ),
         }
     actual = {
-        "contract": "turbo-agent-0.1-model-state-dict-keys",
+        "contract": "engine-agent-0.1-model-state-dict-keys",
         "models": {
             name: {
                 "key_count": len(model.state_dict()),

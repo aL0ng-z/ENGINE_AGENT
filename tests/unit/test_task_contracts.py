@@ -1,8 +1,8 @@
 import pytest
 
-from turbo_agent.engineering.compressor.contracts import TaskRequest, VersionRef
-from turbo_agent.engineering.compressor.paths import VersionedPaths
-from turbo_agent.tooling import TaskResult, TaskStatus
+from engine_agent.engineering.compressor.contracts import TaskRequest, VersionRef
+from engine_agent.engineering.compressor.paths import VersionedPaths
+from engine_agent.tooling import TaskResult, TaskStatus
 
 
 def test_version_reference_is_shared_with_engineering_path_validation():

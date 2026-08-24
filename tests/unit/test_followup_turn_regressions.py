@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from turbo_agent.agents.compressor import coordinator, evaluation
-from turbo_agent.agents.session.model import ConversationMemory
-from turbo_agent.agents.state import AgentNames, EdgeConditions
+from engine_agent.agents.compressor import coordinator, evaluation
+from engine_agent.agents.session.model import ConversationMemory
+from engine_agent.agents.state import AgentNames, EdgeConditions
 
 
 class _Memory:

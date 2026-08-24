@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from turbo_agent.agents.session.model import ConversationMemory
-from turbo_agent.agents.shared.chat import (
+from engine_agent.agents.session.model import ConversationMemory
+from engine_agent.agents.shared.chat import (
     _check_and_handle_param_modification,
     _execute_simulation_config_modification,
 )
-from turbo_agent.agents.state import CHARACTERISTIC_CONFIG_DEFAULTS
+from engine_agent.agents.state import CHARACTERISTIC_CONFIG_DEFAULTS
 
 
 def test_characteristic_config_update_only_invalidates_characteristic_results() -> None:

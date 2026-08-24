@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.agents.compressor.simulation import _resolve_cfd_target
-from turbo_agent.engineering.compressor.cfd import step_post, step_support
-from turbo_agent.engineering.compressor.structural import step as structural_step
+from engine_agent.agents.compressor.simulation import _resolve_cfd_target
+from engine_agent.engineering.compressor.cfd import step_post, step_support
+from engine_agent.engineering.compressor.structural import step as structural_step
 
 
 class _RecordingSink:
@@ -50,8 +50,8 @@ def test_cfd_target_defaults_to_visualization_except_explicit_early_stop(
 
 
 def test_cfd_visualization_requires_ready_viewer(monkeypatch, tmp_path):
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
 
     viewer_calls = []
 
@@ -89,8 +89,8 @@ def test_cfd_visualization_requires_ready_viewer(monkeypatch, tmp_path):
 
 
 def test_cfd_visualization_returns_artifact_id_without_server_path(monkeypatch, tmp_path):
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
 
     viewer_calls = []
 
@@ -142,9 +142,9 @@ def test_cfd_visualization_returns_artifact_id_without_server_path(monkeypatch, 
 
 
 def test_managed_visualization_rejects_prepublication_directory_registration(tmp_path):
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
-    from turbo_agent.web.services import WebServices
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
+    from engine_agent.web.services import WebServices
 
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
     container = create_application_container(
@@ -208,8 +208,8 @@ def test_managed_visualization_rejects_prepublication_directory_registration(tmp
 def test_structural_visualization_launches_directory_artifact_without_path_projection(
     monkeypatch, tmp_path
 ):
-    from turbo_agent.bootstrap import create_application_container
-    from turbo_agent.platform import Settings
+    from engine_agent.bootstrap import create_application_container
+    from engine_agent.platform import Settings
 
     viewer_calls = []
 
@@ -259,7 +259,7 @@ def test_structural_visualization_launches_directory_artifact_without_path_proje
 
 
 def test_simulation_memory_projection_uses_viewer_artifact_id():
-    source = Path(__file__).resolve().parents[2] / "src/turbo_agent/agents/compressor/simulation.py"
+    source = Path(__file__).resolve().parents[2] / "src/engine_agent/agents/compressor/simulation.py"
     script = source.read_text(encoding="utf-8")
 
     assert 'viz_reference = viz_data.get("artifact_id")' in script
@@ -269,7 +269,7 @@ def test_simulation_memory_projection_uses_viewer_artifact_id():
 
 def test_frontend_cfd_delivery_contract_uses_turns_and_real_terminal_states():
     root = Path(__file__).resolve().parents[2]
-    web_root = root / "src" / "turbo_agent" / "web"
+    web_root = root / "src" / "engine_agent" / "web"
     core = (web_root / "static/js/app/core.js").read_text(encoding="utf-8")
     progress = (web_root / "static/js/app/progress.js").read_text(encoding="utf-8")
     visualization = (web_root / "static/js/app/visualization.js").read_text(encoding="utf-8")
@@ -300,7 +300,7 @@ def test_frontend_cfd_delivery_contract_uses_turns_and_real_terminal_states():
 def test_frontend_task_result_phases_only_advance_after_completed():
     root = Path(__file__).resolve().parents[2]
     progress = (
-        root / "src/turbo_agent/web/static/js/app/progress.js"
+        root / "src/engine_agent/web/static/js/app/progress.js"
     ).read_text(encoding="utf-8")
 
     assert "const taskPhase = String(data.phase || 'completed').toLowerCase()" in progress
@@ -318,7 +318,7 @@ def test_frontend_task_result_phases_only_advance_after_completed():
 def test_frontend_stop_waits_for_persisted_terminal_state_by_exact_run_identity():
     root = Path(__file__).resolve().parents[2]
     visualization = (
-        root / "src/turbo_agent/web/static/js/app/visualization.js"
+        root / "src/engine_agent/web/static/js/app/visualization.js"
     ).read_text(encoding="utf-8")
 
     assert "SIMULATION_STOP_POLL_INTERVAL_MS = 2000" in visualization
@@ -370,7 +370,7 @@ def _javascript_function(source: str, name: str) -> str:
 def test_frontend_stop_retry_enables_button_and_all_stop_excludes_structural():
     root = Path(__file__).resolve().parents[2]
     source = (
-        root / "src/turbo_agent/web/static/js/app/visualization.js"
+        root / "src/engine_agent/web/static/js/app/visualization.js"
     ).read_text(encoding="utf-8")
     functions = "\n".join(
         _javascript_function(source, name)

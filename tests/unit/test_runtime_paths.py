@@ -2,15 +2,15 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.engineering.compressor.paths import CompressorPaths
-from turbo_agent.platform.paths import (
+from engine_agent.engineering.compressor.paths import CompressorPaths
+from engine_agent.platform.paths import (
     RuntimePaths,
     generate_design_id,
     generate_run_id,
     validate_design_id,
     validate_run_id,
 )
-from turbo_agent.platform.settings import Settings
+from engine_agent.platform.settings import Settings
 
 
 def _runtime(tmp_path, *, allow_legacy=False):
@@ -41,7 +41,7 @@ def test_canonical_runtime_layout_is_derived_without_implicit_creation(tmp_path)
     runtime = (tmp_path / "var" / "runtime").resolve()
 
     assert paths.state_dir == runtime / "state"
-    assert paths.state_db == runtime / "state" / "turbo_agent.sqlite3"
+    assert paths.state_db == runtime / "state" / "engine_agent.sqlite3"
     assert paths.designs_dir == runtime / "designs"
     assert paths.runs_dir == runtime / "runs"
     assert paths.cache_dir == runtime / "cache"

@@ -7,10 +7,10 @@ from pathlib import Path
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.platform import Settings
-from turbo_agent.web import STATIC_ROOT
-from turbo_agent.web.app import create_app
+from engine_agent.bootstrap import create_application_container
+from engine_agent.platform import Settings
+from engine_agent.web import STATIC_ROOT
+from engine_agent.web.app import create_app
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = json.loads(

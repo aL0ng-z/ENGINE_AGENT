@@ -3,11 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from turbo_agent.engineering.compressor.cfd.result_validation import (
+from engine_agent.engineering.compressor.cfd.result_validation import (
     capture_result_fingerprint,
     validate_result_file,
 )
-from turbo_agent.engineering.compressor.cfd import step_solve
+from engine_agent.engineering.compressor.cfd import step_solve
 
 
 def test_missing_and_empty_result_files_are_never_usable(tmp_path):
@@ -120,6 +120,6 @@ def test_cfx_post_validation_normalizes_paths_and_requires_state_sentinel(
     assert "\\" not in load_line
     assert ">savestate mode=overwrite" in captured["script"]
     assert captured["expected_outputs"] == [
-        tmp_path / ".turbo_agent_validate_result.cst"
+        tmp_path / ".engine_agent_validate_result.cst"
     ]
     assert not captured["expected_outputs"][0].exists()

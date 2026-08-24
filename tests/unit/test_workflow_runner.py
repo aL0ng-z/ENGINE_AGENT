@@ -6,8 +6,8 @@ from copy import deepcopy
 
 import pytest
 
-from turbo_agent.agents.session.revision import RevisionConflictError, RevisionTracker
-from turbo_agent.agents.session.runner import run_multi_agent_workflow
+from engine_agent.agents.session.revision import RevisionConflictError, RevisionTracker
+from engine_agent.agents.session.runner import run_multi_agent_workflow
 
 
 class _FakeGraph:

@@ -1,5 +1,5 @@
 {
-  "contract": "turbo-agent-0.1-langchain-tools",
+  "contract": "engine-agent-0.1-langchain-tools",
   "count": 11,
   "tools": [
     {

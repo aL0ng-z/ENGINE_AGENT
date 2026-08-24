@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from threading import Lock
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.cfd import step_batch as cfd_batch
-from turbo_agent.engineering.compressor.context import (
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.cfd import step_batch as cfd_batch
+from engine_agent.engineering.compressor.context import (
     current_compressor_runtime,
     current_engineering_context,
 )
-from turbo_agent.engineering.compressor.structural import step as structural_step
-from turbo_agent.platform.settings import Settings
+from engine_agent.engineering.compressor.structural import step as structural_step
+from engine_agent.platform.settings import Settings
 
 
 def _bound_runtime(tmp_path):

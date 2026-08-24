@@ -13,9 +13,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from turbo_agent.engineering.compressor.cfd import performance_monitor
-from turbo_agent.engineering.compressor.cfd import performance_sampling
-from turbo_agent.engineering.compressor.cfd.performance_monitor import (
+from engine_agent.engineering.compressor.cfd import performance_monitor
+from engine_agent.engineering.compressor.cfd import performance_sampling
+from engine_agent.engineering.compressor.cfd.performance_monitor import (
     PerformanceSnapshotInvalid,
     export_monitor_snapshot,
     generate_performance_png,
@@ -25,15 +25,15 @@ from turbo_agent.engineering.compressor.cfd.performance_monitor import (
     snapshot_to_payload,
     source_option,
 )
-from turbo_agent.engineering.compressor.cfd.performance_sampling import (
+from engine_agent.engineering.compressor.cfd.performance_sampling import (
     PerformanceSamplingService,
 )
-from turbo_agent.engineering.compressor.cfd.monitoring import (
+from engine_agent.engineering.compressor.cfd.monitoring import (
     CfxPipelineMonitor,
     MonitorGroupKey,
 )
-from turbo_agent.platform import bounded_process
-from turbo_agent.platform.process import CommandSpec
+from engine_agent.platform import bounded_process
+from engine_agent.platform.process import CommandSpec
 
 
 def _frame(rows: int = 3) -> pd.DataFrame:

@@ -257,8 +257,8 @@ def test_cutover_quarantine_rollback_and_mature_purge(tmp_path):
         runner=runner,
         now=20.0,
     )
-    assert captured["env"]["TURBO_AGENT_DISABLE_LEGACY_FALLBACK"] == "1"
-    assert captured["env"]["TURBO_AGENT_ALLOW_LEGACY_PATHS"] == "0"
+    assert captured["env"]["ENGINE_AGENT_DISABLE_LEGACY_FALLBACK"] == "1"
+    assert captured["env"]["ENGINE_AGENT_ALLOW_LEGACY_PATHS"] == "0"
     first = migrate_runtime.quarantine_pipeline(
         path,
         project_root=tmp_path,

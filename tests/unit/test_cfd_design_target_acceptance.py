@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from turbo_agent.agents.compressor.cfd_acceptance import (
+from engine_agent.agents.compressor.cfd_acceptance import (
     DEFAULT_PERFORMANCE_TOLERANCE,
     assess_cfd_design_targets,
     assess_cfd_solver_convergence,
 )
-from turbo_agent.engineering.compressor.cfd.performance import read_cfd_performance_tsv
+from engine_agent.engineering.compressor.cfd.performance import read_cfd_performance_tsv
 
 
 def _result(*, solve_status: str = "success", converged=True) -> dict:

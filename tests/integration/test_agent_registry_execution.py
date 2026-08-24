@@ -3,20 +3,20 @@ from __future__ import annotations
 from dataclasses import replace
 import json
 
-from turbo_agent.agents.compressor.design import (
+from engine_agent.agents.compressor.design import (
     BLADE_21D_PARAMS,
     _execute_parameter_sweep,
 )
-from turbo_agent.agents.tool_execution import current_tool_execution
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.contracts import (
+from engine_agent.agents.tool_execution import current_tool_execution
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.contracts import (
     TASK_ID_PATTERN,
     TaskResult,
     TaskStatus,
 )
-from turbo_agent.platform import Settings
-from turbo_agent.tooling import CancellationToken
-from turbo_agent.web.app import create_app
+from engine_agent.platform import Settings
+from engine_agent.tooling import CancellationToken
+from engine_agent.web.app import create_app
 
 
 class _ExpertWorkflow:
@@ -100,7 +100,7 @@ def test_web_expert_tool_call_uses_registry_context_progress_and_artifact_store(
         initialize=False,
         container=container,
     )
-    services = app.extensions["turbo_agent.web_services"]
+    services = app.extensions["engine_agent.web_services"]
     services.runtime_config.workflow = _ExpertWorkflow()
     services.runtime_config.initialized = True
 

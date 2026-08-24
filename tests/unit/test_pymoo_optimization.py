@@ -7,18 +7,18 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from turbo_agent.engineering.compressor.optimization import service
-from turbo_agent.engineering.compressor.optimization.artifacts import (
+from engine_agent.engineering.compressor.optimization import pymoo_runner, service
+from engine_agent.engineering.compressor.optimization.artifacts import (
     FilesystemOptimizationArtifactWriter,
     plot_optimization_history,
     save_optimization_history,
 )
-from turbo_agent.engineering.compressor.optimization.objective import ObjectivePolicy
-from turbo_agent.engineering.compressor.optimization.pymoo_runner import (
+from engine_agent.engineering.compressor.optimization.objective import ObjectivePolicy
+from engine_agent.engineering.compressor.optimization.pymoo_runner import (
     PYMOO_ALGORITHMS,
     run_pymoo,
 )
-from turbo_agent.engineering.compressor.optimization.tool import BladeOptimizationInput
+from engine_agent.engineering.compressor.optimization.tool import BladeOptimizationInput
 
 
 def _performance(flow: float, efficiency: float, pressure_ratio: float = 1.5) -> dict[str, float]:
@@ -102,6 +102,56 @@ def test_optimization_config_defaults_and_overrides_are_compatible() -> None:
     assert overridden["constraint_mode"] == "hard"
     assert overridden["flow_tolerance"] == 0.01
     assert overridden["pressure_ratio_penalty_weight"] == 0.2
+
+
+def test_isres_stochastic_ranking_uses_platform_c_long_indices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeProblem:
+        n_obj = 1
+
+        @staticmethod
+        def has_constraints() -> bool:
+            return True
+
+    class FakePopulation:
+        @staticmethod
+        def get(name: str) -> np.ndarray:
+            assert name == "F"
+            return np.asarray([[2.0], [1.0]])
+
+        def __getitem__(self, _item):
+            return self
+
+    def fake_load_function(name: str):
+        assert name == "stochastic_ranking"
+
+        def rank(_f, _phi, _pr, indices, *, random_state):
+            captured["dtype"] = indices.dtype
+            captured["random_state"] = random_state
+            return indices
+
+        return rank
+
+    monkeypatch.setattr(pymoo_runner, "calc_cv", lambda _pop: np.asarray([0.2, 0.0]))
+    monkeypatch.setattr(pymoo_runner, "load_function", fake_load_function)
+    random_state = np.random.default_rng(7)
+    population = FakePopulation()
+    algorithm = pymoo_runner.build_algorithm("isres", np.full(21, 0.5), 5, seed=7)
+
+    result = pymoo_runner._CCompatibleStochasticRankingSurvival(0.45)._do(
+        FakeProblem(),
+        population,
+        n_survive=1,
+        random_state=random_state,
+    )
+
+    assert result is population
+    assert isinstance(algorithm.survival, pymoo_runner._CCompatibleStochasticRankingSurvival)
+    assert captured["dtype"] == np.dtype("long")
+    assert captured["random_state"] is random_state
 
 
 @pytest.mark.parametrize("algorithm", PYMOO_ALGORITHMS)

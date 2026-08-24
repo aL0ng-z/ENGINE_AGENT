@@ -16,7 +16,7 @@ pytestmark = pytest.mark.static
 
 def _golden(section: str) -> dict[str, Any]:
     document = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
-    assert document["contract"] == "turbo-agent-0.1-pure-engineering-results"
+    assert document["contract"] == "engine-agent-0.1-pure-engineering-results"
     return document[section]
 
 
@@ -58,7 +58,7 @@ def _command_record(spec: Any) -> dict[str, Any]:
 def test_optimization_math_and_seeded_search_match_golden(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from turbo_agent.engineering.compressor.optimization import service
+    from engine_agent.engineering.compressor.optimization import service
 
     contract = _golden("optimization")
     inputs = contract["input"]
@@ -118,7 +118,7 @@ def test_optimization_math_and_seeded_search_match_golden(
 
 
 def test_parameter_sweep_values_and_full_21d_variants_match_golden() -> None:
-    from turbo_agent.agents.compressor.design import (
+    from engine_agent.agents.compressor.design import (
         BLADE_21D_PARAMS,
         BLADE_21D_PARAMS_ORDER,
         _build_sweep_variants,
@@ -151,7 +151,7 @@ def test_parameter_sweep_values_and_full_21d_variants_match_golden() -> None:
 
 
 def test_geometry_smoothing_and_rotation_match_golden() -> None:
-    from turbo_agent.engineering.compressor.geometry.plot import rotate_blade, smooth_blade
+    from engine_agent.engineering.compressor.geometry.plot import rotate_blade, smooth_blade
 
     contract = _golden("geometry")
     inputs = contract["input"]
@@ -179,8 +179,8 @@ def test_geometry_smoothing_and_rotation_match_golden() -> None:
 
 
 def test_cfd_commands_and_monitor_parser_match_golden(tmp_path: Path) -> None:
-    from turbo_agent.engineering.compressor.cfd.adapter import CfxCommandFactory
-    from turbo_agent.engineering.compressor.cfd.atomic_solve import parse_out_file_direct
+    from engine_agent.engineering.compressor.cfd.adapter import CfxCommandFactory
+    from engine_agent.engineering.compressor.cfd.atomic_solve import parse_out_file_direct
 
     contract = _golden("cfd")
     inputs = contract["input"]
@@ -222,11 +222,11 @@ def test_structural_paths_and_result_parser_match_golden(
     for name in ("BASE_URL", "MODEL_NAME", "API_KEY"):
         monkeypatch.delenv(name, raising=False)
 
-    from turbo_agent.engineering.compressor.component import build_compressor_runtime
-    from turbo_agent.engineering.compressor.structural import StructuralPaths
-    from turbo_agent.platform import RuntimePaths, Settings
-    from turbo_agent.tooling import ExecutionContext
-    from turbo_agent.viewer.structural import StructuralStrengthProcessor
+    from engine_agent.engineering.compressor.component import build_compressor_runtime
+    from engine_agent.engineering.compressor.structural import StructuralPaths
+    from engine_agent.platform import RuntimePaths, Settings
+    from engine_agent.tooling import ExecutionContext
+    from engine_agent.viewer.structural import StructuralStrengthProcessor
 
     contract = _golden("structural")
     inputs = contract["input"]
@@ -277,7 +277,7 @@ def test_structural_paths_and_result_parser_match_golden(
 
 
 def test_characteristic_parsing_and_statistics_match_golden() -> None:
-    from turbo_agent.engineering.compressor.characteristic import (
+    from engine_agent.engineering.compressor.characteristic import (
         build_characteristic_statistics,
         format_pressure,
         nearest_initial_field,
@@ -309,7 +309,7 @@ def test_characteristic_parsing_and_statistics_match_golden() -> None:
 
 
 def test_viewer_flow_result_matches_golden(tmp_path: Path) -> None:
-    from turbo_agent.viewer.flow import FlowFieldProcessor
+    from engine_agent.viewer.flow import FlowFieldProcessor
 
     contract = _golden("viewer")
     inputs = contract["input"]

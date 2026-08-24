@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.cfd import step_solve
-from turbo_agent.engineering.compressor.cfd.control import SimulationController
-from turbo_agent.platform import CommandResult, Settings
-from turbo_agent.web import cfd_monitor_support as monitor_module
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.cfd import step_solve
+from engine_agent.engineering.compressor.cfd.control import SimulationController
+from engine_agent.platform import CommandResult, Settings
+from engine_agent.web import cfd_monitor_support as monitor_module
 
 
 class _RecordingSink:
@@ -24,8 +24,8 @@ class _RecordingSink:
 def _container(tmp_path, *, monitor_launcher):
     settings = Settings.from_env(
         {
-            "TURBO_AGENT_DATA_DIR": "runtime",
-            "TURBO_AGENT_CFD_MONITOR_PUBLIC_BASE_URL": ("https://monitor.example.test/view"),
+            "ENGINE_AGENT_DATA_DIR": "runtime",
+            "ENGINE_AGENT_CFD_MONITOR_PUBLIC_BASE_URL": ("https://monitor.example.test/view"),
         },
         project_root=tmp_path,
         warn_legacy=False,

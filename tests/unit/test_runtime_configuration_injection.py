@@ -3,13 +3,13 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Lock
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.context import (
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.context import (
     current_compressor_runtime,
     current_engineering_context,
 )
-from turbo_agent.engineering.compressor.geometry import tool as geometry_tool_module
-from turbo_agent.platform.settings import Settings
+from engine_agent.engineering.compressor.geometry import tool as geometry_tool_module
+from engine_agent.platform.settings import Settings
 
 
 class _RecordingSink:
@@ -25,8 +25,8 @@ class _RecordingSink:
 def _settings(project_root, label: str) -> Settings:
     return Settings.from_env(
         {
-            "TURBO_AGENT_DATA_DIR": f"var/runtime-{label}",
-            "TURBO_AGENT_ASSET_DIR": f"var/assets-{label}",
+            "ENGINE_AGENT_DATA_DIR": f"var/runtime-{label}",
+            "ENGINE_AGENT_ASSET_DIR": f"var/assets-{label}",
             "OPENAI_API_KEY": f"key-{label}",
             "OPENAI_BASE_URL": f"https://{label}.invalid/v1",
             "OPENAI_MODEL_NAME": f"model-{label}",

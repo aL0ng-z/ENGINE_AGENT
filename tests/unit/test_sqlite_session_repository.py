@@ -5,20 +5,20 @@ import json
 
 import pytest
 
-from turbo_agent.agents.session import ConversationMemory
-from turbo_agent.agents.session.registry import SessionRegistry
-from turbo_agent.agents.session.repository import (
+from engine_agent.agents.session import ConversationMemory
+from engine_agent.agents.session.registry import SessionRegistry
+from engine_agent.agents.session.repository import (
     RevisionConflictError,
     SCHEMA_VERSION,
     SqliteSessionRepository,
 )
-from turbo_agent.agents.session.store import atomic_write_json
+from engine_agent.agents.session.store import atomic_write_json
 
 
 def _repository(tmp_path):
     runtime = tmp_path / "runtime"
     return SqliteSessionRepository(
-        runtime / "state" / "turbo_agent.sqlite3",
+        runtime / "state" / "engine_agent.sqlite3",
         runtime_root=runtime,
     )
 

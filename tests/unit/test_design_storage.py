@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.engineering.compressor.geometry import step as geometry_step
-from turbo_agent.engineering.compressor.paths import (
+from engine_agent.engineering.compressor.geometry import step as geometry_step
+from engine_agent.engineering.compressor.paths import (
     CompressorPaths,
     DesignVersionConflictError,
     VersionedPaths,
     design_storage_id,
 )
-from turbo_agent.platform.settings import Settings
+from engine_agent.platform.settings import Settings
 
 TASK_ID = "task_20260721_120000_design"
 
@@ -46,7 +46,7 @@ def test_design_storage_id_and_version_path_are_stable(monkeypatch, tmp_path):
 def test_bound_compressor_paths_use_runtime_design_root(tmp_path):
     data_dir = tmp_path / "runtime"
     settings = Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": str(data_dir)},
+        {"ENGINE_AGENT_DATA_DIR": str(data_dir)},
         project_root=tmp_path,
         warn_legacy=False,
     )

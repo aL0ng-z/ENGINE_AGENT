@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.engineering.compressor.cfd import step_support as cfd_tools
-from turbo_agent.engineering.compressor.paths import CFDPaths, VersionedPaths
+from engine_agent.engineering.compressor.cfd import step_support as cfd_tools
+from engine_agent.engineering.compressor.paths import CFDPaths, VersionedPaths
 
 
 @pytest.mark.parametrize(
@@ -101,10 +101,10 @@ def test_cfd_paths_reject_traversal(monkeypatch, tmp_path):
 
 
 def test_simulation_session_binding_is_validated():
-    from turbo_agent.engineering.compressor.context import current_engineering_context
-    from turbo_agent.engineering.compressor.component import build_compressor_runtime
-    from turbo_agent.platform import RuntimePaths, Settings
-    from turbo_agent.tooling import ExecutionContext
+    from engine_agent.engineering.compressor.context import current_engineering_context
+    from engine_agent.engineering.compressor.component import build_compressor_runtime
+    from engine_agent.platform import RuntimePaths, Settings
+    from engine_agent.tooling import ExecutionContext
 
     settings = Settings.from_env({}, project_root=Path.cwd(), warn_legacy=False)
     runtime = build_compressor_runtime(settings, RuntimePaths.from_settings(settings))
@@ -116,9 +116,9 @@ def test_simulation_session_binding_is_validated():
 
 
 def test_visualization_endpoint_uses_environment(monkeypatch):
-    from turbo_agent.engineering.compressor.component import build_compressor_runtime
-    from turbo_agent.platform import RuntimePaths, Settings
-    from turbo_agent.tooling import ExecutionContext
+    from engine_agent.engineering.compressor.component import build_compressor_runtime
+    from engine_agent.platform import RuntimePaths, Settings
+    from engine_agent.tooling import ExecutionContext
 
     def endpoint(environment):
         settings = Settings.from_env(environment, project_root=Path.cwd(), warn_legacy=False)
@@ -133,18 +133,18 @@ def test_visualization_endpoint_uses_environment(monkeypatch):
 
     assert endpoint(
         {
-            "TURBO_AGENT_VIZ_PORT": "9100",
-            "TURBO_AGENT_VIZ_PUBLIC_BASE_URL": "https://viz.example.test/viewer",
+            "ENGINE_AGENT_VIZ_PORT": "9100",
+            "ENGINE_AGENT_VIZ_PUBLIC_BASE_URL": "https://viz.example.test/viewer",
         }
     ) == (9100, "https://viz.example.test/viewer")
     with pytest.raises(ValueError):
-        endpoint({"TURBO_AGENT_VIZ_PORT": "70000"})
+        endpoint({"ENGINE_AGENT_VIZ_PORT": "70000"})
 
 
 def test_visualization_history_callback_carries_bound_session(monkeypatch):
-    from turbo_agent.engineering.compressor.component import build_compressor_runtime
-    from turbo_agent.platform import RuntimePaths, Settings
-    from turbo_agent.tooling import ExecutionContext
+    from engine_agent.engineering.compressor.component import build_compressor_runtime
+    from engine_agent.platform import RuntimePaths, Settings
+    from engine_agent.tooling import ExecutionContext
 
     class PresentationSink:
         def __init__(self):

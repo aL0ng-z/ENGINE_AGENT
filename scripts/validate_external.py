@@ -25,10 +25,10 @@ from typing import Any, Callable, Mapping, Protocol, Sequence
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from turbo_agent.engineering.compressor.paths import CompressorPaths
-from turbo_agent.platform.process import CommandResult, CommandRunner, CommandSpec
-from turbo_agent.platform.settings import Settings
-from turbo_agent.engineering.compressor.contracts import (
+from engine_agent.engineering.compressor.paths import CompressorPaths
+from engine_agent.platform.process import CommandResult, CommandRunner, CommandSpec
+from engine_agent.platform.settings import Settings
+from engine_agent.engineering.compressor.contracts import (
     BLADE_PARAMETER_SPECS,
     validate_blade_parameters,
 )
@@ -352,13 +352,13 @@ def _resolve_executable(
 
 
 def _license_service_names(environ: Mapping[str, str]) -> tuple[tuple[str, ...], str | None]:
-    raw = environ.get("TURBO_AGENT_LICENSE_SERVICES")
+    raw = environ.get("ENGINE_AGENT_LICENSE_SERVICES")
     if raw is None or not raw.strip():
         return DEFAULT_LICENSE_SERVICES, None
     try:
         values = json.loads(raw)
     except json.JSONDecodeError as exc:
-        return DEFAULT_LICENSE_SERVICES, f"TURBO_AGENT_LICENSE_SERVICES 不是合法 JSON: {exc}"
+        return DEFAULT_LICENSE_SERVICES, f"ENGINE_AGENT_LICENSE_SERVICES 不是合法 JSON: {exc}"
     if (
         not isinstance(values, list)
         or not values
@@ -366,7 +366,7 @@ def _license_service_names(environ: Mapping[str, str]) -> tuple[tuple[str, ...],
     ):
         return (
             DEFAULT_LICENSE_SERVICES,
-            "TURBO_AGENT_LICENSE_SERVICES 必须是非空 JSON 字符串数组",
+            "ENGINE_AGENT_LICENSE_SERVICES 必须是非空 JSON 字符串数组",
         )
     return tuple(value.strip() for value in values), None
 
@@ -402,7 +402,7 @@ def _as_record_list(value: Any) -> list[dict[str, Any]]:
 
 def _siemens_license_hostname_check(environ: Mapping[str, str]) -> dict[str, Any]:
     path = Path(
-        environ.get("TURBO_AGENT_SIEMENS_LICENSE_FILE") or DEFAULT_SIEMENS_LICENSE_FILE
+        environ.get("ENGINE_AGENT_SIEMENS_LICENSE_FILE") or DEFAULT_SIEMENS_LICENSE_FILE
     ).expanduser()
     record: dict[str, Any] = {
         "path": str(path),
@@ -461,10 +461,10 @@ def collect_license_health(
     if service_error:
         report["errors"].append(service_error)
     try:
-        port = int(source.get("TURBO_AGENT_ANSYS_LICENSE_PORT") or DEFAULT_ANSYS_LICENSE_PORT)
+        port = int(source.get("ENGINE_AGENT_ANSYS_LICENSE_PORT") or DEFAULT_ANSYS_LICENSE_PORT)
     except ValueError:
         port = DEFAULT_ANSYS_LICENSE_PORT
-        report["errors"].append("TURBO_AGENT_ANSYS_LICENSE_PORT 不是整数，回退默认 1055")
+        report["errors"].append("ENGINE_AGENT_ANSYS_LICENSE_PORT 不是整数，回退默认 1055")
 
     quoted_names = ", ".join("'" + name.replace("'", "''") + "'" for name in service_names)
     script = f"""
@@ -523,12 +523,12 @@ def build_inspection(
 
     required_models = _parse_required_assets(
         source,
-        "TURBO_AGENT_REQUIRED_MODEL_ASSETS",
+        "ENGINE_AGENT_REQUIRED_MODEL_ASSETS",
         REQUIRED_MODEL_ASSETS,
     )
     required_cfx_seed = _parse_required_assets(
         source,
-        "TURBO_AGENT_REQUIRED_CFX_SEED_ASSETS",
+        "ENGINE_AGENT_REQUIRED_CFX_SEED_ASSETS",
         REQUIRED_CFX_SEED_ASSETS,
     )
     model_inventory = _require_inventory_files(

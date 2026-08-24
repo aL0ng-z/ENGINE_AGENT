@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from turbo_agent.platform.process import (
+from engine_agent.platform.process import (
     CommandExecutionError,
     CommandRunner,
     CommandSpec,

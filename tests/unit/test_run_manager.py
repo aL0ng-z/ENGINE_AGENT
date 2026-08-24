@@ -7,10 +7,10 @@ import sqlite3
 
 import pytest
 
-from turbo_agent.agents.session.repository import SqliteSessionRepository
-from turbo_agent.platform.paths import RuntimePaths
-from turbo_agent.platform import run_manager as run_manager_module
-from turbo_agent.platform.run_manager import (
+from engine_agent.agents.session.repository import SqliteSessionRepository
+from engine_agent.platform.paths import RuntimePaths
+from engine_agent.platform import run_manager as run_manager_module
+from engine_agent.platform.run_manager import (
     PublicationMoveError,
     RunManager,
     RunStateError,

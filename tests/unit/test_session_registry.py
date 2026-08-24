@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.agents.session import ConversationMemory
-from turbo_agent.agents.session import use_session_registry
-from turbo_agent.agents.session.context import SessionContext
-from turbo_agent.agents.session.registry import SessionRegistry
-from turbo_agent.agents.session.store import JsonSessionStore, SessionStore
+from engine_agent.agents.session import ConversationMemory
+from engine_agent.agents.session import use_session_registry
+from engine_agent.agents.session.context import SessionContext
+from engine_agent.agents.session.registry import SessionRegistry
+from engine_agent.agents.session.store import JsonSessionStore, SessionStore
 
 
 class InMemorySessionStore:
@@ -122,8 +122,8 @@ def test_json_store_rejects_session_file_symlink_escape(tmp_path):
 
 
 def test_optimization_token_usage_is_injected_into_context_session():
-    from turbo_agent.agents.shared import callbacks as agent_callbacks
-    from turbo_agent.engineering.compressor.optimization import llm as optimization_llm
+    from engine_agent.agents.shared import callbacks as agent_callbacks
+    from engine_agent.engineering.compressor.optimization import llm as optimization_llm
 
     class FakeResponse:
         usage_metadata = {"input_tokens": 7, "output_tokens": 5}
@@ -150,7 +150,7 @@ def test_optimization_token_usage_is_injected_into_context_session():
 
 
 def test_session_convenience_api_requires_an_injected_registry(monkeypatch):
-    from turbo_agent.agents import session as session_api
+    from engine_agent.agents import session as session_api
 
     del monkeypatch
     with pytest.raises(RuntimeError, match="session registry is not bound"):

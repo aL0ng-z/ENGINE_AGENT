@@ -58,7 +58,7 @@
       "null"
     ]
   },
-  "contract": "turbo-agent-0.2-web-sse-events",
+  "contract": "engine-agent-0.2-web-sse-events",
   "event_schemas": [
     {
       "id": "heartbeat",
@@ -641,7 +641,7 @@
   ],
   "producer_contracts": [
     {
-      "callable": "turbo_agent.agents.shared.callbacks._send_stream_token",
+      "callable": "engine_agent.agents.shared.callbacks._send_stream_token",
       "event_type": "progress",
       "fields": [
         "stage",
@@ -651,7 +651,7 @@
       "stage": "llm_stream"
     },
     {
-      "callable": "turbo_agent.agents.shared.callbacks._send_stream_start",
+      "callable": "engine_agent.agents.shared.callbacks._send_stream_start",
       "event_type": "progress",
       "fields": [
         "stage"
@@ -660,7 +660,7 @@
       "stage": "llm_stream_start"
     },
     {
-      "callable": "turbo_agent.agents.shared.callbacks._send_stream_end",
+      "callable": "engine_agent.agents.shared.callbacks._send_stream_end",
       "event_type": "progress",
       "fields": [
         "stage"
@@ -669,7 +669,7 @@
       "stage": "llm_stream_end"
     },
     {
-      "callable": "turbo_agent.agents.shared.callbacks._send_thinking",
+      "callable": "engine_agent.agents.shared.callbacks._send_thinking",
       "event_type": "progress",
       "fields": [
         "message",
@@ -680,7 +680,7 @@
       "stage": "thinking"
     },
     {
-      "callable": "turbo_agent.agents.shared.callbacks._send_task_result",
+      "callable": "engine_agent.agents.shared.callbacks._send_task_result",
       "event_type": "progress",
       "fields": [
         "image_path",
@@ -696,7 +696,7 @@
       "stage": "task_result"
     },
     {
-      "callable": "turbo_agent.agents.state.push_agent_status",
+      "callable": "engine_agent.agents.state.push_agent_status",
       "event_type": "progress",
       "fields": [
         "action",
@@ -713,7 +713,7 @@
     },
     {
       "allows_dynamic_fields": false,
-      "callable": "turbo_agent.engineering.compressor.design.service._report_progress",
+      "callable": "engine_agent.engineering.compressor.design.service._report_progress",
       "dynamic_fields": [],
       "event_type": "progress",
       "fields": [
@@ -737,7 +737,7 @@
     },
     {
       "allows_dynamic_fields": true,
-      "callable": "turbo_agent.engineering.compressor.optimization.service._report",
+      "callable": "engine_agent.engineering.compressor.optimization.service._report",
       "dynamic_fields": [
         "current_scheme",
         "scheme_index",
@@ -768,7 +768,7 @@
     },
     {
       "allows_dynamic_fields": true,
-      "callable": "turbo_agent.engineering.compressor.visualization.service._report_visualization_progress",
+      "callable": "engine_agent.engineering.compressor.visualization.service._report_visualization_progress",
       "dynamic_fields": [
         "current_scheme",
         "generation_id",
@@ -803,7 +803,7 @@
     },
     {
       "allows_dynamic_fields": true,
-      "callable": "turbo_agent.engineering.compressor.cfd.step_support._report_progress",
+      "callable": "engine_agent.engineering.compressor.cfd.step_support._report_progress",
       "dynamic_fields": [
         "analysis_type",
         "artifact_id",

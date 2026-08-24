@@ -1,9 +1,9 @@
 import pytest
 
-from turbo_agent.agents.session import SqliteSessionRepository
-from turbo_agent.platform.paths import RuntimePaths
-from turbo_agent.platform.run_manager import RunManager
-from turbo_agent.platform.session_trash import SessionTrashError, SessionTrashManager
+from engine_agent.agents.session import SqliteSessionRepository
+from engine_agent.platform.paths import RuntimePaths
+from engine_agent.platform.run_manager import RunManager
+from engine_agent.platform.session_trash import SessionTrashError, SessionTrashManager
 
 
 def _published_session(tmp_path):

@@ -1,5 +1,5 @@
 {
-  "contract": "turbo-agent-0.2-web-event-producer-census",
+  "contract": "engine-agent-0.2-web-event-producer-census",
   "producer_callsites": [
     {
       "event_schemas": [
@@ -168,7 +168,7 @@
       }
     },
     {
-      "producer_contract": "turbo_agent.agents.shared.callbacks._send_stream_token",
+      "producer_contract": "engine_agent.agents.shared.callbacks._send_stream_token",
       "site": {
         "callee": "callback",
         "file": "agents/shared/callbacks.py",
@@ -186,7 +186,7 @@
       }
     },
     {
-      "producer_contract": "turbo_agent.agents.shared.callbacks._send_stream_start",
+      "producer_contract": "engine_agent.agents.shared.callbacks._send_stream_start",
       "site": {
         "callee": "callback",
         "file": "agents/shared/callbacks.py",
@@ -203,7 +203,7 @@
       }
     },
     {
-      "producer_contract": "turbo_agent.agents.shared.callbacks._send_stream_end",
+      "producer_contract": "engine_agent.agents.shared.callbacks._send_stream_end",
       "site": {
         "callee": "callback",
         "file": "agents/shared/callbacks.py",
@@ -220,7 +220,7 @@
       }
     },
     {
-      "producer_contract": "turbo_agent.agents.shared.callbacks._send_thinking",
+      "producer_contract": "engine_agent.agents.shared.callbacks._send_thinking",
       "site": {
         "callee": "callback",
         "file": "agents/shared/callbacks.py",
@@ -239,7 +239,7 @@
       }
     },
     {
-      "producer_contract": "turbo_agent.agents.shared.callbacks._send_task_result",
+      "producer_contract": "engine_agent.agents.shared.callbacks._send_task_result",
       "site": {
         "callee": "callback",
         "file": "agents/shared/callbacks.py",
@@ -275,7 +275,7 @@
       }
     },
     {
-      "producer_contract": "turbo_agent.agents.state.push_agent_status",
+      "producer_contract": "engine_agent.agents.state.push_agent_status",
       "site": {
         "callee": "callback",
         "file": "agents/state.py",
@@ -304,7 +304,7 @@
         "web_monitor_url"
       ],
       "dynamic_source": "event",
-      "producer_contract": "turbo_agent.engineering.compressor.cfd.step_support._report_progress",
+      "producer_contract": "engine_agent.engineering.compressor.cfd.step_support._report_progress",
       "site": {
         "callee": "report",
         "file": "engineering/compressor/cfd/step_support.py",
@@ -664,7 +664,7 @@
         "stage"
       ],
       "dynamic_source": "event",
-      "producer_contract": "turbo_agent.engineering.compressor.design.service._report_progress",
+      "producer_contract": "engine_agent.engineering.compressor.design.service._report_progress",
       "site": {
         "callee": "report",
         "file": "engineering/compressor/design/service.py",
@@ -686,7 +686,7 @@
         "total_schemes"
       ],
       "dynamic_source": "event",
-      "producer_contract": "turbo_agent.engineering.compressor.optimization.service._report",
+      "producer_contract": "engine_agent.engineering.compressor.optimization.service._report",
       "site": {
         "callee": "report",
         "file": "engineering/compressor/optimization/service.py",
@@ -708,7 +708,7 @@
         "stage"
       ],
       "dynamic_source": "event",
-      "producer_contract": "turbo_agent.engineering.compressor.visualization.service._report_visualization_progress",
+      "producer_contract": "engine_agent.engineering.compressor.visualization.service._report_visualization_progress",
       "site": {
         "callee": "report",
         "file": "engineering/compressor/visualization/service.py",

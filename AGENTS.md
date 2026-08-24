@@ -4,7 +4,7 @@
 
 ## 基本规则
 
-1. **运行环境**：代码运行与测试使用 conda 环境 `turbo-agent`（Python 3.11）。可先执行 `conda activate turbo-agent`，也可使用 `conda run -n turbo-agent python ...`；当前机器还可直接调用 `C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe`。系统 Python 3.13 没有项目依赖，不要用它。
+1. **运行环境**：代码运行与测试使用当前机器已有的 conda 环境 `turbo-agent`（历史环境名，Python 3.11；项目与发行包现名为 EngineAgent）。可先执行 `conda activate turbo-agent`，也可使用 `conda run -n turbo-agent python ...`；当前机器还可直接调用 `C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe`。系统 Python 3.13 没有项目依赖，不要用它。
 
 2. **修改日志**：任何代码修改、重构都必须记录到 `docs/DevLog.md`（新条目置顶，格式 `## YYYY-MM-DD：标题`）。
 
@@ -20,7 +20,7 @@
 
 ## 项目方向与阶段定位
 
-- **项目方向**：LLM 多智能体驱动的压气机叶片设计—优化—仿真系统（TurboAgent，当前版本以 `pyproject.toml` 为准）。LangGraph 编排协调者与专家节点，经 LangChain 工具边界调用领域算法（扩散模型生成设计、代理模型评估、GA/PSO 优化），并驱动本机 NUMECA/AutoGrid、ANSYS CFX、结构强度与特性线工程链。
+- **项目方向**：LLM 多智能体驱动的压气机叶片设计—优化—仿真系统（EngineAgent，当前版本以 `pyproject.toml` 为准）。LangGraph 编排协调者与专家节点，经 LangChain 工具边界调用领域算法（扩散模型生成设计、代理模型评估、GA/PSO 优化），并驱动本机 NUMECA/AutoGrid、ANSYS CFX、结构强度与特性线工程链。
 - **架构与目录组织仍在持续优化中，不要把当前布局当作最终决定**。`README.md` 是某一时点的导览；与代码冲突时，以代码和 `tests/contract/` 中的可执行合同为准。
 
 ## 测试要求

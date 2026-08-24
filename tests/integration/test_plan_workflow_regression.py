@@ -4,15 +4,15 @@ import json
 
 from langchain_core.messages import AIMessage
 
-from turbo_agent.agents.compressor import (
+from engine_agent.agents.compressor import (
     coordinator,
     design_state,
     optimization,
     planning,
     simulation,
 )
-from turbo_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
-from turbo_agent.agents.state import AgentNames
+from engine_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
+from engine_agent.agents.state import AgentNames
 
 
 class _CoordinatorMemory:
@@ -469,7 +469,7 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
             AssertionError("explicit simulation instances must not invoke an LLM")
         ),
     )
-    monkeypatch.setattr("turbo_agent.agents.session.get_memory", lambda: memory)
+    monkeypatch.setattr("engine_agent.agents.session.get_memory", lambda: memory)
 
     state = coordinator.coordinator_node(_base_coordinator_state(request))
     assert state["target_agent"] == AgentNames.DESIGN_EXPERT

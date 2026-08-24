@@ -313,7 +313,7 @@
       "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
       "reason_code": "legacy_contract_superseded_by_PLAN",
       "replacement_ids": [
-        "tests/contract/test_source_checkout_compatibility.py::test_canonical_cli_help_from_source_checkout[web_main-TurboAgent Web service]",
+        "tests/contract/test_source_checkout_compatibility.py::test_canonical_cli_help_from_source_checkout[web_main-EngineAgent Web service]",
         "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
       ]
     },
@@ -323,7 +323,7 @@
       "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
       "reason_code": "legacy_contract_superseded_by_PLAN",
       "replacement_ids": [
-        "tests/contract/test_source_checkout_compatibility.py::test_canonical_cli_help_from_source_checkout[viewer_main-TurboAgent CFD/structural viewer]",
+        "tests/contract/test_source_checkout_compatibility.py::test_canonical_cli_help_from_source_checkout[viewer_main-EngineAgent CFD/structural viewer]",
         "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
       ]
     },
@@ -2145,39 +2145,39 @@
       ]
     },
     {
-      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-not-an-int]",
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_PORT-not-an-int]",
       "disposition": "unchanged",
       "reason": "The baseline behavior remains collected under the same node ID.",
       "reason_code": "contract_preserved",
       "replacement_ids": [
-        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-not-an-int]"
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_PORT-not-an-int]"
       ]
     },
     {
-      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-70000]",
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_PORT-70000]",
       "disposition": "unchanged",
       "reason": "The baseline behavior remains collected under the same node ID.",
       "reason_code": "contract_preserved",
       "replacement_ids": [
-        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-70000]"
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_PORT-70000]"
       ]
     },
     {
-      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_DEBUG-sometimes]",
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_DEBUG-sometimes]",
       "disposition": "unchanged",
       "reason": "The baseline behavior remains collected under the same node ID.",
       "reason_code": "contract_preserved",
       "replacement_ids": [
-        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_DEBUG-sometimes]"
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_DEBUG-sometimes]"
       ]
     },
     {
-      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_COMMAND_TIMEOUT_SECONDS-0]",
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_COMMAND_TIMEOUT_SECONDS-0]",
       "disposition": "unchanged",
       "reason": "The baseline behavior remains collected under the same node ID.",
       "reason_code": "contract_preserved",
       "replacement_ids": [
-        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_COMMAND_TIMEOUT_SECONDS-0]"
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[ENGINE_AGENT_COMMAND_TIMEOUT_SECONDS-0]"
       ]
     },
     {

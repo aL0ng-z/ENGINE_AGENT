@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from turbo_agent.engineering.compressor.cfd import shutdown
+from engine_agent.engineering.compressor.cfd import shutdown
 
 
 class _Clock:

@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PACKAGE_ROOT = PROJECT_ROOT / "src" / "turbo_agent"
+PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 COMPRESSOR_ROOT = PACKAGE_ROOT / "engineering" / "compressor"
 
 
@@ -41,13 +41,13 @@ def _assert_no_upward_imports(path: Path, forbidden: set[str]) -> None:
 
 def test_compressor_domain_does_not_import_high_layers_or_infrastructure() -> None:
     forbidden = (
-        "turbo_agent.agents",
-        "turbo_agent.web",
-        "turbo_agent.viewer",
-        "turbo_agent.domains",
-        "turbo_agent.infrastructure",
-        "turbo_agent.simulation",
-        "turbo_agent.tools",
+        "engine_agent.agents",
+        "engine_agent.web",
+        "engine_agent.viewer",
+        "engine_agent.domains",
+        "engine_agent.infrastructure",
+        "engine_agent.simulation",
+        "engine_agent.tools",
         "langchain",
         "langgraph",
         "flask",

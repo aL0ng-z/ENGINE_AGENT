@@ -1,4 +1,4 @@
-from turbo_agent.platform.design_identity import design_task_id_for_execution
+from engine_agent.platform.design_identity import design_task_id_for_execution
 
 
 def test_design_task_identity_is_stable_per_execution_and_task_ordinal():

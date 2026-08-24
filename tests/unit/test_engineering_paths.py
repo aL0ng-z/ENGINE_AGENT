@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 
-from turbo_agent.engineering.compressor.paths import CFDPaths, VersionedPaths
+from engine_agent.engineering.compressor.paths import CFDPaths, VersionedPaths
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,16 +20,16 @@ def _configure_roots(monkeypatch, tmp_path):
 
 
 def test_orchestration_reuses_low_level_path_and_control_objects(tmp_path):
-    from turbo_agent.engineering.compressor.component import build_compressor_runtime
-    from turbo_agent.platform import RuntimePaths, Settings
+    from engine_agent.engineering.compressor.component import build_compressor_runtime
+    from engine_agent.platform import RuntimePaths, Settings
 
     first_settings = Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": "runtime-first"},
+        {"ENGINE_AGENT_DATA_DIR": "runtime-first"},
         project_root=tmp_path,
         warn_legacy=False,
     )
     second_settings = Settings.from_env(
-        {"TURBO_AGENT_DATA_DIR": "runtime-second"},
+        {"ENGINE_AGENT_DATA_DIR": "runtime-second"},
         project_root=tmp_path,
         warn_legacy=False,
     )
@@ -123,11 +123,11 @@ def test_opted_in_unversioned_cfd_read_candidates_are_read_only(monkeypatch, tmp
 def test_environment_data_directory_controls_default_engineering_writes(tmp_path):
     data_dir = tmp_path / "configured-data"
     environment = os.environ.copy()
-    environment["TURBO_AGENT_DATA_DIR"] = str(data_dir)
+    environment["ENGINE_AGENT_DATA_DIR"] = str(data_dir)
     environment["PYTHONPATH"] = str(PROJECT_ROOT / "src")
     script = (
-        "from turbo_agent.engineering.compressor.paths import CompressorPaths; "
-        "from turbo_agent.platform import Settings; "
+        "from engine_agent.engineering.compressor.paths import CompressorPaths; "
+        "from engine_agent.platform import Settings; "
         "print(CompressorPaths.from_settings(Settings.from_env()).geometry_dir)"
     )
 

@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.platform import Settings
-from turbo_agent.web.app import create_app
+from engine_agent.bootstrap import create_application_container
+from engine_agent.platform import Settings
+from engine_agent.web.app import create_app
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_ROOT = PROJECT_ROOT / "tests" / "golden"
@@ -149,7 +149,7 @@ def _prepare_case(case, tmp_path, monkeypatch):
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
     container = create_application_container(settings)
     application = create_app({"TESTING": True}, container=container, initialize=False)
-    services = application.extensions["turbo_agent.web_services"]
+    services = application.extensions["engine_agent.web_services"]
     registry = services.container.session_registry
     repository = services.container.session_repository
     services.runtime_config.workflow = _Workflow()
@@ -292,7 +292,7 @@ def _prepare_case(case, tmp_path, monkeypatch):
             return [index + 0.5 for index in range(21)]
 
         monkeypatch.setattr(
-            "turbo_agent.web.blueprints.sessions._read_design_version_params",
+            "engine_agent.web.blueprints.sessions._read_design_version_params",
             read_design_version_params,
         )
     elif scenario == "registry_get_error":
@@ -333,7 +333,7 @@ def _prepare_case(case, tmp_path, monkeypatch):
     elif scenario == "session_archive_seeded":
         registry.save("golden-archive")
     elif scenario == "session_untrash_seeded":
-        from turbo_agent.platform.session_trash import SessionTrashManager
+        from engine_agent.platform.session_trash import SessionTrashManager
 
         registry.save("golden-untrash")
         SessionTrashManager(
@@ -382,7 +382,7 @@ def _prepare_case(case, tmp_path, monkeypatch):
             },
         )
     elif scenario.startswith("simulation_"):
-        from turbo_agent.web.blueprints import simulation as simulation_blueprint
+        from engine_agent.web.blueprints import simulation as simulation_blueprint
 
         request_kwargs = {"json": {"scheme_index": 2, "session_id": "golden-simulation"}}
         if scenario != "simulation_none":

@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from turbo_agent import cli
-from turbo_agent.platform.settings import Settings
+from engine_agent import cli
+from engine_agent.platform.settings import Settings
 
 
 class _FakeMaintenance:
@@ -111,7 +111,7 @@ def test_storage_cli_dispatches_visualization_recovery(monkeypatch, capsys):
 
 
 def test_storage_maintenance_does_not_boot_full_application(monkeypatch, tmp_path):
-    from turbo_agent.platform import settings as settings_module
+    from engine_agent.platform import settings as settings_module
 
     settings = Settings.from_env({}, project_root=tmp_path)
     monkeypatch.setattr(settings_module, 'load_settings', lambda: settings)

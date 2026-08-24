@@ -8,11 +8,11 @@ import sqlite3
 
 import pytest
 
-from turbo_agent.agents.session.repository import SqliteSessionRepository
-from turbo_agent.platform.maintenance import StorageMaintenance, StorageSafetyError
-from turbo_agent.platform.paths import RuntimePaths
-from turbo_agent.platform.run_manager import RunManager
-from turbo_agent.tooling.contracts import RunContext
+from engine_agent.agents.session.repository import SqliteSessionRepository
+from engine_agent.platform.maintenance import StorageMaintenance, StorageSafetyError
+from engine_agent.platform.paths import RuntimePaths
+from engine_agent.platform.run_manager import RunManager
+from engine_agent.tooling.contracts import RunContext
 
 NOW = datetime(2026, 7, 21, 12, 0, tzinfo=timezone.utc)
 

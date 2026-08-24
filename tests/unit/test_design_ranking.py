@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from turbo_agent.engineering.compressor.design.service import rank_generated_candidates
+from engine_agent.engineering.compressor.design.service import rank_generated_candidates
 
 
 def test_generated_candidates_are_ranked_by_tolerance_score_then_efficiency() -> None:

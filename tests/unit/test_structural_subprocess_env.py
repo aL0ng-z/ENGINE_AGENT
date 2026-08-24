@@ -3,9 +3,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 import os
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.structural import atomic as structural
-from turbo_agent.platform import Settings
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.structural import atomic as structural
+from engine_agent.platform import Settings
 
 
 @contextmanager
@@ -35,7 +35,7 @@ def test_extra_path_is_appended_to_path_tail(monkeypatch, tmp_path):
 
     with _bound_runtime(
         tmp_path,
-        {"TURBO_AGENT_STRUCTURAL_EXTRA_PATH": extra},
+        {"ENGINE_AGENT_STRUCTURAL_EXTRA_PATH": extra},
     ):
         env = structural._structural_subprocess_env()
 
@@ -46,6 +46,6 @@ def test_extra_path_is_appended_to_path_tail(monkeypatch, tmp_path):
 def test_blank_extra_path_is_treated_as_unset(tmp_path):
     with _bound_runtime(
         tmp_path,
-        {"TURBO_AGENT_STRUCTURAL_EXTRA_PATH": "   "},
+        {"ENGINE_AGENT_STRUCTURAL_EXTRA_PATH": "   "},
     ):
         assert structural._structural_subprocess_env() is None

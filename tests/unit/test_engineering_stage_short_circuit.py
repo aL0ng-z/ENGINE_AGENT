@@ -6,16 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from turbo_agent.engineering.compressor.cfd.control import SimulationController
-from turbo_agent.engineering.compressor.cfd import step_solve, step_support
-from turbo_agent.engineering.compressor.cfd.stage import CfdStageSteps, execute_cfd_tasks
-from turbo_agent.engineering.compressor.geometry import stage as geometry_stage
-from turbo_agent.engineering.compressor.structural.stage import (
+from engine_agent.engineering.compressor.cfd.control import SimulationController
+from engine_agent.engineering.compressor.cfd import step_solve, step_support
+from engine_agent.engineering.compressor.cfd.stage import CfdStageSteps, execute_cfd_tasks
+from engine_agent.engineering.compressor.geometry import stage as geometry_stage
+from engine_agent.engineering.compressor.structural.stage import (
     StructuralStageSteps,
     execute_structural_tasks,
 )
-from turbo_agent.engineering.compressor.pipeline import execute_engineering_pipeline
-from turbo_agent.tooling.contracts import CancellationToken, ExecutionCancelled
+from engine_agent.engineering.compressor.pipeline import execute_engineering_pipeline
+from engine_agent.tooling.contracts import CancellationToken, ExecutionCancelled
 
 
 def _recording_step(calls, name, result):
@@ -337,7 +337,7 @@ def test_pipeline_imports_feature_stages_but_no_atomic_or_step_modules():
     pipeline_path = (
         Path(__file__).parents[2]
         / "src"
-        / "turbo_agent"
+        / "engine_agent"
         / "engineering"
         / "compressor"
         / "pipeline.py"
@@ -410,7 +410,7 @@ def test_geometry_stage_delegates_to_step_layer():
     stage_path = (
         Path(__file__).parents[2]
         / "src"
-        / "turbo_agent"
+        / "engine_agent"
         / "engineering"
         / "compressor"
         / "geometry"
@@ -436,7 +436,7 @@ def test_geometry_stage_adapts_step_exception_to_existing_payload(monkeypatch):
 
 def test_cfd_steps_do_not_depend_on_a_monolith_or_stage_layer():
     cfd_root = (
-        Path(__file__).parents[2] / "src" / "turbo_agent" / "engineering" / "compressor" / "cfd"
+        Path(__file__).parents[2] / "src" / "engine_agent" / "engineering" / "compressor" / "cfd"
     )
 
     assert not (cfd_root / "windows.py").exists()
@@ -451,7 +451,7 @@ def test_characteristic_stage_only_delegates_to_step_layer():
     root = (
         Path(__file__).parents[2]
         / "src"
-        / "turbo_agent"
+        / "engine_agent"
         / "engineering"
         / "compressor"
         / "characteristic"
@@ -471,7 +471,7 @@ def test_characteristic_stage_only_delegates_to_step_layer():
 
 def test_application_cfx_runners_receive_runtime_command_runner():
     compressor_root = (
-        Path(__file__).parents[2] / "src" / "turbo_agent" / "engineering" / "compressor"
+        Path(__file__).parents[2] / "src" / "engine_agent" / "engineering" / "compressor"
     )
     paths = [
         *sorted((compressor_root / "cfd").glob("*.py")),
@@ -495,7 +495,7 @@ def test_application_cfx_runners_receive_runtime_command_runner():
 
 def test_application_engineering_paths_do_not_spawn_raw_subprocesses():
     compressor_root = (
-        Path(__file__).parents[2] / "src" / "turbo_agent" / "engineering" / "compressor"
+        Path(__file__).parents[2] / "src" / "engine_agent" / "engineering" / "compressor"
     )
     feature_roots = ["geometry", "cfd", "structural", "characteristic"]
     offenders = []
@@ -519,7 +519,7 @@ def test_monitor_launcher_is_bound_to_current_execution_session():
     solve_path = (
         Path(__file__).parents[2]
         / "src"
-        / "turbo_agent"
+        / "engine_agent"
         / "engineering"
         / "compressor"
         / "cfd"

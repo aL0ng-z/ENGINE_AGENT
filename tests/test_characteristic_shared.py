@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.engineering.compressor.characteristic import (
+from engine_agent.bootstrap import create_application_container
+from engine_agent.engineering.compressor.characteristic import (
     CharacteristicExecutionAdapter,
     PointSolveRequest,
     PostProcessRequest,
@@ -24,11 +24,11 @@ from turbo_agent.engineering.compressor.characteristic import (
     parse_performance_lines,
 )
 
-from turbo_agent.engineering.compressor.characteristic import artifacts as windows_artifacts
-from turbo_agent.engineering.compressor.characteristic import adapter_windows
-from turbo_agent.engineering.compressor.characteristic import step_windows as windows_entry
-from turbo_agent.platform import Settings
-from turbo_agent.tooling import RunContext
+from engine_agent.engineering.compressor.characteristic import artifacts as windows_artifacts
+from engine_agent.engineering.compressor.characteristic import adapter_windows
+from engine_agent.engineering.compressor.characteristic import step_windows as windows_entry
+from engine_agent.platform import Settings
+from engine_agent.tooling import RunContext
 
 
 @pytest.fixture(autouse=True)

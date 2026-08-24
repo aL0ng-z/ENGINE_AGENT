@@ -4,13 +4,13 @@ import json
 
 import pytest
 
-from turbo_agent.agents.shared.callbacks import (
+from engine_agent.agents.shared.callbacks import (
     TASK_RESULT_PHASES,
     _send_task_result,
     bind_task_result_callback,
 )
-from turbo_agent.agents.state import bind_agent_status_callback, push_agent_status
-from turbo_agent.web.services.progress import ProgressBroker
+from engine_agent.agents.state import bind_agent_status_callback, push_agent_status
+from engine_agent.web.services.progress import ProgressBroker
 
 
 def test_task_result_metadata_is_optional_and_backward_compatible() -> None:

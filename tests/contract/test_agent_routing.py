@@ -7,8 +7,8 @@ pytest.importorskip("langchain_core")
 
 from langgraph.graph import END
 
-from turbo_agent.agents.state import AgentNames, EdgeConditions
-from turbo_agent.agents.workflow import route_from_coordinator, route_from_expert
+from engine_agent.agents.state import AgentNames, EdgeConditions
+from engine_agent.agents.workflow import route_from_coordinator, route_from_expert
 
 
 @pytest.mark.parametrize(

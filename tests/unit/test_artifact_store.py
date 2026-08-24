@@ -2,10 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from turbo_agent.agents.session import SqliteSessionRepository
-from turbo_agent.platform.artifacts import ArtifactCategory, RuntimeArtifactStore
-from turbo_agent.platform.paths import RuntimePaths
-from turbo_agent.platform.run_manager import RunManager
+from engine_agent.agents.session import SqliteSessionRepository
+from engine_agent.platform.artifacts import ArtifactCategory, RuntimeArtifactStore
+from engine_agent.platform.paths import RuntimePaths
+from engine_agent.platform.run_manager import RunManager
 
 
 def _store(tmp_path):

@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage
 
-from turbo_agent.agents.session import get_memory
-from turbo_agent.bootstrap import create_application_container
-from turbo_agent.platform import Settings
-from turbo_agent.web.app import create_app
-from turbo_agent.web.blueprints.chat import _initial_state
-from turbo_agent.web.services import WebServices
+from engine_agent.agents.session import get_memory
+from engine_agent.bootstrap import create_application_container
+from engine_agent.platform import Settings
+from engine_agent.web.app import create_app
+from engine_agent.web.blueprints.chat import _initial_state
+from engine_agent.web.services import WebServices
 
 
 def _services(tmp_path) -> WebServices:
@@ -27,7 +27,7 @@ def test_second_chat_turn_continues_checkpoint_revision_chain(tmp_path) -> None:
             # isolated from collection order and stale ContextVar objects.
             from importlib import import_module
 
-            execution = import_module("turbo_agent.agents.tool_execution").current_tool_execution()
+            execution = import_module("engine_agent.agents.tool_execution").current_tool_execution()
             assert execution is not None
             checkpoint = execution.context.metadata["checkpoint_callback"]
             checkpoint("planned", state, {"tool": "test/probe", "status": "planned"})
