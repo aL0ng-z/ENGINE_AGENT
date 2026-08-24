@@ -45,9 +45,20 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# EngineAgent 0.2 local runtime data, machine assets, migration evidence,
+# EngineAgent local runtime data, machine asset contents, migration evidence,
 # quarantine, temporary verification environments, and release artifacts.
-/var/
+# Track only the machine-asset directory skeleton required after a clean clone.
+/var/**
+!/var/assets/
+!/var/assets/compressor/
+!/var/assets/compressor/models/
+!/var/assets/compressor/models/.gitkeep
+!/var/assets/compressor/geometry/
+!/var/assets/compressor/geometry/.gitkeep
+!/var/assets/compressor/cfx/
+!/var/assets/compressor/cfx/.gitkeep
+!/var/assets/compressor/structural/
+!/var/assets/compressor/structural/.gitkeep
 
 # Local diagnostic and scratch files
 /tmp/

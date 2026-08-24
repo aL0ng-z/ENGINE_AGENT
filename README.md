@@ -184,7 +184,7 @@ flowchart LR
 
 ## 4. 项目组织结构
 
-`src/` 是可发布生产代码，`tests/` 保存自动化合同，`var/assets/` 与 `var/runtime/` 是本机私有数据且不进入 Git 或 wheel。
+`src/` 是可发布生产代码，`tests/` 保存自动化合同；`var/assets/` 只在 Git 中保留目录占位，实际机器资产与 `var/runtime/` 数据均不进入 Git 或 wheel。
 
 ### 4.1 仓库根目录
 
@@ -194,7 +194,7 @@ ENGINE_AGENT/
 ├── tests/                            # unit / integration / contract / golden / external
 ├── scripts/                          # 外部检查、历史迁移和 wheel 审计
 ├── docs/DevLog.md                    # 开发变更日志
-├── var/                              # 本机资产、运行结果和发布制品（gitignore）
+├── var/                              # 仅跟踪资产目录占位；内容、运行结果和发布制品均忽略
 ├── .github/workflows/quality.yml
 ├── .env.example
 ├── pyproject.toml
@@ -289,7 +289,7 @@ tests/
 
 ### 4.5 本机数据目录：`var/`
 
-`var/` 整体被 Git 忽略，既不属于源码，也不进入 wheel。`var/assets/` 是只读机器资产；`var/runtime/` 采用固定布局，由程序管理：
+`var/` 的实际内容不属于源码，也不进入 wheel；Git 只跟踪 `var/assets/` 下四个依赖目录的 `.gitkeep` 占位文件，使 clean clone 保留部署骨架。`var/assets/` 是只读机器资产；`var/runtime/` 采用固定布局，由程序管理：
 
 ```text
 var/
