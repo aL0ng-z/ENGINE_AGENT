@@ -1,0 +1,78 @@
+{
+  "assets": {
+    "best_model_in_testdataset.pth": "e52cf9de629b4458e3b22dea5358cbc42dcf2bbe1a61590026962d02736c6347",
+    "label_5200.npy": "9ec8d5d863d308f5d3f87bd63de2cf342524fb872130b8527014f50410ff45b4",
+    "parameter_geometry_5200.npy": "f87e6c083bbc2e7e9420ef52e4e878938b18964e752ab1ac0837885f2833ca4e",
+    "pre_guide_15200.pth": "b8ccb23b2f84c2a9d5e2ba9b0f462cdaefc66a190c881c5e10a1788579f3496d",
+    "prior_parameters_guide_15200.pth": "066c72d00e5681e534d0bff217b71d4da5305d2e0cd31f1013fe1d743b8b1f09"
+  },
+  "design": {
+    "batch_size": 1,
+    "seed": 1234,
+    "targets": {
+      "efficiency": 0.86,
+      "flow_rate": 15.0,
+      "pressure_ratio": 1.5
+    },
+    "timesteps": 1,
+    "top_k": 1,
+    "values": [
+      43.004,
+      -35.999,
+      0.192,
+      12.003,
+      0.35,
+      -0.011,
+      -0.005,
+      64.644,
+      23.013,
+      0.131,
+      8.002,
+      0.62,
+      -0.015,
+      -0.005,
+      60.006,
+      50.011,
+      0.13,
+      5.228,
+      0.4,
+      -0.01,
+      0.011,
+      14.208,
+      0.817,
+      1.61
+    ]
+  },
+  "evaluation": {
+    "input": [
+      53,
+      -26,
+      0.17,
+      15,
+      0.5,
+      0.001,
+      0.001,
+      55,
+      33,
+      0.1675,
+      10,
+      0.52,
+      0.002,
+      0.003,
+      70,
+      60,
+      0.167,
+      5,
+      0.5,
+      0.002,
+      0.002
+    ],
+    "output": {
+      "第1个设计性能结果": {
+        "isentropic efficiency（预测等熵效率[-]）": 0.869,
+        "mass flow rate（预测流量[kg/s]）": 15.13,
+        "total pressure ratio（预测总压比[-]）": 1.523
+      }
+    }
+  }
+}

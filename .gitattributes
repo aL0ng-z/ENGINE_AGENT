@@ -1,0 +1,51 @@
+* text=auto
+
+# Source code, configuration, and documentation use LF consistently.
+*.py text eol=lf
+*.pyi text eol=lf
+*.toml text eol=lf
+*.ini text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Windows engineering tools consume these templates as exact CRLF byte streams.
+# Keep the committed bytes unchanged so manifest SHA-256 values are identical on
+# Windows and Linux checkouts instead of depending on Git's checkout conversion.
+resources/compressor/cfd/*.txt -text -diff
+resources/compressor/characteristic/*.ccl -text -diff
+resources/compressor/geometry/*.dat -text -diff
+resources/compressor/geometry/*.TXT -text -diff
+resources/compressor/structural/*.dat -text -diff
+
+# Generated, model, solver, and office artifacts must never be line-normalized.
+*.exe binary
+*.dll binary
+*.pth binary
+*.npy binary
+*.cgns binary
+*.def binary
+*.res binary
+*.trb binary
+*.x_t binary
+*.igg binary
+*.geom binary
+*.geomTurbo -text -diff
+*.bcs binary
+*.prt binary
+*.plt binary
+*.rst binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
+*.eps binary
+*.pptx binary
+*.docx binary

@@ -1,0 +1,1333 @@
+{
+  "cases": [
+    {
+      "id": "index_success",
+      "method": "GET",
+      "mimetype": "text/html",
+      "path": "/",
+      "route": "/",
+      "scenario": "plain",
+      "status": 200
+    },
+    {
+      "fields": {
+        "capabilities": "object",
+        "initialized": "boolean",
+        "model": "string"
+      },
+      "id": "status_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "cfd": "object",
+            "characteristic": "object",
+            "design": "object",
+            "geometry": "object",
+            "llm": "object",
+            "quick_visualization": "object",
+            "structural": "object"
+          },
+          "path": "capabilities"
+        },
+        {
+          "fields": {
+            "missing_configuration": "array",
+            "ready": "boolean"
+          },
+          "path": "capabilities.cfd"
+        }
+      ],
+      "path": "/api/status",
+      "route": "/api/status",
+      "scenario": "plain",
+      "status": 200
+    },
+    {
+      "fields": {
+        "framework": "string",
+        "message": "string",
+        "success": "boolean"
+      },
+      "id": "config_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/config",
+      "route": "/api/config",
+      "scenario": "config_success",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string",
+        "success": "boolean"
+      },
+      "id": "config_invalid_json",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/config",
+      "route": "/api/config",
+      "scenario": "invalid_json",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string",
+        "success": "boolean"
+      },
+      "id": "config_incomplete",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/config",
+      "route": "/api/config",
+      "scenario": "config_incomplete",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "config_busy",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/config",
+      "route": "/api/config",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "fields": {
+        "error": "string",
+        "success": "boolean"
+      },
+      "id": "config_connection_error",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/config",
+      "route": "/api/config",
+      "scenario": "config_error",
+      "status": 502
+    },
+    {
+      "fields": {
+        "active_design_ref": "null",
+        "agent_messages": "array",
+        "collaboration_log": "array",
+        "design_params": "null",
+        "error": "null",
+        "evaluation_results": "null",
+        "intent": "string",
+        "message": "string",
+        "performance_by_scheme": "object",
+        "requires_user_input": "boolean",
+        "selected_scheme_indices": "array",
+        "timestamp": "string",
+        "token_usage": "object",
+        "turn_id": "string",
+        "type": "string",
+        "visualization_all_schemes": "null",
+        "visualization_json_path": "null",
+        "visualization_path": "null",
+        "workflow_status": "string"
+      },
+      "id": "chat_response",
+      "method": "POST",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "content": "string",
+            "from": "string",
+            "timestamp": "string",
+            "to": "string",
+            "type": "string"
+          },
+          "path": "agent_messages[]"
+        },
+        {
+          "fields": {
+            "action": "string",
+            "details": "object",
+            "from": "string",
+            "timestamp": "string",
+            "to": "string"
+          },
+          "path": "collaboration_log[]"
+        },
+        {
+          "fields": {
+            "mode": "string"
+          },
+          "path": "collaboration_log[].details"
+        },
+        {
+          "fields": {
+            "input": "integer",
+            "output": "integer",
+            "total": "integer"
+          },
+          "path": "token_usage.total"
+        }
+      ],
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "chat_response",
+      "status": 200
+    },
+    {
+      "fields": {
+        "collaboration_log": "array",
+        "intent": "string",
+        "message": "string",
+        "pending_agent": "string",
+        "requires_user_input": "boolean",
+        "timestamp": "string",
+        "turn_id": "string",
+        "type": "string",
+        "workflow_status": "string"
+      },
+      "id": "chat_question",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "chat_question",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_stream_invalid_json",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "invalid_json",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "chat_stream_busy",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "fields": {
+        "active_design_ref": "null",
+        "agent_messages": "array",
+        "collaboration_log": "array",
+        "design_params": "null",
+        "error": "string",
+        "evaluation_results": "null",
+        "intent": "string",
+        "message": "string",
+        "performance_by_scheme": "object",
+        "requires_user_input": "boolean",
+        "selected_scheme_indices": "array",
+        "timestamp": "string",
+        "token_usage": "object",
+        "turn_id": "string",
+        "type": "string",
+        "visualization_all_schemes": "null",
+        "visualization_json_path": "null",
+        "visualization_path": "null",
+        "workflow_status": "string"
+      },
+      "id": "chat_stream_domain_error",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "chat_domain_error",
+      "status": 422
+    },
+    {
+      "fields": {
+        "error": "string",
+        "turn_id": "string",
+        "type": "string"
+      },
+      "id": "chat_stream_exception",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "chat_exception",
+      "status": 500
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_invalid_json",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "invalid_json",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_invalid_language",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "chat_invalid_language",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_too_long",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "chat_too_long",
+      "status": 413
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "chat_busy",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "fields": {
+        "active_design_ref": "null",
+        "agent_messages": "array",
+        "collaboration_log": "array",
+        "design_params": "null",
+        "error": "string",
+        "evaluation_results": "null",
+        "intent": "string",
+        "message": "string",
+        "performance_by_scheme": "object",
+        "requires_user_input": "boolean",
+        "selected_scheme_indices": "array",
+        "timestamp": "string",
+        "token_usage": "object",
+        "turn_id": "string",
+        "type": "string",
+        "visualization_all_schemes": "null",
+        "visualization_json_path": "null",
+        "visualization_path": "null",
+        "workflow_status": "string"
+      },
+      "id": "chat_domain_error",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "chat_domain_error",
+      "status": 422
+    },
+    {
+      "fields": {
+        "error": "string",
+        "turn_id": "string",
+        "type": "string"
+      },
+      "id": "chat_exception",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "chat_exception",
+      "status": 500
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_unconfigured",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat",
+      "route": "/api/chat",
+      "scenario": "chat_unconfigured",
+      "status": 503
+    },
+    {
+      "fields": {
+        "active_design_ref": "null",
+        "agent_messages": "array",
+        "collaboration_log": "array",
+        "design_params": "null",
+        "error": "null",
+        "evaluation_results": "null",
+        "intent": "string",
+        "message": "string",
+        "performance_by_scheme": "object",
+        "requires_user_input": "boolean",
+        "selected_scheme_indices": "array",
+        "timestamp": "string",
+        "token_usage": "object",
+        "turn_id": "string",
+        "type": "string",
+        "visualization_all_schemes": "null",
+        "visualization_json_path": "null",
+        "visualization_path": "null",
+        "workflow_status": "string"
+      },
+      "id": "chat_stream_response",
+      "method": "POST",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "content": "string",
+            "from": "string",
+            "timestamp": "string",
+            "to": "string",
+            "type": "string"
+          },
+          "path": "agent_messages[]"
+        },
+        {
+          "fields": {
+            "action": "string",
+            "details": "object",
+            "from": "string",
+            "timestamp": "string",
+            "to": "string"
+          },
+          "path": "collaboration_log[]"
+        },
+        {
+          "fields": {
+            "mode": "string"
+          },
+          "path": "collaboration_log[].details"
+        },
+        {
+          "fields": {
+            "input": "integer",
+            "output": "integer",
+            "total": "integer"
+          },
+          "path": "token_usage.total"
+        }
+      ],
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "chat_response",
+      "status": 200
+    },
+    {
+      "fields": {
+        "collaboration_log": "array",
+        "intent": "string",
+        "message": "string",
+        "pending_agent": "string",
+        "requires_user_input": "boolean",
+        "timestamp": "string",
+        "turn_id": "string",
+        "type": "string",
+        "workflow_status": "string"
+      },
+      "id": "chat_stream_question",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "chat_question",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_stream_too_long",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "chat_too_long",
+      "status": 413
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_stream_unconfigured",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/stream",
+      "route": "/api/chat/stream",
+      "scenario": "chat_unconfigured",
+      "status": 503
+    },
+    {
+      "fields": {
+        "artifact_bytes": "integer",
+        "continuation": "object",
+        "history": "array",
+        "last_turn_status": "string",
+        "status": "string"
+      },
+      "id": "history_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "assistant_response": "string",
+            "timestamp": "string",
+            "turn_id": "string",
+            "type": "string",
+            "user_message": "string"
+          },
+          "path": "history[]"
+        }
+      ],
+      "path": "/api/history?session_id=golden-history",
+      "route": "/api/history",
+      "scenario": "history_success",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "history_invalid_session",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/history?session_id=bad%21",
+      "route": "/api/history",
+      "scenario": "plain",
+      "status": 400
+    },
+    {
+      "fields": {
+        "agent_messages": "array",
+        "collaboration_log": "array"
+      },
+      "id": "collaboration_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "content": "string",
+            "from": "string",
+            "timestamp": "string",
+            "to": "string",
+            "type": "string"
+          },
+          "path": "agent_messages[]"
+        },
+        {
+          "fields": {
+            "action": "string",
+            "details": "object",
+            "from": "string",
+            "timestamp": "string",
+            "to": "string"
+          },
+          "path": "collaboration_log[]"
+        },
+        {
+          "fields": {
+            "task": "string"
+          },
+          "path": "collaboration_log[].details"
+        }
+      ],
+      "path": "/api/collaboration_log?session_id=golden-collaboration",
+      "route": "/api/collaboration_log",
+      "scenario": "collaboration_success",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "collaboration_invalid_session",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/collaboration_log?session_id=bad%21",
+      "route": "/api/collaboration_log",
+      "scenario": "plain",
+      "status": 400
+    },
+    {
+      "fields": {
+        "solutions": "array",
+        "status": "string",
+        "total_base_schemes": "integer",
+        "total_schemes": "integer",
+        "total_tasks": "integer",
+        "total_versions": "integer"
+      },
+      "id": "solutions_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "schemes": "array",
+            "targets": "object",
+            "task_id": "string",
+            "timestamp": "string"
+          },
+          "path": "solutions[]"
+        },
+        {
+          "fields": {
+            "pressure_ratio": "number"
+          },
+          "path": "solutions[].targets"
+        },
+        {
+          "fields": {
+            "current_version": "integer",
+            "scheme_index": "integer",
+            "versions": "array"
+          },
+          "path": "solutions[].schemes[]"
+        },
+        {
+          "fields": {
+            "algorithm": "string",
+            "constraint_violation": "number",
+            "feasible": "boolean",
+            "modification": "object",
+            "params_21d": "array",
+            "selected": "boolean",
+            "source": "string",
+            "source_version": "integer",
+            "timestamp": "string",
+            "version": "integer"
+          },
+          "path": "solutions[].schemes[].versions[]"
+        },
+        {
+          "path": "solutions[].schemes[].versions[].params_21d[]",
+          "type": "number"
+        },
+        {
+          "fields": {
+            "note": "string"
+          },
+          "path": "solutions[].schemes[].versions[].modification"
+        }
+      ],
+      "path": "/api/solutions/current_session?session_id=golden-solutions",
+      "route": "/api/solutions/current_session",
+      "scenario": "solutions_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "solutions": "array",
+        "status": "string"
+      },
+      "id": "solutions_invalid_session",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/solutions/current_session?session_id=bad%21",
+      "route": "/api/solutions/current_session",
+      "scenario": "plain",
+      "status": 400
+    },
+    {
+      "fields": {
+        "message": "string",
+        "solutions": "array",
+        "status": "string"
+      },
+      "id": "solutions_failure",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/solutions/current_session?session_id=golden-solutions",
+      "route": "/api/solutions/current_session",
+      "scenario": "registry_get_error",
+      "status": 500
+    },
+    {
+      "fields": {
+        "sessions": "array",
+        "status": "string",
+        "total": "integer"
+      },
+      "id": "sessions_list_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "archived_at": "null",
+            "artifact_bytes": "integer",
+            "continuation": "null",
+            "conversation_count": "integer",
+            "design_count": "integer",
+            "file_size_kb": "number",
+            "last_message": "string",
+            "last_turn_status": "null",
+            "revision": "integer",
+            "save_time": "string",
+            "session_id": "string",
+            "session_start_time": "string",
+            "status": "string",
+            "task_count": "integer",
+            "total_artifact_bytes": "integer",
+            "trashed_at": "null"
+          },
+          "path": "sessions[]"
+        }
+      ],
+      "path": "/api/sessions",
+      "route": "/api/sessions",
+      "scenario": "sessions_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "sessions": "array",
+        "status": "string"
+      },
+      "id": "sessions_list_failure",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/sessions",
+      "route": "/api/sessions",
+      "scenario": "registry_list_error",
+      "status": 500
+    },
+    {
+      "fields": {
+        "failures": "array",
+        "purged_count": "integer",
+        "purged_session_ids": "array",
+        "reclaimed_bytes": "integer",
+        "status": "string",
+        "warnings": "array"
+      },
+      "id": "session_empty_trash_success",
+      "method": "DELETE",
+      "mimetype": "application/json",
+      "path": "/api/sessions/trashed",
+      "route": "/api/sessions/trashed",
+      "scenario": "empty_trash",
+      "status": 200
+    },
+    {
+      "fields": {
+        "confirm": "string",
+        "message": "string",
+        "status": "string"
+      },
+      "id": "session_empty_trash_confirmation",
+      "method": "DELETE",
+      "mimetype": "application/json",
+      "path": "/api/sessions/trashed",
+      "route": "/api/sessions/trashed",
+      "scenario": "empty_trash_confirm",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "session_empty_trash_busy",
+      "method": "DELETE",
+      "mimetype": "application/json",
+      "path": "/api/sessions/trashed",
+      "route": "/api/sessions/trashed",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "fields": {
+        "message": "string",
+        "session_id": "string",
+        "status": "string"
+      },
+      "id": "session_save_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/save",
+      "route": "/api/sessions/save",
+      "scenario": "session_save",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "session_save_busy",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/save",
+      "route": "/api/sessions/save",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "session_save_failure",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/save",
+      "route": "/api/sessions/save",
+      "scenario": "registry_save_error",
+      "status": 500
+    },
+    {
+      "fields": {
+        "artifact_bytes": "integer",
+        "continuation": "null",
+        "conversation_history": "array",
+        "design_count": "integer",
+        "gallery_images": "array",
+        "has_design": "boolean",
+        "has_evaluation": "boolean",
+        "has_optimization": "boolean",
+        "interactive_visualizations": "array",
+        "last_turn_status": "null",
+        "message": "string",
+        "session_id": "string",
+        "session_status": "string",
+        "simulation_runs": "array",
+        "status": "string",
+        "task_count": "integer"
+      },
+      "id": "session_restore_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "content": "string",
+            "message_id": "string",
+            "role": "string",
+            "timestamp": "string",
+            "turn_id": "string"
+          },
+          "path": "conversation_history[]"
+        },
+        {
+          "fields": {
+            "artifact_id": "string",
+            "design_version": "integer",
+            "label": "string",
+            "scheme_index": "integer",
+            "visualization_url": "string",
+            "viz_type": "string"
+          },
+          "path": "interactive_visualizations[]"
+        }
+      ],
+      "path": "/api/sessions/golden-restore/restore",
+      "route": "/api/sessions/<session_id>/restore",
+      "scenario": "session_restore_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "session_restore_missing",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/missing/restore",
+      "route": "/api/sessions/<session_id>/restore",
+      "scenario": "plain",
+      "status": 404
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "session_restore_busy",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-restore/restore",
+      "route": "/api/sessions/<session_id>/restore",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "session_restore_failure",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-restore/restore",
+      "route": "/api/sessions/<session_id>/restore",
+      "scenario": "registry_load_error",
+      "status": 500
+    },
+    {
+      "fields": {
+        "message": "string",
+        "session_id": "string",
+        "session_status": "string",
+        "status": "string"
+      },
+      "id": "session_delete_success",
+      "method": "DELETE",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-delete",
+      "route": "/api/sessions/<session_id>",
+      "scenario": "session_delete_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "confirm": "string",
+        "message": "string",
+        "status": "string"
+      },
+      "id": "session_delete_confirmation_required",
+      "method": "DELETE",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-confirm",
+      "route": "/api/sessions/<session_id>",
+      "scenario": "session_delete_confirm",
+      "status": 400
+    },
+    {
+      "fields": {
+        "matched_run_ids": "array",
+        "matched_stop_handles": "integer",
+        "message": "string",
+        "run_id": "null",
+        "scheme_index": "integer",
+        "status": "string",
+        "stop_confirm_timeout_seconds": "number",
+        "stop_state": "string"
+      },
+      "id": "simulation_stop_active",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/simulation/stop",
+      "route": "/api/simulation/stop",
+      "scenario": "simulation_active",
+      "status": 202
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "simulation_stop_invalid_session",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/simulation/stop",
+      "route": "/api/simulation/stop",
+      "scenario": "invalid_session_json",
+      "status": 400
+    },
+    {
+      "fields": {
+        "matched_stop_handles": "integer",
+        "message": "string",
+        "status": "string"
+      },
+      "id": "simulation_stop_none",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/simulation/stop",
+      "route": "/api/simulation/stop",
+      "scenario": "simulation_none",
+      "status": 409
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "simulation_stop_failure",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/simulation/stop",
+      "route": "/api/simulation/stop",
+      "scenario": "simulation_error",
+      "status": 500
+    },
+    {
+      "fields": {
+        "history": "array",
+        "status": "string"
+      },
+      "id": "visualization_history_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "artifact_id": "string",
+            "label": "string",
+            "scheme_index": "integer",
+            "timestamp": "string",
+            "type": "string",
+            "version": "integer",
+            "visualization_url": "string"
+          },
+          "path": "history[]"
+        }
+      ],
+      "path": "/api/visualization/history?session_id=golden-visualization",
+      "route": "/api/visualization/history",
+      "scenario": "visualization_history_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "history": "array",
+        "message": "string",
+        "status": "string"
+      },
+      "id": "visualization_history_failure",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/visualization/history?session_id=golden-visualization",
+      "route": "/api/visualization/history",
+      "scenario": "artifact_list_error",
+      "status": 500
+    },
+    {
+      "fields": {
+        "artifact_id": "string",
+        "message": "string",
+        "status": "string",
+        "visualization_url": "string"
+      },
+      "id": "visualization_add_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/visualization/add",
+      "route": "/api/visualization/add",
+      "scenario": "visualization_add",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "visualization_add_invalid_json",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/visualization/add",
+      "route": "/api/visualization/add",
+      "scenario": "invalid_json",
+      "status": 400
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "visualization_add_invalid_path",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/visualization/add",
+      "route": "/api/visualization/add",
+      "scenario": "visualization_bad_path",
+      "status": 400
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "visualization_add_failure",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/visualization/add",
+      "route": "/api/visualization/add",
+      "scenario": "visualization_add_error",
+      "status": 500
+    },
+    {
+      "id": "progress_terminal",
+      "method": "GET",
+      "mimetype": "text/event-stream",
+      "path": "/api/progress/golden-progress",
+      "route": "/api/progress/<session_id>",
+      "scenario": "progress_terminal",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "progress_invalid_session",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/progress/bad%21",
+      "route": "/api/progress/<session_id>",
+      "scenario": "plain",
+      "status": 400
+    },
+    {
+      "id": "progress_subscriber_limit",
+      "method": "GET",
+      "mimetype": "text/event-stream",
+      "path": "/api/progress/golden-progress",
+      "route": "/api/progress/<session_id>",
+      "scenario": "progress_limit",
+      "status": 200
+    },
+    {
+      "fields": {
+        "session_id": "string",
+        "session_status": "string",
+        "status": "string"
+      },
+      "id": "session_archive_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-archive/archive",
+      "route": "/api/sessions/<session_id>/archive",
+      "scenario": "session_archive_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "session_archive_missing",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/missing/archive",
+      "route": "/api/sessions/<session_id>/archive",
+      "scenario": "plain",
+      "status": 404
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "session_archive_busy",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-archive/archive",
+      "route": "/api/sessions/<session_id>/archive",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "fields": {
+        "message": "string",
+        "session_id": "string",
+        "session_status": "string",
+        "status": "string"
+      },
+      "id": "session_untrash_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-untrash/untrash",
+      "route": "/api/sessions/<session_id>/untrash",
+      "scenario": "session_untrash_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "session_untrash_missing",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/missing/untrash",
+      "route": "/api/sessions/<session_id>/untrash",
+      "scenario": "plain",
+      "status": 409
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "session_untrash_busy",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-untrash/untrash",
+      "route": "/api/sessions/<session_id>/untrash",
+      "scenario": "busy",
+      "status": 409
+    },
+    {
+      "id": "artifact_file_success",
+      "method": "GET",
+      "mimetype": "text/plain",
+      "path": "/api/artifacts/a_1111111111111111",
+      "route": "/api/artifacts/<artifact_id>",
+      "scenario": "artifact_file_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "artifact": "object",
+        "status": "string",
+        "visualization_url": "string"
+      },
+      "id": "artifact_directory_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "artifact_id": "string",
+            "is_directory": "boolean",
+            "kind": "string",
+            "name": "string",
+            "role": "string",
+            "sha256": "string",
+            "size_bytes": "integer"
+          },
+          "path": "artifact"
+        }
+      ],
+      "path": "/api/artifacts/a_2222222222222222",
+      "route": "/api/artifacts/<artifact_id>",
+      "scenario": "artifact_directory_seeded",
+      "status": 200
+    },
+    {
+      "fields": {
+        "session_id": "string",
+        "simulation_runs": "array",
+        "status": "string"
+      },
+      "id": "simulation_runs_empty",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-runs/simulation-runs",
+      "route": "/api/sessions/<session_id>/simulation-runs",
+      "scenario": "simulation_runs_empty",
+      "status": 200
+    },
+    {
+      "fields": {
+        "activate_url": "string",
+        "monitor_id": "string",
+        "replayed": "boolean",
+        "run_id": "string",
+        "session_id": "string",
+        "status": "string",
+        "web_monitor_port": "integer",
+        "web_monitor_url": "string"
+      },
+      "id": "monitor_activate_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/sessions/golden-runs/simulation-runs/r_1111111111111111/monitor/activate",
+      "route": "/api/sessions/<session_id>/simulation-runs/<run_id>/monitor/activate",
+      "scenario": "monitor_activate_success",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "presentation": "object",
+        "status": "string"
+      },
+      "id": "visualization_activate_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "nested_schemas": [
+        {
+          "fields": {
+            "analysis_type": "string",
+            "artifact_id": "string",
+            "message": "string",
+            "retryable": "boolean",
+            "run_id": "null",
+            "scheme_index": "integer",
+            "version": "integer",
+            "viewer_status": "string",
+            "visualization_url": "string",
+            "viz_type": "string"
+          },
+          "path": "presentation"
+        }
+      ],
+      "path": "/api/visualization/a_2222222222222223/activate",
+      "route": "/api/visualization/<artifact_id>/activate",
+      "scenario": "visualization_activate_seeded",
+      "status": 200
+    },
+    {
+      "id": "artifact_missing",
+      "method": "GET",
+      "mimetype": "text/html",
+      "path": "/api/artifacts/a_0000000000000000",
+      "route": "/api/artifacts/<artifact_id>",
+      "scenario": "plain",
+      "status": 404
+    }
+  ],
+  "contract": "turbo-agent-0.3-web-route-scenarios",
+  "required_error_statuses": [
+    400,
+    404,
+    409,
+    422,
+    500,
+    503
+  ]
+}

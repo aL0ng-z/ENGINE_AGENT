@@ -1,0 +1,482 @@
+// ==================== Agent 协作展示相关 ====================
+// 使用 i18n 模块获取 agentInfo（支持中英文切换）
+// 注意：agentInfo 现在是动态获取的，需要调用函数
+function getLocalAgentInfo() {
+    // 优先使用 i18n.js 提供的函数
+    if (typeof getAgentInfoMap === 'function') {
+        return getAgentInfoMap();
+    }
+    // 后备：硬编码映射（在i18n.js加载失败时）
+    return {
+        'coordinator': { icon: '🎯', name: '任务规划', nodeId: 'node-coordinator' },
+        'design_expert': { icon: '🔧', name: '生成式设计', nodeId: 'node-design' },
+        'evaluation_expert': { icon: '📊', name: '性能评估', nodeId: 'node-evaluate' },
+        'optimization_expert': { icon: '⚡', name: '优化', nodeId: 'node-optimize' },
+        'simulation_expert': { icon: '🔬', name: '物理验证', nodeId: 'node-simulate' },
+        'visualization_expert': { icon: '🎨', name: '可视化', nodeId: 'node-visualize' },
+        'chat_expert': { icon: '💬', name: '知识综合', nodeId: 'node-chat' },
+        'user_interface': { icon: '👤', name: '用户', nodeId: null }
+    };
+}
+
+// 兼容性：保留 agentInfo 变量供旧代码使用
+let agentInfo = getLocalAgentInfo();
+
+// 监听语言变化事件，更新 agentInfo
+document.addEventListener('languageChanged', function(e) {
+    agentInfo = getLocalAgentInfo();
+    console.log('[i18n] agentInfo updated for language:', e.detail.lang);
+});
+
+// 任务名称映射（支持 i18n）
+function getTaskNames() {
+    const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
+    if (lang === 'en') {
+        return {
+            'design': 'Blade Design',
+            'evaluate': 'Evaluation',
+            'optimize': 'Optimization',
+            'visualize': '3D Visualization',
+            'simulate': 'CFD Simulation',
+            'chat': 'Chat'
+        };
+    }
+    return {
+        'design': '叶片设计',
+        'evaluate': '性能评估',
+        'optimize': '优化迭代',
+        'visualize': '3D可视化',
+        'simulate': 'CFD仿真',
+        'chat': '对话交流'
+    };
+}
+let taskNames = getTaskNames();
+
+function taskDisplayName(taskId, taskSubtypes = {}) {
+    const normalizedTaskId = String(taskId || '');
+    const baseTask = normalizedTaskId.replace(/_\d+$/, '');
+    const subtype = String(taskSubtypes?.[normalizedTaskId] || '');
+    const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
+    if (baseTask === 'simulate') {
+        const simulationNames = lang === 'en'
+            ? {
+                cfd: 'CFD Simulation',
+                structural: 'Structural Check',
+                characteristic: 'Characteristic Map'
+            }
+            : {
+                cfd: 'CFD仿真',
+                structural: '结构强度校核',
+                characteristic: '特性线计算'
+        };
+        if (simulationNames[subtype]) return simulationNames[subtype];
+        if (normalizedTaskId !== 'simulate') return normalizedTaskId;
+    }
+    return taskNames[baseTask] || normalizedTaskId;
+}
+
+// 语言切换时更新 taskNames
+document.addEventListener('languageChanged', function(e) {
+    taskNames = getTaskNames();
+    console.log('[i18n] taskNames updated for language:', e.detail.lang);
+});
+
+// 详细任务描述映射（用于显示具体任务内容）
+// 详细任务描述映射（使用 i18n 模块获取翻译）
+function getActionDescriptions() {
+    const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
+    if (lang === 'en') {
+        return {
+            // Coordinator actions
+            '分析用户意图': 'Parsing your requirements...',
+            '分派设计任务': 'Task → Blade Design',
+            '分派评估任务': 'Task → Performance Evaluation',
+            '分派优化任务': 'Task → Design Optimization',
+            '分派可视化任务': 'Task → 3D Visualization',
+            '分派CFD仿真任务': 'Task → CFD Simulation',
+            '分派对话任务': 'Task → Q&A',
+            '分派知识询问/闲聊任务': 'Task → Chat',
+            // Design expert actions
+            '执行设计': 'Running: Generating blade design...',
+            '返回设计结果': '✓ Design Complete',
+            '需要用户补充信息': '⏸ Waiting for parameters',
+            // Evaluation expert actions
+            '执行评估': 'Running: Evaluating performance...',
+            '返回评估结果': '✓ Evaluation Complete',
+            // Optimization expert actions
+            '执行优化': 'Running: LLM-driven optimization...',
+            '返回优化结果': '✓ Optimization Complete',
+            // Visualization expert actions
+            '执行可视化': 'Running: Generating 3D visualization...',
+            '返回可视化结果': '✓ Visualization Complete',
+            // Simulation expert actions
+            '执行仿真': 'Running: CFD simulation...',
+            '返回仿真结果': '✓ Simulation Complete',
+            // Chat expert actions
+            '处理对话': 'Running: Processing chat request...',
+            '返回回答': '✓ Response Complete',
+            '返回上下文感知回答': '✓ Response Complete',
+            '修改仿真配置': 'Running: Modifying simulation config...',
+            // Generic actions
+            '用户交互': 'Waiting for user input...',
+            // Multi-task actions (already in English from backend i18n)
+            'Starting multi-task sequence': 'Starting multi-task sequence',
+            'Dispatching task': 'Dispatching task',
+        };
+    }
+    // 默认中文
+    return {
+        // 协调者动作
+        '分析用户意图': '正在解析您的需求...',
+        '分派设计任务': '任务分配 → 叶片设计',
+        '分派评估任务': '任务分配 → 性能评估',
+        '分派优化任务': '任务分配 → 优化迭代',
+        '分派可视化任务': '任务分配 → 3D可视化',
+        '分派CFD仿真任务': '任务分配 → CFD仿真分析',
+        '分派对话任务': '任务分配 → 知识问答',
+        '分派知识询问/闲聊任务': '任务分配 → 对话交流',
+        // 设计专家动作
+        '执行设计': '执行中：生成叶片设计方案...',
+        '返回设计结果': '✓ 设计完成',
+        '需要用户补充信息': '⏸ 等待参数补充',
+        // 评估专家动作
+        '执行评估': '执行中：评估叶片性能...',
+        '返回评估结果': '✓ 评估完成',
+        // 优化专家动作
+        '执行优化': '执行中：LLM驱动优化迭代...',
+        '返回优化结果': '✓ 优化完成',
+        // 可视化专家动作
+        '执行可视化': '执行中：生成3D可视化...',
+        '返回可视化结果': '✓ 可视化完成',
+        // 仿真专家动作
+        '执行仿真': '执行中：CFD仿真计算...',
+        '返回仿真结果': '✓ 仿真完成',
+        // 对话专家动作
+        '处理对话': '执行中：处理对话请求...',
+        '返回回答': '✓ 回答完成',
+        '返回上下文感知回答': '✓ 回答完成',
+        '修改仿真配置': '执行中：修改仿真参数...',
+        // 通用动作
+        '用户交互': '等待用户输入...',
+    };
+}
+
+// 保持向后兼容的变量，动态获取
+let actionDescriptions = getActionDescriptions();
+
+// 监听语言变化事件，更新动作描述映射
+document.addEventListener('languageChanged', function(e) {
+    actionDescriptions = getActionDescriptions();
+    console.log('[i18n] actionDescriptions updated for language:', e.detail.lang);
+});
+
+let completedAgents = new Set();  // 已完成的Agent
+let addedTimelineKeys = new Set();  // 已添加的时间线项key（用于去重）
+
+// 重置Agent状态（新任务开始时调用）- 保留历史记录
+function resetAgentStatus() {
+    completedAgents.clear();
+    addedTimelineKeys.clear();  // 重置去重集合（新会话开始）
+
+    // 重置所有Agent节点的状态（但保留历史时间线）
+    document.querySelectorAll('.agent-node').forEach(node => {
+        node.classList.remove('active', 'completed');
+    });
+    document.getElementById('currentTaskDisplay').style.display = 'none';
+    document.getElementById('taskQueueDisplay').style.display = 'none';
+
+    // 不清空历史记录，而是添加新会话分隔符
+    // 会话分隔符在 addSessionDivider() 中添加
+}
+
+// 添加新会话分隔符（标记新一轮对话的开始）
+function addSessionDivider(userQuery) {
+    const timeline = document.getElementById('collaborationTimeline');
+
+    // 如果是第一次（只有默认提示），清空默认提示
+    const defaultHint = timeline.querySelector('div[style*="text-align: center"]');
+    if (defaultHint) {
+        defaultHint.remove();
+    }
+
+    // 创建会话分隔符
+    const divider = document.createElement('div');
+    divider.className = 'session-divider';
+
+    // 截断过长的查询
+    const shortQuery = userQuery.length > 30 ? userQuery.substring(0, 30) + '...' : userQuery;
+
+    const queryEl = document.createElement('span');
+    queryEl.className = 'session-query';
+    queryEl.textContent = `「${shortQuery}」`;
+    const timeEl = document.createElement('span');
+    timeEl.className = 'session-time';
+    timeEl.textContent = new Date().toLocaleTimeString('zh-CN');
+    divider.append(queryEl, timeEl);
+
+    // 插入到顶部（倒序显示）
+    timeline.insertBefore(divider, timeline.firstChild);
+
+}
+
+// 更新Agent节点状态
+function updateAgentNodeStatus(activeAgent) {
+    // 清除所有active状态
+    document.querySelectorAll('.agent-node').forEach(node => {
+        node.classList.remove('active');
+    });
+
+    // 设置当前活跃的Agent
+    const info = agentInfo[activeAgent];
+    if (info && info.nodeId) {
+        const activeNode = document.getElementById(info.nodeId);
+        if (activeNode) {
+            activeNode.classList.add('active');
+        }
+    }
+}
+
+// 标记Agent为已完成
+function markAgentCompleted(agentId) {
+    completedAgents.add(agentId);
+    const info = agentInfo[agentId];
+    if (info && info.nodeId) {
+        const node = document.getElementById(info.nodeId);
+        if (node) {
+            node.classList.remove('active');
+            node.classList.add('completed');
+        }
+    }
+}
+
+// 更新当前任务展示（显示具体任务内容）
+function updateCurrentTaskDisplay(agentId, action) {
+    const display = document.getElementById('currentTaskDisplay');
+    const info = agentInfo[agentId] || { icon: '🤖', name: agentId };
+
+    // 获取更详细的任务描述
+    const detailedAction = actionDescriptions[action] || action;
+
+    document.getElementById('currentAgentIcon').textContent = info.icon;
+    document.getElementById('currentAgentName').textContent = info.name;
+    document.getElementById('currentTaskAction').textContent = detailedAction;
+
+    display.style.display = 'block';
+}
+
+// 更新任务队列展示
+function updateTaskQueueDisplay(taskQueue, currentIndex, taskSubtypes = {}) {
+    if (!taskQueue || taskQueue.length <= 1) {
+        document.getElementById('taskQueueDisplay').style.display = 'none';
+        return;
+    }
+
+    const container = document.getElementById('taskQueueItems');
+    container.innerHTML = '';
+
+    taskQueue.forEach((task, idx) => {
+        const item = document.createElement('span');
+        item.className = 'task-queue-item';
+        if (idx < currentIndex) {
+            item.classList.add('completed');
+        } else if (idx === currentIndex) {
+            item.classList.add('current');
+        }
+        item.textContent = taskDisplayName(task, taskSubtypes);
+        container.appendChild(item);
+    });
+
+    document.getElementById('taskQueueDisplay').style.display = 'flex';
+}
+
+// 添加时间线项（倒序：新的在上方）- 带去重机制
+function addTimelineItem(fromAgent, toAgent, action, isActive = false) {
+    // 生成唯一key用于去重（同一会话中相同的from-to-action只添加一次）
+    const itemKey = `${fromAgent}-${toAgent}-${action}`;
+    if (addedTimelineKeys.has(itemKey)) {
+        console.log('[Timeline] 跳过重复项:', itemKey);
+        return;  // 已经添加过，跳过
+    }
+    addedTimelineKeys.add(itemKey);
+
+    const timeline = document.getElementById('collaborationTimeline');
+
+    // 如果存在默认提示，移除它
+    const defaultHint = timeline.querySelector('div[style*="text-align: center"]');
+    if (defaultHint) {
+        defaultHint.remove();
+    }
+
+    const fromInfo = agentInfo[fromAgent] || { icon: '🤖', name: fromAgent };
+    const toInfo = agentInfo[toAgent] || { icon: '🤖', name: toAgent };
+
+    // 获取更详细的任务描述
+    const detailedAction = actionDescriptions[action] || action;
+
+    const item = document.createElement('div');
+    item.className = 'timeline-item' + (isActive ? ' active' : '');
+    item.setAttribute('data-key', itemKey);  // 存储key便于调试
+    const agentsEl = document.createElement('div');
+    agentsEl.className = 'timeline-agents';
+    const fromEl = document.createElement('span');
+    fromEl.className = 'timeline-from';
+    fromEl.textContent = `${fromInfo.icon || '🤖'} ${fromInfo.name || fromAgent}`;
+    const arrowEl = document.createElement('span');
+    arrowEl.className = 'timeline-arrow';
+    arrowEl.textContent = '→';
+    const toEl = document.createElement('span');
+    toEl.className = 'timeline-to';
+    toEl.textContent = `${toInfo.icon || '🤖'} ${toInfo.name || toAgent}`;
+    agentsEl.append(fromEl, arrowEl, toEl);
+
+    const actionEl = document.createElement('div');
+    actionEl.className = 'timeline-action';
+    actionEl.textContent = detailedAction == null ? '' : String(detailedAction);
+    const timeEl = document.createElement('div');
+    timeEl.className = 'timeline-time';
+    timeEl.textContent = new Date().toLocaleTimeString('zh-CN');
+    item.append(agentsEl, actionEl, timeEl);
+
+    // 找到当前会话的分隔符之后插入（如果存在），否则插入到顶部
+    const sessionDivider = timeline.querySelector('.session-divider');
+    if (sessionDivider) {
+        // 在分隔符之后插入（视觉上在分隔符下方，但因为是倒序所以实际是更新的）
+        sessionDivider.after(item);
+    } else {
+        // 插入到顶部
+        timeline.insertBefore(item, timeline.firstChild);
+    }
+
+    // 滚动到顶部（因为新的在上方）
+    const logPanel = document.getElementById('logPanel');
+    logPanel.scrollTop = 0;
+
+    // 移除之前的active状态
+    timeline.querySelectorAll('.timeline-item.active').forEach((el) => {
+        if (el !== item) el.classList.remove('active');
+    });
+}
+
+// 处理Agent状态更新（从SSE接收）- 增强版
+function handleAgentStatus(data) {
+    const {
+        from_agent,
+        to_agent,
+        action,
+        task_queue,
+        current_task_index,
+        task_subtypes,
+        active_agent
+    } = data;
+
+    console.log('[AgentStatus] 收到状态更新:', {
+        from: from_agent,
+        to: to_agent,
+        action: action,
+        active: active_agent
+    });
+
+    // 忽略无效数据
+    if (!from_agent || !to_agent || !action) {
+        console.log('[AgentStatus] 跳过无效数据');
+        return;
+    }
+
+    // 确定当前活跃的Agent（优先使用 active_agent，其次是 to_agent）
+    const currentActiveAgent = active_agent || to_agent;
+
+    // 智能判断：如果是"返回"类动作，活跃的应该是 from_agent（正在处理结果）
+    const displayAgent = action.includes('返回') ? from_agent : currentActiveAgent;
+
+    // 更新Agent节点状态
+    updateAgentNodeStatus(displayAgent);
+
+    // 更新当前任务展示（显示详细任务描述）
+    updateCurrentTaskDisplay(displayAgent, action);
+
+    // 更新任务队列展示（多任务序列时显示）
+    if (task_queue && task_queue.length > 0) {
+        updateTaskQueueDisplay(task_queue, current_task_index, task_subtypes);
+    }
+
+    // 添加时间线项（带去重机制和详细描述）
+    addTimelineItem(from_agent, to_agent, action, true);
+
+    // 智能标记Agent完成状态
+    if (action) {
+        // 返回结果 → 标记 from_agent 完成
+        if (action.includes('返回') || action.includes('完成')) {
+            markAgentCompleted(from_agent);
+        }
+        // 分派任务 → 标记 from_agent 完成该阶段
+        if (action.includes('分派') && from_agent === 'coordinator') {
+            // 协调者分派任务后，协调者这一轮完成
+            markAgentCompleted(from_agent);
+        }
+    }
+}
+
+// 兼容旧的协作日志更新（用于API响应中的完整日志）- 保留历史记录
+function updateCollaborationLog(logs) {
+    const timeline = document.getElementById('collaborationTimeline');
+
+    // 不再清空，保留历史记录
+    if (!logs || logs.length === 0) {
+        return;  // 没有新日志时不做任何处理
+    }
+
+    // 倒序添加日志（新的在上方）
+    logs.slice().reverse().forEach((log, idx) => {
+        const fromInfo = agentInfo[log.from] || { icon: '🤖', name: log.from };
+        const toInfo = agentInfo[log.to] || { icon: '🤖', name: log.to };
+        const detailedAction = actionDescriptions[log.action] || log.action;
+
+        const item = document.createElement('div');
+        item.className = 'timeline-item';
+        const agentsEl = document.createElement('div');
+        agentsEl.className = 'timeline-agents';
+        const fromEl = document.createElement('span');
+        fromEl.className = 'timeline-from';
+        fromEl.textContent = `${fromInfo.icon || '🤖'} ${fromInfo.name || log.from || ''}`;
+        const arrowEl = document.createElement('span');
+        arrowEl.className = 'timeline-arrow';
+        arrowEl.textContent = '→';
+        const toEl = document.createElement('span');
+        toEl.className = 'timeline-to';
+        toEl.textContent = `${toInfo.icon || '🤖'} ${toInfo.name || log.to || ''}`;
+        agentsEl.append(fromEl, arrowEl, toEl);
+
+        const actionEl = document.createElement('div');
+        actionEl.className = 'timeline-action';
+        actionEl.textContent = detailedAction == null ? '' : String(detailedAction);
+        const timeEl = document.createElement('div');
+        timeEl.className = 'timeline-time';
+        const logTime = new Date(log.timestamp);
+        timeEl.textContent = Number.isNaN(logTime.getTime()) ? '' : logTime.toLocaleTimeString('zh-CN');
+        item.append(agentsEl, actionEl, timeEl);
+
+        // 找到当前会话分隔符之后插入
+        const sessionDivider = timeline.querySelector('.session-divider');
+        if (sessionDivider) {
+            sessionDivider.after(item);
+        } else {
+            timeline.insertBefore(item, timeline.firstChild);
+        }
+    });
+
+    // 滚动到顶部
+    const logPanel = document.getElementById('logPanel');
+    logPanel.scrollTop = 0;
+}
+
+// 自动调整输入框高度
+userInput.addEventListener('input', function() {
+    this.style.height = 'auto';
+    this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+});
+
+// ==================== 🆕 页面加载时初始化方案预览 ====================
+window.addEventListener('load', function() {
+    console.log('[Init] 页面加载完成，初始化方案预览');
+    SolutionPreview.init();
+});

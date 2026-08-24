@@ -1,0 +1,873 @@
+{
+  "common_progress_optional_fields": {
+    "algorithm": "string",
+    "analysis_type": "string",
+    "artifact_id": [
+      "null",
+      "string"
+    ],
+    "current_scheme": "integer",
+    "decision": "string",
+    "error_code": "string",
+    "event_id": "string",
+    "generation_id": "string",
+    "history_path": [
+      "null",
+      "string"
+    ],
+    "json_path": [
+      "null",
+      "string"
+    ],
+    "label": "string",
+    "monitor_id": "string",
+    "phase": "string",
+    "plot_path": [
+      "null",
+      "string"
+    ],
+    "retryable": "boolean",
+    "run_id": "string",
+    "scheme_index": "integer",
+    "selected": "boolean",
+    "solve_status": "string",
+    "source_version": [
+      "integer",
+      "string"
+    ],
+    "subtype": "string",
+    "target_task": "string",
+    "task_id": "string",
+    "task_type": "string",
+    "thinking_type": "string",
+    "token_usage": "object",
+    "total_schemes": "integer",
+    "version": [
+      "integer",
+      "string"
+    ],
+    "viewer_status": "string",
+    "visualization_url": "string",
+    "viz_type": "string",
+    "web_monitor_port": [
+      "integer",
+      "null"
+    ],
+    "web_monitor_url": [
+      "string",
+      "null"
+    ]
+  },
+  "contract": "turbo-agent-0.2-web-sse-events",
+  "event_schemas": [
+    {
+      "id": "heartbeat",
+      "optional_fields": {},
+      "required_fields": {
+        "type": "string"
+      },
+      "selector": {
+        "type": "heartbeat"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "progress",
+      "optional_fields": {},
+      "required_fields": {
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "thinking",
+      "optional_fields": {
+        "thinking_type": "string"
+      },
+      "required_fields": {
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "thinking",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "llm_stream",
+      "optional_fields": {},
+      "required_fields": {
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "stage": "string",
+        "token": "string",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "llm_stream",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "task_result",
+      "optional_fields": {
+        "image_path": [
+          "null",
+          "string"
+        ],
+        "json_path": [
+          "null",
+          "string"
+        ]
+      },
+      "required_fields": {
+        "message": "string",
+        "phase": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "result": "string",
+        "stage": "string",
+        "task": "string",
+        "task_index": "integer",
+        "total_tasks": "integer",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "task_result",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "agent_status",
+      "optional_fields": {},
+      "required_fields": {
+        "action": "string",
+        "active_agent": "string",
+        "current_task_index": "integer",
+        "from_agent": "string",
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "stage": "string",
+        "task_queue": "array",
+        "task_subtypes": "object",
+        "to_agent": "string",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "agent_status",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "visualization_image",
+      "optional_fields": {},
+      "required_fields": {
+        "image_path": [
+          "null",
+          "string"
+        ],
+        "json_path": [
+          "null",
+          "string"
+        ],
+        "label": "string",
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "visualization_image",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "visualization_interactive",
+      "optional_fields": {},
+      "required_fields": {
+        "artifact_id": [
+          "null",
+          "string"
+        ],
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "scheme_index": "integer",
+        "stage": "string",
+        "type": "string",
+        "visualization_url": "string",
+        "viz_type": "string"
+      },
+      "selector": {
+        "stage": "visualization_interactive",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "visualization_unavailable",
+      "optional_fields": {},
+      "required_fields": {
+        "artifact_id": [
+          "null",
+          "string"
+        ],
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "retryable": "boolean",
+        "stage": "string",
+        "type": "string",
+        "viewer_status": "string"
+      },
+      "selector": {
+        "stage": "visualization_unavailable",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "optimization_scheme_complete",
+      "optional_fields": {
+        "history_path": [
+          "null",
+          "string"
+        ],
+        "plot_path": [
+          "null",
+          "string"
+        ]
+      },
+      "required_fields": {
+        "algorithm": "string",
+        "current_scheme": "integer",
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "result": "string",
+        "scheme_index": "integer",
+        "selected": "boolean",
+        "source_version": [
+          "integer",
+          "string"
+        ],
+        "stage": "string",
+        "task": "string",
+        "task_id": "string",
+        "total_schemes": "integer",
+        "type": "string",
+        "version": [
+          "integer",
+          "string"
+        ]
+      },
+      "selector": {
+        "stage": "optimization_scheme_complete",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "optimization_batch_selected",
+      "optional_fields": {
+        "history_path": [
+          "null",
+          "string"
+        ],
+        "plot_path": [
+          "null",
+          "string"
+        ]
+      },
+      "required_fields": {
+        "algorithm": "string",
+        "current_scheme": "integer",
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "result": "string",
+        "scheme_index": "integer",
+        "selected": "boolean",
+        "stage": "string",
+        "task": "string",
+        "task_id": "string",
+        "total_schemes": "integer",
+        "type": "string",
+        "version": [
+          "integer",
+          "string"
+        ]
+      },
+      "selector": {
+        "stage": "optimization_batch_selected",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "characteristic_progress",
+      "optional_fields": {},
+      "required_fields": {
+        "actual_points": "integer",
+        "cache_hits": "integer",
+        "cancelled_lines": "integer",
+        "completed_cases": "integer",
+        "direction": "string",
+        "event": "string",
+        "failed_lines": "integer",
+        "max_case_budget": "integer",
+        "message": "string",
+        "num_points": "integer",
+        "partial_lines": "integer",
+        "planned_speeds": "array",
+        "pressure": [
+          "integer",
+          "number"
+        ],
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "rpm": [
+          "integer",
+          "number"
+        ],
+        "scheme_index": "integer",
+        "speed_fraction": "number",
+        "speed_index": "integer",
+        "stage": "string",
+        "status": "string",
+        "stop_reason": "string",
+        "successful_lines": "integer",
+        "total_speeds": "integer",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "characteristic_progress",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "simulation_start",
+      "optional_fields": {},
+      "required_fields": {
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "stage": "string",
+        "target_task": "string",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "simulation_start",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "solver_monitor_ready",
+      "optional_fields": {
+        "web_monitor_port": [
+          "integer",
+          "null"
+        ]
+      },
+      "required_fields": {
+        "analysis_type": "string",
+        "message": "string",
+        "monitor_id": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "run_id": "string",
+        "scheme_index": "integer",
+        "stage": "string",
+        "type": "string",
+        "version": [
+          "integer",
+          "string"
+        ],
+        "web_monitor_url": "string"
+      },
+      "selector": {
+        "stage": "solver_monitor_ready",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "simulation_solve_end",
+      "optional_fields": {},
+      "required_fields": {
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "scheme_index": "integer",
+        "solve_status": "string",
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "simulation_solve_end",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "complete",
+      "optional_fields": {
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "token_usage": "object"
+      },
+      "required_fields": {
+        "message": "string",
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "type": "complete"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "error",
+      "optional_fields": {
+        "progress": [
+          "integer",
+          "number"
+        ]
+      },
+      "required_fields": {
+        "message": "string",
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "type": "error"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "question",
+      "optional_fields": {},
+      "required_fields": {
+        "collaboration_log": "array",
+        "intent": "string",
+        "message": "string",
+        "pending_agent": [
+          "null",
+          "string"
+        ],
+        "requires_user_input": "boolean",
+        "timestamp": "string",
+        "turn_id": "string",
+        "type": "string",
+        "workflow_status": "string"
+      },
+      "selector": {
+        "type": "question"
+      },
+      "transport": "chat_stream_json"
+    },
+    {
+      "id": "response",
+      "optional_fields": {},
+      "required_fields": {
+        "active_design_ref": [
+          "null",
+          "object"
+        ],
+        "agent_messages": "array",
+        "collaboration_log": "array",
+        "design_params": [
+          "null",
+          "object"
+        ],
+        "error": "null",
+        "evaluation_results": [
+          "array",
+          "null",
+          "object"
+        ],
+        "intent": "string",
+        "message": "string",
+        "performance_by_scheme": "object",
+        "requires_user_input": "boolean",
+        "selected_scheme_indices": "array",
+        "timestamp": "string",
+        "token_usage": "object",
+        "turn_id": "string",
+        "type": "string",
+        "visualization_all_schemes": [
+          "array",
+          "null"
+        ],
+        "visualization_json_path": [
+          "null",
+          "string"
+        ],
+        "visualization_path": [
+          "null",
+          "string"
+        ],
+        "workflow_status": "string"
+      },
+      "selector": {
+        "type": "response"
+      },
+      "transport": "chat_stream_json"
+    },
+    {
+      "id": "busy",
+      "optional_fields": {},
+      "required_fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "selector": {
+        "type": "busy"
+      },
+      "transport": "chat_stream_json"
+    },
+    {
+      "id": "chat_domain_error",
+      "optional_fields": {},
+      "required_fields": {
+        "active_design_ref": [
+          "null",
+          "object"
+        ],
+        "agent_messages": "array",
+        "collaboration_log": "array",
+        "design_params": [
+          "null",
+          "object"
+        ],
+        "error": "string",
+        "evaluation_results": [
+          "array",
+          "null",
+          "object"
+        ],
+        "intent": "string",
+        "message": "string",
+        "performance_by_scheme": "object",
+        "requires_user_input": "boolean",
+        "selected_scheme_indices": "array",
+        "timestamp": "string",
+        "token_usage": "object",
+        "turn_id": "string",
+        "type": "string",
+        "visualization_all_schemes": [
+          "array",
+          "null"
+        ],
+        "visualization_json_path": [
+          "null",
+          "string"
+        ],
+        "visualization_path": [
+          "null",
+          "string"
+        ],
+        "workflow_status": "string"
+      },
+      "selector": {
+        "type": "error",
+        "workflow_status": "failed"
+      },
+      "transport": "chat_stream_json"
+    },
+    {
+      "id": "chat_exception",
+      "optional_fields": {},
+      "required_fields": {
+        "error": "string",
+        "turn_id": "string",
+        "type": "string"
+      },
+      "selector": {
+        "type": "error"
+      },
+      "transport": "chat_stream_json"
+    }
+  ],
+  "producer_contracts": [
+    {
+      "callable": "turbo_agent.agents.shared.callbacks._send_stream_token",
+      "event_type": "progress",
+      "fields": [
+        "stage",
+        "token"
+      ],
+      "schema": "llm_stream",
+      "stage": "llm_stream"
+    },
+    {
+      "callable": "turbo_agent.agents.shared.callbacks._send_stream_start",
+      "event_type": "progress",
+      "fields": [
+        "stage"
+      ],
+      "schema": "progress",
+      "stage": "llm_stream_start"
+    },
+    {
+      "callable": "turbo_agent.agents.shared.callbacks._send_stream_end",
+      "event_type": "progress",
+      "fields": [
+        "stage"
+      ],
+      "schema": "progress",
+      "stage": "llm_stream_end"
+    },
+    {
+      "callable": "turbo_agent.agents.shared.callbacks._send_thinking",
+      "event_type": "progress",
+      "fields": [
+        "message",
+        "stage",
+        "thinking_type"
+      ],
+      "schema": "thinking",
+      "stage": "thinking"
+    },
+    {
+      "callable": "turbo_agent.agents.shared.callbacks._send_task_result",
+      "event_type": "progress",
+      "fields": [
+        "image_path",
+        "json_path",
+        "phase",
+        "result",
+        "stage",
+        "task",
+        "task_index",
+        "total_tasks"
+      ],
+      "schema": "task_result",
+      "stage": "task_result"
+    },
+    {
+      "callable": "turbo_agent.agents.state.push_agent_status",
+      "event_type": "progress",
+      "fields": [
+        "action",
+        "active_agent",
+        "current_task_index",
+        "from_agent",
+        "stage",
+        "task_queue",
+        "task_subtypes",
+        "to_agent"
+      ],
+      "schema": "agent_status",
+      "stage": "agent_status"
+    },
+    {
+      "allows_dynamic_fields": false,
+      "callable": "turbo_agent.engineering.compressor.design.service._report_progress",
+      "dynamic_fields": [],
+      "event_type": "progress",
+      "fields": [
+        "message",
+        "progress",
+        "stage"
+      ],
+      "invocation_files": [
+        "engineering/compressor/design/service.py"
+      ],
+      "schema": "progress",
+      "stage_parameter": "stage",
+      "stages": [
+        "design_complete",
+        "evaluation",
+        "finalizing",
+        "loading_models",
+        "sampling",
+        "start"
+      ]
+    },
+    {
+      "allows_dynamic_fields": true,
+      "callable": "turbo_agent.engineering.compressor.optimization.service._report",
+      "dynamic_fields": [
+        "current_scheme",
+        "scheme_index",
+        "total_schemes"
+      ],
+      "event_type": "progress",
+      "fields": [
+        "message",
+        "progress",
+        "stage"
+      ],
+      "invocation_files": [
+        "agents/compressor/optimization.py",
+        "engineering/compressor/optimization/ga.py",
+        "engineering/compressor/optimization/llm.py",
+        "engineering/compressor/optimization/pso.py",
+        "engineering/compressor/optimization/pymoo_runner.py",
+        "engineering/compressor/optimization/service.py"
+      ],
+      "schema": "progress",
+      "stage_parameter": "stage",
+      "stages": [
+        "optimization",
+        "optimization_complete",
+        "optimization_reset",
+        "optimization_start"
+      ]
+    },
+    {
+      "allows_dynamic_fields": true,
+      "callable": "turbo_agent.engineering.compressor.visualization.service._report_visualization_progress",
+      "dynamic_fields": [
+        "current_scheme",
+        "generation_id",
+        "image_path",
+        "json_path",
+        "label",
+        "scheme_index",
+        "total_schemes",
+        "version",
+        "viz_type"
+      ],
+      "event_type": "progress",
+      "fields": [
+        "message",
+        "progress",
+        "stage"
+      ],
+      "invocation_files": [
+        "agents/compressor/visualization.py",
+        "engineering/compressor/cfd/step_post.py",
+        "engineering/compressor/geometry/plot.py",
+        "engineering/compressor/structural/step.py",
+        "engineering/compressor/visualization/service.py"
+      ],
+      "schema": "progress",
+      "stage_parameter": "stage",
+      "stages": [
+        "visualization_image",
+        "visualization_progress",
+        "visualization_start"
+      ]
+    },
+    {
+      "allows_dynamic_fields": true,
+      "callable": "turbo_agent.engineering.compressor.cfd.step_support._report_progress",
+      "dynamic_fields": [
+        "analysis_type",
+        "artifact_id",
+        "monitor_id",
+        "run_id",
+        "scheme_index",
+        "solve_status",
+        "target_task",
+        "version",
+        "visualization_url",
+        "web_monitor_port",
+        "web_monitor_url"
+      ],
+      "event_type": "progress",
+      "fields": [
+        "message",
+        "progress",
+        "stage"
+      ],
+      "invocation_files": [
+        "engineering/compressor/characteristic/service.py",
+        "engineering/compressor/cfd/stage.py",
+        "engineering/compressor/cfd/step_geometry.py",
+        "engineering/compressor/cfd/step_mesh.py",
+        "engineering/compressor/cfd/step_post.py",
+        "engineering/compressor/cfd/step_solve.py",
+        "engineering/compressor/structural/stage.py",
+        "engineering/compressor/structural/step.py"
+      ],
+      "schema": "progress",
+      "stage_parameter": "stage",
+      "stages": [
+        "simulation_complete",
+        "simulation_error",
+        "simulation_plan",
+        "simulation_solve_end",
+        "simulation_solve_start",
+        "simulation_start",
+        "simulation_step",
+        "solver_monitor_ready",
+        "visualization_interactive"
+      ]
+    }
+  ],
+  "transports": {
+    "chat_stream_json": {
+      "endpoint": "/api/chat/stream",
+      "method": "POST",
+      "mimetype": "application/json",
+      "paired_sse_endpoint": "/api/progress/<session_id>"
+    },
+    "progress_sse": {
+      "endpoint": "/api/progress/<session_id>",
+      "frame_prefix": "data: ",
+      "headers": {
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no"
+      },
+      "method": "GET",
+      "mimetype": "text/event-stream",
+      "terminal_types": [
+        "complete",
+        "error"
+      ]
+    }
+  }
+}

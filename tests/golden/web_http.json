@@ -1,0 +1,315 @@
+{
+  "contract": "turbo-agent-0.3-web-http",
+  "json_cases": [
+    {
+      "fields": {
+        "capabilities": "object",
+        "initialized": "boolean",
+        "model": "string"
+      },
+      "id": "status",
+      "method": "GET",
+      "path": "/api/status",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "chat_invalid_json",
+      "method": "POST",
+      "path": "/api/chat",
+      "status": 400
+    },
+    {
+      "fields": {
+        "artifact_bytes": "integer",
+        "continuation": "null",
+        "history": "array",
+        "last_turn_status": "null",
+        "status": "null"
+      },
+      "id": "history_empty",
+      "method": "GET",
+      "path": "/api/history?session_id=golden-history",
+      "status": 200
+    },
+    {
+      "fields": {
+        "agent_messages": "array",
+        "collaboration_log": "array"
+      },
+      "id": "collaboration_empty",
+      "method": "GET",
+      "path": "/api/collaboration_log?session_id=golden-collaboration",
+      "status": 200
+    },
+    {
+      "fields": {
+        "solutions": "array",
+        "status": "string",
+        "total_base_schemes": "integer",
+        "total_schemes": "integer",
+        "total_tasks": "integer",
+        "total_versions": "integer"
+      },
+      "id": "solutions_empty",
+      "method": "GET",
+      "path": "/api/solutions/current_session?session_id=golden-solutions",
+      "status": 200
+    },
+    {
+      "fields": {
+        "history": "array",
+        "status": "string"
+      },
+      "id": "visualization_history_empty",
+      "method": "GET",
+      "path": "/api/visualization/history?session_id=golden-visualization",
+      "status": 200
+    },
+    {
+      "fields": {
+        "sessions": "array",
+        "status": "string",
+        "total": "integer"
+      },
+      "id": "sessions_empty",
+      "method": "GET",
+      "path": "/api/sessions",
+      "status": 200
+    },
+    {
+      "fields": {
+        "failures": "array",
+        "purged_count": "integer",
+        "purged_session_ids": "array",
+        "reclaimed_bytes": "integer",
+        "status": "string",
+        "warnings": "array"
+      },
+      "id": "empty_trash",
+      "method": "DELETE",
+      "path": "/api/sessions/trashed",
+      "status": 200
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "archive_missing",
+      "method": "POST",
+      "path": "/api/sessions/golden-archive/archive",
+      "status": 404
+    },
+    {
+      "fields": {
+        "confirm": "string",
+        "message": "string",
+        "status": "string"
+      },
+      "id": "trash_confirmation_required",
+      "method": "DELETE",
+      "path": "/api/sessions/golden-trash",
+      "status": 400
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "untrash_missing",
+      "method": "POST",
+      "path": "/api/sessions/golden-trash/untrash",
+      "status": 409
+    },
+    {
+      "fields": {
+        "matched_stop_handles": "integer",
+        "message": "string",
+        "status": "string"
+      },
+      "id": "stop_without_active_job",
+      "method": "POST",
+      "path": "/api/simulation/stop",
+      "status": 409
+    },
+    {
+      "fields": {
+        "message": "string",
+        "status": "string"
+      },
+      "id": "visualization_add_invalid_json",
+      "method": "POST",
+      "path": "/api/visualization/add",
+      "status": 400
+    }
+  ],
+  "routes": [
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/artifacts/<artifact_id>"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/chat"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/chat/stream"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/collaboration_log"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/config"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/history"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/progress/<session_id>"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/sessions"
+    },
+    {
+      "methods": [
+        "DELETE"
+      ],
+      "route": "/api/sessions/<session_id>"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/sessions/<session_id>/archive"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/sessions/<session_id>/restore"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/sessions/<session_id>/simulation-runs"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/sessions/<session_id>/simulation-runs/<run_id>/monitor/activate"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/sessions/<session_id>/untrash"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/sessions/save"
+    },
+    {
+      "methods": [
+        "DELETE"
+      ],
+      "route": "/api/sessions/trashed"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/simulation/stop"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/solutions/current_session"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/status"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/visualization/<artifact_id>/activate"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/visualization/add"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/visualization/history"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/static/<path:filename>"
+    }
+  ],
+  "sse": {
+    "core_fields": {
+      "message": "string",
+      "progress": "integer",
+      "stage": "string",
+      "type": "string"
+    },
+    "frame_prefix": "data: ",
+    "headers": {
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no"
+    },
+    "method": "GET",
+    "mimetype": "text/event-stream",
+    "path_template": "/api/progress/{session_id}",
+    "terminal_types": [
+      "complete",
+      "error"
+    ]
+  }
+}

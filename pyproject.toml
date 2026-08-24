@@ -1,0 +1,89 @@
+[build-system]
+requires = ["setuptools>=75,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "turbo-agent"
+version = "0.3.0"
+description = "Multi-agent compressor blade design, optimization, and simulation system"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    # Keep the LangChain/LangGraph family aligned until the 1.x API migration is tested.
+    "langchain==0.3.27",
+    "langchain-core==0.3.75",
+    "langchain-openai==0.3.32",
+    # langmem 0.0.30 提供官方短程摘要接口；固定 langchain-anthropic==0.3.3
+    # 避免其较新版本把 langchain-core 抬升到 0.3.78 以上，破坏上方精确锁定。
+    "langmem==0.0.30",
+    "langchain-anthropic==0.3.3",
+    "langgraph==0.6.6",
+    "Flask==3.1.3",
+    "flask-cors==6.0.5",
+    "python-dotenv==1.2.2",
+    "requests==2.34.2",
+    "numpy==1.24.3",
+    "h5py==3.16.0",
+    "pandas==2.0.3",
+    "pymoo==0.6.1.6",
+    "scipy==1.11.1",
+    # Preserve compatibility with the existing serialized model checkpoints.
+    "torch==2.5.1",
+    "torchsummary==1.5.1",
+    "einops==0.8.1",
+    "matplotlib==3.7.2",
+    "pydantic==2.12.5",
+    "typing-extensions==4.15.0",
+]
+
+[project.scripts]
+turbo-agent-web = "turbo_agent.cli:web_main"
+turbo-agent-viewer = "turbo_agent.cli:viewer_main"
+turbo-agent-storage = "turbo_agent.cli:storage_main"
+
+[project.optional-dependencies]
+visualization = [
+    "pyvista==0.48.4",
+    "pywebview==6.2.1",
+    "scikit-learn==1.7.2",
+]
+dev = [
+    "black==26.5.1",
+    "pytest==9.1.1",
+]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["turbo_agent", "turbo_agent.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"turbo_agent.web" = ["templates/*.html", "static/**/*"]
+"turbo_agent.viewer" = ["templates/*.html", "static/**/*"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra --strict-markers -p no:cacheprovider"
+markers = [
+    "unit: isolated tests that do not call external services or engineering executables",
+    "integration: tests that exercise multiple local project components",
+    "static: tests that do not call external engineering executables",
+    "external_geometry: calls Aerofoil_Con20190510.exe",
+    "external_numeca: calls NUMECA/AutoGrid",
+    "external_cfx_pre: calls CFX-Pre",
+    "external_cfx_solve: calls CFX Solver",
+    "external_cfx_post: calls CFX-Post",
+    "external_cfx_stop: calls CFX stop utility",
+    "external_structural: calls structural strength executables",
+    "external_characteristic: calls CFX characteristic-line workflow",
+    "external_model: loads trusted local model weights and numerical golden data",
+    "full_chain: runs the full simulation chain",
+]

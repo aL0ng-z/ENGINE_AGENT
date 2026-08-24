@@ -1,0 +1,2284 @@
+{
+  "baseline_commit": "7f23002edccb8416671917a71793c18fa4a73d5d",
+  "counts": {
+    "replaced": 18,
+    "superseded_by_PLAN": 41,
+    "total": 249,
+    "unchanged": 190
+  },
+  "disposition_definitions": {
+    "replaced": "The baseline intent moved to canonical current tests.",
+    "superseded_by_PLAN": "PLAN intentionally invalidates the historical behavior; replacements verify the canonical or stricter 0.3 policy.",
+    "unchanged": "The baseline behavior remains directly collected under its historical node ID."
+  },
+  "entries": [
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[design_expert-to_design]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[design_expert-to_design]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[evaluation_expert-to_evaluation]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[evaluation_expert-to_evaluation]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[visualization_expert-to_visualization]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[visualization_expert-to_visualization]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[optimization_expert-to_optimization]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[optimization_expert-to_optimization]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[simulation_expert-to_simulation]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[simulation_expert-to_simulation]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[chat_expert-to_chat]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_coordinator_routes_each_stable_agent_name[chat_expert-to_chat]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_coordinator_wait_and_error_precedence",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_coordinator_wait_and_error_precedence"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_agent_routing.py::test_expert_error_precedes_result_and_sequence_continues_via_coordinator",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_agent_routing.py::test_expert_error_precedes_result_and_sequence_continues_via_coordinator"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_architecture_boundaries.py::test_packaged_source_never_mutates_import_search_path",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_architecture_boundaries.py::test_packaged_source_never_mutates_import_search_path"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_architecture_boundaries.py::test_engineering_layer_does_not_depend_on_web_or_langgraph",
+      "disposition": "replaced",
+      "reason": "The same contract moved to canonical 0.2 tests.",
+      "reason_code": "canonical_contract_replaced",
+      "replacement_ids": [
+        "tests/contract/test_architecture_boundaries.py::test_simulation_layer_does_not_depend_on_web_or_langgraph"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_architecture_boundaries.py::test_cfd_monitor_flask_implementation_is_owned_by_web_layer",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_architecture_boundaries.py::test_cfd_monitor_flask_implementation_is_owned_by_web_layer"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_architecture_boundaries.py::test_agent_nodes_do_not_import_workflow_backwards",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_architecture_boundaries.py::test_agent_nodes_do_not_import_workflow_backwards"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_architecture_boundaries.py::test_business_layers_do_not_resolve_deprecated_openai_aliases_themselves",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_architecture_boundaries.py::test_business_layers_do_not_resolve_deprecated_openai_aliases_themselves"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_production_package_has_no_tools_imports",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_release_boundaries.py::test_package_modules_and_legacy_packages_are_lowercase_or_removed",
+        "tests/contract/test_release_boundaries.py::test_production_package_has_no_legacy_imports_or_sys_path_mutation"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_engineering_package_does_not_import_viewer",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_compressor_domain_boundaries.py::test_compressor_domain_does_not_import_high_layers_or_infrastructure"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_lightweight_tools_aliases_share_canonical_module_identity",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_release_boundaries.py::test_package_modules_and_legacy_packages_are_lowercase_or_removed",
+        "tests/unit/test_engineering_paths.py::test_orchestration_reuses_low_level_path_and_control_objects"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_all_historical_implementation_files_are_thin_aliases",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_release_boundaries.py::test_package_modules_and_legacy_packages_are_lowercase_or_removed",
+        "tests/contract/test_release_boundaries.py::test_production_package_has_no_legacy_imports_or_sys_path_mutation"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_deprecated_executable_help_is_safe_and_argument_driven",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_mesh_pre_has_no_embedded_engineering_machine_paths",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_release_boundaries.py::test_package_modules_and_legacy_packages_are_lowercase_or_removed",
+        "tests/contract/test_release_boundaries.py::test_production_package_has_no_legacy_imports_or_sys_path_mutation"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_packaged_post_and_solve_help_require_explicit_inputs",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_engineering_package_compat.py::test_cfx_processes_do_not_bypass_shared_runner",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_release_boundaries.py::test_package_modules_and_legacy_packages_are_lowercase_or_removed",
+        "tests/unit/test_engineering_paths.py::test_orchestration_reuses_low_level_path_and_control_objects"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_contract.py::test_stable_package_and_infrastructure_imports",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_stable_package_and_infrastructure_imports"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_contract.py::test_console_help_does_not_import_legacy_business_modules[web_main]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_console_help_does_not_import_legacy_business_modules[web_main]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_contract.py::test_console_help_does_not_import_legacy_business_modules[viewer_main]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_console_help_does_not_import_legacy_business_modules[viewer_main]"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_contract.py::test_console_help_does_not_import_legacy_business_modules[hpc_characteristic_main]",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes the standalone HPC console entry while preserving characteristic_line_tool.",
+      "reason_code": "hpc_cli_removed",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_contract.py::test_hpc_console_delegates_all_inputs_without_running_hpc",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes the standalone HPC console workflow in favor of the single managed tool.",
+      "reason_code": "hpc_cli_removed",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_contract.py::test_console_scripts_and_src_discovery_are_declared",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_console_scripts_and_src_discovery_are_declared"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_dependency_graph.py::test_packaged_modules_have_no_static_import_cycles",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_package_dependency_graph.py::test_packaged_modules_have_no_static_import_cycles"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_package_dependency_graph.py::test_low_layers_do_not_import_high_layers_or_legacy_tools",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/contract/test_package_dependency_graph.py::test_low_layers_do_not_import_high_layers_or_legacy_tools"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_path_dependency_boundaries.py::test_low_level_engineering_consumers_do_not_import_cfd_orchestration",
+      "disposition": "replaced",
+      "reason": "The same contract moved to canonical 0.2 tests.",
+      "reason_code": "canonical_contract_replaced",
+      "replacement_ids": [
+        "tests/contract/test_path_dependency_boundaries.py::test_importing_path_primitives_does_not_load_orchestration_or_web"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_path_dependency_boundaries.py::test_path_compatibility_module_has_no_reverse_engineering_imports",
+      "disposition": "replaced",
+      "reason": "The same contract moved to canonical 0.2 tests.",
+      "reason_code": "canonical_contract_replaced",
+      "replacement_ids": [
+        "tests/contract/test_path_dependency_boundaries.py::test_path_modules_have_no_agent_web_or_legacy_dependencies"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_path_dependency_boundaries.py::test_low_level_consumers_do_not_reference_legacy_cfd_module",
+      "disposition": "replaced",
+      "reason": "The same contract moved to canonical 0.2 tests.",
+      "reason_code": "canonical_contract_replaced",
+      "replacement_ids": [
+        "tests/contract/test_path_dependency_boundaries.py::test_path_modules_have_no_agent_web_or_legacy_dependencies"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_web_launcher_help_bootstraps_src_without_starting_server",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_source_checkout_compatibility.py::test_canonical_cli_help_from_source_checkout[web_main-TurboAgent Web service]",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_viewer_launcher_help_bootstraps_src_without_optional_viewer_import",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_source_checkout_compatibility.py::test_canonical_cli_help_from_source_checkout[viewer_main-TurboAgent CFD/structural viewer]",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_top_level_memory_alias_is_the_packaged_module_object",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_engineering_cli_help_bootstraps_src[CFD_simulation_mesh_pre.py]",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_engineering_cli_help_bootstraps_src[CFD_simulation_post.py]",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_engineering_cli_help_bootstraps_src[CFD_simulation_solve.py]",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_engineering_cli_help_bootstraps_src[CFD_simulation_stop.py]",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_engineering_cli_help_bootstraps_src[CFD_visualization.py]",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/contract/test_source_checkout_compatibility.py::test_legacy_engineering_cli_help_bootstraps_src[hpc_characteristic_solve.py]",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent",
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_viewer_packaging.py::test_packaged_viewer_health_endpoint",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_viewer_packaging.py::test_packaged_viewer_health_endpoint"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_viewer_packaging.py::test_viewer_application_factory_returns_independent_apps",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_viewer_packaging.py::test_viewer_application_factory_returns_independent_apps"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_web_packaging.py::test_web_application_factory_returns_independent_flask_objects",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_web_packaging.py::test_web_application_factory_returns_independent_flask_objects"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_web_packaging.py::test_packaged_main_template_and_static_assets_are_served",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_web_packaging.py::test_packaged_main_template_and_static_assets_are_served"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_web_packaging.py::test_generated_image_url_prefers_new_runtime_root",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_web_packaging.py::test_generated_image_url_prefers_new_runtime_root"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_web_packaging.py::test_web_api_validation_and_status_contract",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_web_packaging.py::test_web_api_validation_and_status_contract"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_web_packaging.py::test_sse_replays_backlogged_terminal_event_after_reconnect_and_closes",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_web_packaging.py::test_sse_replays_backlogged_terminal_event_after_reconnect_and_closes"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_web_packaging.py::test_sse_broadcasts_live_event_to_each_subscriber",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_web_packaging.py::test_sse_broadcasts_live_event_to_each_subscriber"
+      ]
+    },
+    {
+      "baseline_id": "tests/integration/test_web_packaging.py::test_delete_legacy_session_reports_read_only_and_clears_memory",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/integration/test_web_packaging.py::test_delete_legacy_session_reports_read_only_and_clears_memory"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_monitor_directory_scope_defaults_to_initial_root",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_monitor_directory_scope_defaults_to_initial_root"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[..]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[..]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[.]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[.]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[../secret]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[../secret]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[..\\\\secret]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[..\\\\secret]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_monitor_rejects_unsafe_case_names[]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_run_cfd_solve_reports_actual_monitor_port_and_cleans_handles",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_run_cfd_solve_reports_actual_monitor_port_and_cleans_handles"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_run_cfd_solve_cleans_stop_event_on_early_error",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_run_cfd_solve_cleans_stop_event_on_early_error"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[0]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[0]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[-1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[-1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[10000]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[10000]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[True]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[True]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_monitor.py::test_request_solve_stop_rejects_invalid_scheme[1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[../escape]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[../escape]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[task_bad]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[task_bad]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[task_20260711_120000/escape]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[task_20260711_120000/escape]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[None]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_task_ids[None]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[0-1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[0-1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-0]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-0]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[-1-1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[-1-1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-10000]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-10000]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[True-1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[True-1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-False]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_paths_reject_invalid_numeric_components[1-False]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_versioned_path_is_contained_in_configured_root",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_versioned_path_is_contained_in_configured_root"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[0]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[0]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[-0.1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[-0.1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[inf]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[inf]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[nan]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[nan]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[1.0]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_characteristic_path_rejects_invalid_speed[1.0]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_find_latest_geomturbo_supports_nested_and_legacy_layouts",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_find_latest_geomturbo_supports_nested_and_legacy_layouts"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_monitor_public_url_uses_actual_port",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_monitor_public_url_uses_actual_port"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_legacy_cfd_paths_reject_traversal",
+      "disposition": "replaced",
+      "reason": "The same contract moved to canonical 0.2 tests.",
+      "reason_code": "canonical_contract_replaced",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_cfd_paths_reject_traversal"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_simulation_session_binding_is_validated",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_simulation_session_binding_is_validated"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_visualization_endpoint_uses_environment",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_visualization_endpoint_uses_environment"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cfd_paths.py::test_visualization_history_callback_carries_bound_session",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_cfd_paths.py::test_visualization_history_callback_carries_bound_session"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_shared_filename_numeric_and_nearest_field_contracts",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_shared_filename_numeric_and_nearest_field_contracts"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_shared_performance_parser_and_statistics",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_shared_performance_parser_and_statistics"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_legacy_entry_helpers_keep_names_signatures_and_results",
+      "disposition": "replaced",
+      "reason": "The retained CSV/TXT artifact behavior is verified through the formal characteristic implementation.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_artifact_helpers_keep_names_signatures_and_results"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_windows_module_has_no_parameterless_real_solver_example",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_windows_module_has_no_parameterless_real_solver_example"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_legacy_performance_readers_keep_localized_errors",
+      "disposition": "replaced",
+      "reason": "The retained parser behavior is verified through the formal Windows adapter.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_performance_reader_keeps_localized_errors"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_windows_adapter_delegates_without_changing_legacy_call",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_windows_adapter_delegates_without_changing_legacy_call"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_hpc_adapter_delegates_configurable_timeouts",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes the duplicate HPC adapter and its public surfaces.",
+      "reason_code": "hpc_adapter_removed",
+      "replacement_ids": [
+        "tests/contract/test_package_contract.py::test_removed_hpc_public_surfaces_are_absent"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_windows_and_hpc_adapters_follow_identical_shared_search_curve",
+      "disposition": "replaced",
+      "reason": "The shared search curve remains covered by the sole formal adapter.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_adapter_follows_shared_search_curve"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_post_only_compatibility_entries_use_shared_cfx_runner",
+      "disposition": "replaced",
+      "reason": "The formal Windows post-processing adapter retains the shared runner contract.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_post_only_entry_uses_shared_cfx_runner"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_post_only_entries_preserve_platform_error_contracts[result0-CFX\\u540e\\u5904\\u7406\\u8d85\\u65f6\\uff08\\u8d85\\u8fc710\\u5206\\u949f\\uff09-CFX-Post timed out (123s)]",
+      "disposition": "replaced",
+      "reason": "The formal post-processing adapter preserves the timeout error contract.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_post_only_entry_preserves_error_contract[timeout]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_post_only_entries_preserve_platform_error_contracts[result1-CFX\\u540e\\u5904\\u7406\\u5f02\\u5e38: cannot launch-CFX-Post exception: cannot launch]",
+      "disposition": "replaced",
+      "reason": "The formal post-processing adapter preserves the launch error contract.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_post_only_entry_preserves_error_contract[launch-error]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_post_only_entries_preserve_platform_error_contracts[result2-CFX\\u540e\\u5904\\u7406\\u5931\\u8d25: post failed-CFX-Post failed: post failed]",
+      "disposition": "replaced",
+      "reason": "The formal post-processing adapter preserves the nonzero-exit error contract.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_post_only_entry_preserves_error_contract[nonzero-exit]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_characteristic_shared.py::test_solve_then_post_paths_use_shared_runner_without_external_software",
+      "disposition": "replaced",
+      "reason": "The formal solve/post adapter retains the shared runner behavior without external software.",
+      "reason_code": "formal_characteristic_implementation",
+      "replacement_ids": [
+        "tests/test_characteristic_shared.py::test_formal_solve_then_post_uses_shared_runner_without_external_software"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_apply_deletes_only_revalidated_candidates_in_sandbox",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_cutover_quarantine_rollback_and_mature_purge"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_engineering_asset_directories_are_never_scanned",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_manifest_is_deterministic_and_covers_every_required_source_class",
+        "tests/unit/test_external_validation.py::test_inspect_is_deterministic_and_hashes_all_external_inputs"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_file_changed_after_scan_is_not_deleted",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_source_change_after_manifest_is_rejected"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_file_that_becomes_tracked_after_scan_is_not_deleted",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_source_set_change_after_manifest_is_rejected"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_git_failure_is_fail_closed",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_copy_preflight_rejects_insufficient_space_before_creating_targets",
+        "tests/unit/test_migration_pipeline.py::test_manifest_is_deterministic_and_covers_every_required_source_class"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_parser_defaults_to_dry_run",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_copy_preflight_rejects_insufficient_space_before_creating_targets",
+        "tests/unit/test_migration_pipeline.py::test_manifest_is_deterministic_and_covers_every_required_source_class"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_plan_reports_only_old_untracked_regular_files",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_copy_preflight_rejects_insufficient_space_before_creating_targets",
+        "tests/unit/test_migration_pipeline.py::test_manifest_is_deterministic_and_covers_every_required_source_class"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_runtime_root_symlink_is_rejected_when_supported",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_explicit_data_directory_is_honored_and_rejects_symlink_component"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_symbolic_link_escape_is_skipped_when_supported",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_copy_preflight_rejects_insufficient_space_before_creating_targets",
+        "tests/unit/test_migration_pipeline.py::test_manifest_is_deterministic_and_covers_every_required_source_class"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_cleanup_runtime.py::CleanupRuntimeTests::test_tracked_directory_entry_is_not_traversed",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migration_pipeline.py::test_copy_preflight_rejects_insufficient_space_before_creating_targets",
+        "tests/unit/test_migration_pipeline.py::test_manifest_is_deterministic_and_covers_every_required_source_class"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[session-1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[session-1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[Session_20260711]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[Session_20260711]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[a]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[a]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_accepts_safe_values[99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[../escape]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[../escape]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[a/b]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[a/b]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[a\\\\b]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[a\\\\b]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[.hidden]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[.hidden]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[has space]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[has space]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[\\u6c49\\u5b57]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[\\u6c49\\u5b57]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_validate_session_id_rejects_unsafe_values[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_memory_instances_are_isolated_and_context_bound",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_memory_instances_are_isolated_and_context_bound"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_session_round_trip_uses_safe_location",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_session_round_trip_uses_safe_location"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_root_import_is_the_packaged_module_object",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_root_import_is_the_packaged_module_object"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_legacy_session_is_read_only_fallback",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_legacy_session_is_read_only_fallback"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_new_session_shadows_same_named_legacy_session",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_new_session_shadows_same_named_legacy_session"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_atomic_save_preserves_existing_file_when_replace_fails",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_atomic_save_preserves_existing_file_when_replace_fails"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_context_generation_obeys_hard_character_limit",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_context_generation_obeys_hard_character_limit"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_concurrent_message_writes_are_not_lost",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_concurrent_message_writes_are_not_lost"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_invalid_scheme_version_does_not_mutate_state",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_invalid_scheme_version_does_not_mutate_state"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_legacy_swa_bowa_labels_are_migrated_without_overwriting_new_keys",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_legacy_swa_bowa_labels_are_migrated_without_overwriting_new_keys"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_from_dict_rejects_invalid_top_level_shapes",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_from_dict_rejects_invalid_top_level_shapes"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_recalculation_flags_are_cleared_per_scheme_only",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_recalculation_flags_are_cleared_per_scheme_only"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_recalculation_snapshot_does_not_include_later_designs",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_recalculation_snapshot_does_not_include_later_designs"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_missing_current_csv_never_falls_back_to_v1",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_missing_current_csv_never_falls_back_to_v1"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_conversation_memory.py::test_memory_registry_is_bounded_without_evicting_active_session",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_conversation_memory.py::test_memory_registry_is_bounded_without_evicting_active_session"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_frontend_assets.py::test_main_template_uses_split_versioned_assets",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_frontend_assets.py::test_main_template_uses_split_versioned_assets"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_frontend_assets.py::test_main_styles_are_external_assets",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_frontend_assets.py::test_main_styles_are_external_assets"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_apply_creates_exact_backup_and_atomically_updates_json",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_apply_creates_exact_backup_and_atomically_updates_json"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_bad_csv_aborts_the_whole_injection",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_bad_csv_aborts_the_whole_injection"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_canonical_var_layout_is_accepted_before_legacy_layout",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_canonical_var_layout_is_accepted_before_legacy_layout"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_dry_run_is_default_and_does_not_write_or_backup",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_dry_run_is_default_and_does_not_write_or_backup"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_duplicate_scheme_arguments_are_rejected",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_duplicate_scheme_arguments_are_rejected"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_invalid_session_structure_is_rejected_without_changes",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_invalid_session_structure_is_rejected_without_changes"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_session_outside_allowed_root_is_rejected",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_session_outside_allowed_root_is_rejected"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_symbolic_link_session_is_rejected_when_supported",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_inject_characteristic_data.py::InjectCharacteristicDataTests::test_symbolic_link_session_is_rejected_when_supported"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_parameter_sweep.py::test_direct_sweep_preserves_english_table_callbacks_and_contiguous_skip",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_parameter_sweep.py::test_direct_sweep_preserves_english_table_callbacks_and_contiguous_skip"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_parameter_sweep.py::test_followup_sweep_preserves_chinese_table_callback_and_full_queue_skip",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_parameter_sweep.py::test_followup_sweep_preserves_chinese_table_callback_and_full_queue_skip"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_parameter_sweep.py::test_direct_sweep_without_settings_preserves_chinese_followup_contract",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_parameter_sweep.py::test_direct_sweep_without_settings_preserves_chinese_followup_contract"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_parameter_sweep.py::test_followup_confirmation_keyword_keeps_default_even_with_explicit_settings",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_parameter_sweep.py::test_followup_confirmation_keyword_keeps_default_even_with_explicit_settings"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_parameter_sweep.py::test_followup_missing_baseline_clears_followup_state_and_ends",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_parameter_sweep.py::test_followup_missing_baseline_clears_followup_state_and_ends"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_sync_engineering_resources.py::test_sync_plan_detects_and_repairs_only_listed_mirrors",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_compressor_paths_own_asset_roots_and_reject_escape",
+        "tests/unit/test_external_validation.py::test_inspect_requires_complete_default_assets_or_explicit_complete_sets"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_sync_engineering_resources.py::test_default_main_is_dry_run",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_compressor_paths_own_asset_roots_and_reject_escape",
+        "tests/unit/test_external_validation.py::test_inspect_requires_complete_default_assets_or_explicit_complete_sets"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_viewer_scene.py::test_resolve_color_limits_obeys_custom_global_local_precedence",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_viewer_scene.py::test_resolve_color_limits_obeys_custom_global_local_precedence"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_viewer_scene.py::test_repeat_rotated_mesh_does_not_mutate_source",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_viewer_scene.py::test_repeat_rotated_mesh_does_not_mutate_source"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_viewer_scene.py::test_add_scalar_meshes_applies_shared_scene_policy",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_viewer_scene.py::test_add_scalar_meshes_applies_shared_scene_policy"
+      ]
+    },
+    {
+      "baseline_id": "tests/test_viewer_scene.py::test_export_scene_html_uses_shared_lifecycle_and_settings",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/test_viewer_scene.py::test_export_scene_html_uses_shared_lifecycle_and_settings"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_canonical_blade_contract_has_stable_21d_order_and_bounds",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_canonical_blade_contract_has_stable_21d_order_and_bounds"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_validates_mapping_order_and_reports_dimension",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_blade_contract_validates_mapping_order_and_reports_dimension"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[nan]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[nan]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[inf]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[inf]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[True]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[True]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[not-a-number]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[not-a-number]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_can_validate_shape_without_training_bounds",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_blade_contract_can_validate_shape_without_training_bounds"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_blade_domain.py::test_agent_parser_numeric_metadata_is_derived_from_domain_contract",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_blade_domain.py::test_agent_parser_numeric_metadata_is_derived_from_domain_contract"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfd_monitor_bridge.py::test_unconfigured_monitor_bridge_fails_explicitly",
+      "disposition": "replaced",
+      "reason": "The process-global monitor bridge was replaced by a settings- and controller-bound launcher factory.",
+      "reason_code": "object_scoped_launcher",
+      "replacement_ids": [
+        "tests/unit/test_cfd_monitor_bridge.py::test_built_monitor_launcher_binds_settings_and_controller"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfd_monitor_bridge.py::test_monitor_bridge_forwards_to_registered_application_adapter",
+      "disposition": "replaced",
+      "reason": "The process-global monitor bridge was replaced by a settings- and controller-bound launcher factory.",
+      "reason_code": "object_scoped_launcher",
+      "replacement_ids": [
+        "tests/unit/test_cfd_monitor_bridge.py::test_built_monitor_launcher_binds_settings_and_controller"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_adapters.py::test_mesh_pre_adapter_uses_runner_and_expected_definition",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_adapters.py::test_mesh_pre_adapter_uses_runner_and_expected_definition"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_adapters.py::test_independent_solve_adapter_uses_runner_artifact_contract",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_adapters.py::test_independent_solve_adapter_uses_runner_artifact_contract"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_adapters.py::test_cfd_stop_adapter_does_not_mask_nonzero_exit",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_adapters.py::test_cfd_stop_adapter_does_not_mask_nonzero_exit"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_adapters.py::test_main_solve_prioritizes_native_stop_before_termination",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_adapters.py::test_main_solve_prioritizes_native_stop_before_termination"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_adapters.py::test_main_solve_reports_native_stop_failure_and_terminates",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_adapters.py::test_main_solve_reports_native_stop_failure_and_terminates"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_runner.py::test_cfx_command_factory_builds_shell_free_batch_and_solve_specs",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_runner.py::test_cfx_command_factory_builds_shell_free_batch_and_solve_specs"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_runner.py::test_cfx_runner_supports_dry_run_without_external_software",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_runner.py::test_cfx_runner_supports_dry_run_without_external_software"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_runner.py::test_cfx_solve_rejects_invalid_partition_count",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_runner.py::test_cfx_solve_rejects_invalid_partition_count"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_runner.py::test_cfx_case_solve_matches_local_batch_contract",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_runner.py::test_cfx_case_solve_matches_local_batch_contract"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_runner.py::test_cfx_characteristic_case_supports_ccl_and_initial_field",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_runner.py::test_cfx_characteristic_case_supports_ccl_and_initial_field"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_runner.py::test_cfx_start_solve_delegates_controlled_spec",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_runner.py::test_cfx_start_solve_delegates_controlled_spec"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_cfx_runner.py::test_nonzero_cfx_stop_is_a_real_failure",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_cfx_runner.py::test_nonzero_cfx_stop_is_a_real_failure"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_paths.py::test_legacy_cfd_import_reexports_low_level_class_objects",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/contract/test_source_checkout_compatibility.py::test_removed_0_1_direct_launchers_are_absent",
+        "tests/unit/test_engineering_paths.py::test_orchestration_reuses_low_level_path_and_control_objects"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_paths.py::test_versioned_writes_use_runtime_root_and_do_not_touch_legacy",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_engineering_paths.py::test_versioned_writes_use_runtime_root_and_do_not_touch_legacy"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_paths.py::test_read_lookup_prefers_runtime_before_legacy",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_engineering_paths.py::test_read_lookup_prefers_runtime_before_legacy"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_paths.py::test_missing_read_lookup_has_no_directory_side_effect",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_engineering_paths.py::test_missing_read_lookup_has_no_directory_side_effect"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_paths.py::test_legacy_unversioned_cfd_read_candidates_are_read_only",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_engineering_paths.py::test_opted_in_unversioned_cfd_read_candidates_are_read_only"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_paths.py::test_environment_data_directory_controls_default_engineering_writes",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_engineering_paths.py::test_environment_data_directory_controls_default_engineering_writes"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_resources.py::test_source_resource_precedes_legacy_candidate",
+      "disposition": "superseded_by_PLAN",
+      "reason": "The duplicate version-controlled resource tree was removed; configured asset roots are now the only engineering input source.",
+      "reason_code": "single_asset_source",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_compressor_paths_own_asset_roots_and_reject_escape"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_resources.py::test_resource_lookup_rejects_traversal_and_reports_missing",
+      "disposition": "superseded_by_PLAN",
+      "reason": "Resource lookup was deleted; contained AssetPaths and external inventory validation now enforce path and missing-file boundaries.",
+      "reason_code": "single_asset_source",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_compressor_paths_own_asset_roots_and_reject_escape",
+        "tests/unit/test_external_validation.py::test_inspect_requires_complete_default_assets_or_explicit_complete_sets"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_engineering_resources.py::test_canonical_resource_manifest_matches_every_controlled_template",
+      "disposition": "superseded_by_PLAN",
+      "reason": "The resource manifest was retired with the duplicate tree; the read-only external inventory now verifies the complete local asset bundle.",
+      "reason_code": "single_asset_source",
+      "replacement_ids": [
+        "tests/unit/test_external_validation.py::test_inspect_is_deterministic_and_hashes_all_external_inputs"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_default_mode_is_dry_run_and_prints_summary",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_plan_subcommand_writes_manifest_without_copying_data"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_apply_copies_only_whitelisted_generated_data",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_apply_copies_only_whitelisted_generated_data"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_area_limits_apply_and_sources_are_never_removed",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_area_limits_apply_and_sources_are_never_removed"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_completed_copy_is_identified_by_hash_and_skipped_on_rerun",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_completed_copy_is_identified_by_hash_and_skipped_on_rerun"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_interrupted_apply_can_resume_from_content_signatures",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_interrupted_apply_can_resume_from_content_signatures"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_conflict_aborts_before_copying_any_pending_file",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_conflict_aborts_before_copying_any_pending_file"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_source_change_after_plan_is_refused",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_source_change_after_plan_is_refused"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_overlapping_source_and_destination_is_refused",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_overlapping_source_and_destination_is_refused"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_symlink_in_selected_source_is_refused_when_supported",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_symlink_in_selected_source_is_refused_when_supported"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_migrate_runtime.py::test_data_directory_honors_environment_and_rejects_symlink_component",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_migrate_runtime.py::test_explicit_data_directory_is_honored_and_rejects_symlink_component"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_embedded_hub_and_shroud_profiles_match_legacy_geometry",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_embedded_hub_and_shroud_profiles_match_legacy_geometry"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_build_cylinder_preserves_axial_grid_and_maps_radius_to_yz_plane",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_build_cylinder_preserves_axial_grid_and_maps_radius_to_yz_plane"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_hub_shroud_meshes_match_legacy_axis_orientation[X]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_hub_shroud_meshes_match_legacy_axis_orientation[X]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_hub_shroud_meshes_match_legacy_axis_orientation[Y]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_hub_shroud_meshes_match_legacy_axis_orientation[Y]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_hub_shroud_meshes_match_legacy_axis_orientation[Z]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_hub_shroud_meshes_match_legacy_axis_orientation[Z]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_render_entry_point_signatures_remain_compatible",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_render_entry_point_signatures_remain_compatible"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_interactive_render_uses_requested_mesh_resolution_and_returns_none",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_interactive_render_uses_requested_mesh_resolution_and_returns_none"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_plot_blade_geometry.py::test_saved_render_keeps_result_json_and_sse_contract",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_plot_blade_geometry.py::test_saved_render_keeps_result_json_and_sse_contract"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_runner_captures_stdout_stderr_and_return_code",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_runner_captures_stdout_stderr_and_return_code"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_runner_reports_timeout_without_inventing_return_code",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_runner_reports_timeout_without_inventing_return_code"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_dry_run_never_launches_command_or_requires_expected_outputs",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_dry_run_never_launches_command_or_requires_expected_outputs"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_runner_merges_environment_and_uses_working_directory",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_runner_merges_environment_and_uses_working_directory"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_missing_expected_output_marks_successful_process_as_failed",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_missing_expected_output_marks_successful_process_as_failed"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_check_raises_structured_execution_error",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_check_raises_structured_execution_error"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_launch_error_is_structured",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_launch_error_is_structured"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_command_spec_rejects_non_positive_timeout[0]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_command_spec_rejects_non_positive_timeout[0]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_command_spec_rejects_non_positive_timeout[-1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_command_spec_rejects_non_positive_timeout[-1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_command_spec_rejects_shell_style_command_string",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_command_spec_rejects_shell_style_command_string"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_start_wait_preserves_env_cwd_and_validates_artifact",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_start_wait_preserves_env_cwd_and_validates_artifact"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_start_wait_timeout_terminates_without_inventing_returncode",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_start_wait_timeout_terminates_without_inventing_returncode"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_running_command_can_be_cancelled_explicitly",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_running_command_can_be_cancelled_explicitly"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_process_runner.py::test_start_dry_run_is_immediately_collectable_without_artifact",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_process_runner.py::test_start_dry_run_is_immediately_collectable_without_artifact"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_write_paths_are_always_under_new_data_root",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_write_paths_are_always_under_new_data_root"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_read_lookup_prefers_new_path_then_falls_back_to_legacy",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_migration_can_explicitly_enable_read_only_legacy_lookup",
+        "tests/unit/test_runtime_paths.py::test_read_lookup_uses_only_new_path_by_default"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_legacy_lookup_does_not_create_or_modify_directories",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_legacy_lookup_does_not_create_or_modify_directories"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_create_parent_only_mutates_new_runtime_root",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_create_parent_only_mutates_new_runtime_root"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_runtime_paths_reject_traversal[../escape]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_runtime_paths_reject_traversal[../escape]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_runtime_paths_reject_traversal[part1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_runtime_paths_reject_traversal[part1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_runtime_paths_reject_unknown_area",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_runtime_paths_reject_unknown_area"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_runtime_area_symlink_cannot_escape_data_root",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_runtime_area_symlink_cannot_escape_data_root"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_runtime_paths.py::test_legacy_area_symlink_cannot_escape_project_root",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_runtime_paths.py::test_legacy_area_symlink_cannot_escape_project_root"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_canonical_environment_variable_has_priority_and_warns_about_legacy",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_canonical_environment_variable_has_priority_and_warns_about_legacy"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_legacy_environment_variable_is_supported_with_warning",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_legacy_environment_variable_is_supported_with_warning"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_settings_resolve_relative_runtime_and_model_paths_from_project",
+      "disposition": "replaced",
+      "reason": "The same contract moved to canonical 0.2 tests.",
+      "reason_code": "canonical_contract_replaced",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_settings_resolve_relative_runtime_and_asset_paths_from_project"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_settings_use_var_as_default_data_dir",
+      "disposition": "superseded_by_PLAN",
+      "reason": "PLAN removes or tightens the historical behavior; canonical tests verify the replacement policy.",
+      "reason_code": "legacy_contract_superseded_by_PLAN",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_settings_use_project_local_0_2_layout_by_default"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-not-an-int]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-not-an-int]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-70000]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_PORT-70000]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_DEBUG-sometimes]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_DEBUG-sometimes]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_COMMAND_TIMEOUT_SECONDS-0]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_settings_reject_invalid_values[TURBO_AGENT_COMMAND_TIMEOUT_SECONDS-0]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_export_canonical_environment_does_not_overwrite_by_default",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_export_canonical_environment_does_not_overwrite_by_default"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_absolute_data_dir_is_not_rebased",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_absolute_data_dir_is_not_rebased"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_settings.py::test_settings_repr_never_exposes_api_key",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_settings.py::test_settings_repr_never_exposes_api_key"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_task_contracts.py::test_version_reference_is_shared_with_engineering_path_validation",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_task_contracts.py::test_version_reference_is_shared_with_engineering_path_validation"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_task_contracts.py::test_version_reference_rejects_unsafe_components[values0]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_task_contracts.py::test_version_reference_rejects_unsafe_components[values0]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_task_contracts.py::test_version_reference_rejects_unsafe_components[values1]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_task_contracts.py::test_version_reference_rejects_unsafe_components[values1]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_task_contracts.py::test_version_reference_rejects_unsafe_components[values2]",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_task_contracts.py::test_version_reference_rejects_unsafe_components[values2]"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_task_contracts.py::test_task_request_and_result_have_json_ready_stable_contracts",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_task_contracts.py::test_task_request_and_result_have_json_ready_stable_contracts"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_task_contracts.py::test_task_contract_rejects_unknown_kind_and_status",
+      "disposition": "unchanged",
+      "reason": "The baseline behavior remains collected under the same node ID.",
+      "reason_code": "contract_preserved",
+      "replacement_ids": [
+        "tests/unit/test_task_contracts.py::test_task_contract_rejects_unknown_kind_and_status"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_viewer_bridge.py::test_unconfigured_bridge_has_explicit_failure",
+      "disposition": "replaced",
+      "reason": "The process-global viewer bridge was replaced by an isolated lazy launcher factory.",
+      "reason_code": "object_scoped_launcher",
+      "replacement_ids": [
+        "tests/unit/test_viewer_bridge.py::test_built_viewer_launcher_reuses_only_its_own_lazy_runtime"
+      ]
+    },
+    {
+      "baseline_id": "tests/unit/test_viewer_bridge.py::test_registered_launcher_receives_arguments_and_result",
+      "disposition": "replaced",
+      "reason": "The process-global viewer bridge was replaced by an isolated lazy launcher factory.",
+      "reason_code": "object_scoped_launcher",
+      "replacement_ids": [
+        "tests/unit/test_viewer_bridge.py::test_built_viewer_launcher_reuses_only_its_own_lazy_runtime"
+      ]
+    }
+  ],
+  "schema_version": 1
+}

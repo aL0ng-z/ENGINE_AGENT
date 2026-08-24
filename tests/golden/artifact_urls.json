@@ -1,0 +1,50 @@
+{
+  "artifacts": [
+    {
+      "category": "geometry",
+      "content": "geometry-contract",
+      "kind": "geometry",
+      "name": "blade profile.png",
+      "role": "result"
+    },
+    {
+      "category": "optimization",
+      "content": "optimization-contract",
+      "kind": "optimization",
+      "name": "best curve.png",
+      "role": "result"
+    },
+    {
+      "category": "images",
+      "content": "image-contract",
+      "kind": "images",
+      "name": "flow field.png",
+      "role": "result"
+    },
+    {
+      "category": "scenes",
+      "content": "<html>scene-contract</html>",
+      "kind": "scenes",
+      "name": "interactive scene.html",
+      "role": "cache"
+    }
+  ],
+  "contract": "turbo-agent-0.3-manifest-artifact-urls",
+  "invalid_cases": [
+    "/api/artifacts/not-an-artifact",
+    "/api/artifacts/a_%2e%2e%2fescape"
+  ],
+  "legacy_generated_routes": [
+    "/geometry_generate/golden-session/blade.png",
+    "/outputs/optimization/golden-session/curve.png",
+    "/static/images/golden-session/flow.png"
+  ],
+  "missing_cases": [
+    "/api/artifacts/a_0000000000000000"
+  ],
+  "packaged_static": {
+    "source": "css/main.css",
+    "url": "/static/css/main.css"
+  },
+  "url_pattern": "^/api/artifacts/a_[0-9a-f]{16}$"
+}

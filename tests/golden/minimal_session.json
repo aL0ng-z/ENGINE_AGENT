@@ -1,0 +1,61 @@
+{
+  "_schema_version": 1,
+  "conversation_history": [],
+  "current_state": {
+    "active_design_ref": null,
+    "active_task_id": null,
+    "characteristic_results": {},
+    "design_params": null,
+    "design_schemes": null,
+    "design_tasks": {},
+    "evaluation_results": null,
+    "optimization_result": null,
+    "pending_recalculation": {},
+    "performance_by_scheme": {},
+    "performance_comparison": {},
+    "performance_targets": null,
+    "scheme_versions": {},
+    "selected_optimization_output": null,
+    "selected_scheme_indices": [],
+    "simulation_config": {
+      "cfd": {
+        "outlet_pressure": 6000.0
+      },
+      "characteristic": {
+        "binary_search_tolerance": 100,
+        "design_speed_rpm": 22080.0,
+        "generate_plots": true,
+        "initial_back_pressure": null,
+        "max_iterations": 50,
+        "max_stall_pressure": 20000,
+        "min_choke_pressure": -10000,
+        "mode": "line",
+        "pressure_step": 1000,
+        "speed_fractions": [
+          1.0
+        ]
+      },
+      "structural": {
+        "density": 7850,
+        "poisson_ratio": 0.3,
+        "rotation_speed": 22080,
+        "youngs_modulus": 210000000000.0
+      }
+    },
+    "simulation_results": {},
+    "token_usage": {
+      "by_agent": {},
+      "by_task": {},
+      "call_log": [],
+      "total": {
+        "input": 0,
+        "output": 0,
+        "total": 0
+      }
+    },
+    "visualization_info": null
+  },
+  "session_start_time": "2026-01-01T00:00:00",
+  "task_executions": [],
+  "visualization_history": []
+}

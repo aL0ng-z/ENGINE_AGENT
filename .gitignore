@@ -1,0 +1,53 @@
+# Local assistant/editor state
+.claude/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Local project documentation
+/docs/
+
+# Secrets and local environment overrides
+.env
+!.env.example
+.env.local
+.env.*.local
+
+# Python bytecode, environments, builds, and test caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+.eggs/
+wheels/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.hypothesis/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+
+# Notebook and OS metadata
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+
+# TurboAgent 0.2 local runtime data, machine assets, migration evidence,
+# quarantine, temporary verification environments, and release artifacts.
+/var/
+
+# Local diagnostic and scratch files
+/tmp/

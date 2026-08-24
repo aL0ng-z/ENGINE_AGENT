@@ -1,0 +1,679 @@
+{
+  "cfd": {
+    "expected": {
+      "commands": {
+        "post": {
+          "argv": [
+            "cfx5post",
+            "-batch",
+            "export.cse"
+          ],
+          "capture_output": true,
+          "check": false,
+          "expected_outputs": [
+            "performance.tsv"
+          ],
+          "timeout_seconds": 45.0
+        },
+        "pre": {
+          "argv": [
+            "cfx5pre",
+            "-batch",
+            "case.pre"
+          ],
+          "capture_output": true,
+          "check": false,
+          "expected_outputs": [
+            "case.def"
+          ],
+          "timeout_seconds": 45.0
+        },
+        "solve": {
+          "argv": [
+            "cfx5solve",
+            "-def",
+            "case.def",
+            "-start-method",
+            "Intel MPI Local Parallel",
+            "-par-dist",
+            "8",
+            "-double"
+          ],
+          "capture_output": true,
+          "check": false,
+          "expected_outputs": [
+            "case.res"
+          ],
+          "timeout_seconds": 45.0
+        },
+        "stop": {
+          "argv": [
+            "cfx5stop",
+            "-directory",
+            "case.dir"
+          ],
+          "capture_output": false,
+          "check": false,
+          "expected_outputs": [],
+          "timeout_seconds": 45.0
+        }
+      },
+      "monitor": {
+        "case_name": "case.out",
+        "current_iteration": 1,
+        "variables": {
+          "P-Mass": {
+            "iterations": [
+              1
+            ],
+            "rms_res": [
+              0.004
+            ]
+          },
+          "U-Mom": {
+            "iterations": [
+              1
+            ],
+            "rms_res": [
+              0.001
+            ]
+          },
+          "V-Mom": {
+            "iterations": [
+              1
+            ],
+            "rms_res": [
+              0.002
+            ]
+          },
+          "W-Mom": {
+            "iterations": [
+              1
+            ],
+            "rms_res": [
+              0.003
+            ]
+          }
+        }
+      }
+    },
+    "input": {
+      "out_lines": [
+        "OUTER LOOP ITERATION = 1",
+        "| U-Mom | 1.0E+00 | 1.0E-03 |",
+        "| V-Mom | 1.0E+00 | 2.0E-03 |",
+        "| W-Mom | 1.0E+00 | 3.0E-03 |",
+        "| P-Mass | 1.0E+00 | 4.0E-03 |",
+        "OUTER LOOP ITERATION = 2",
+        "| U-Mom | 1.0E+00 | 1.0E-04 |",
+        "| V-Mom | 1.0E+00 | 2.0E-04 |",
+        "| W-Mom | 1.0E+00 | 3.0E-04 |",
+        "| P-Mass | 1.0E+00 | 4.0E-04 |"
+      ],
+      "timeout_seconds": 45.0
+    }
+  },
+  "characteristic": {
+    "expected": {
+      "formatted_negative_pressure": "01200",
+      "nearest_5500": "high.res",
+      "parsed_performance": {
+        "BackPressure": 6000,
+        "Efficiency": "0.84",
+        "MassFlow": "2.3 [kg/s]",
+        "PressureRatio": "1.5"
+      },
+      "statistics": {
+        "choke_index": 0,
+        "efficiencies": [
+          0.81,
+          0.85
+        ],
+        "mass_flows": [
+          2.5,
+          2.2
+        ],
+        "near_stall_index": 1,
+        "peak_efficiency_index": 1,
+        "pressure_ratios": [
+          1.4,
+          1.5
+        ]
+      }
+    },
+    "input": {
+      "available_fields": {
+        "4000": "low.res",
+        "6000": "high.res"
+      },
+      "data": [
+        {
+          "BackPressure": 5000,
+          "Efficiency": "0.81",
+          "MassFlow": "2.5 [kg s^-1]",
+          "PressureRatio": "1.40"
+        },
+        {
+          "BackPressure": 6000,
+          "Efficiency": "0.85 [-]",
+          "MassFlow": 2.2,
+          "PressureRatio": "1.50 [-]"
+        }
+      ],
+      "performance_lines": [
+        "MassFlow\tEfficiency\tPressureRatio\n",
+        "2.3 [kg/s]\t0.84\t1.5\n"
+      ],
+      "pressure": 6000
+    }
+  },
+  "contract": "turbo-agent-0.1-pure-engineering-results",
+  "geometry": {
+    "expected": {
+      "rotated": {
+        "x": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "y": [
+          1.0,
+          0.0,
+          -1.0
+        ],
+        "z": [
+          0.0,
+          1.0,
+          2.0
+        ]
+      },
+      "smooth": {
+        "x": [
+          [
+            0.0,
+            0.5,
+            1.0
+          ],
+          [
+            0.0,
+            0.5,
+            1.0
+          ],
+          [
+            0.0,
+            0.5,
+            1.0
+          ]
+        ],
+        "y": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            1.0,
+            1.0,
+            1.0
+          ],
+          [
+            2.0,
+            2.0,
+            2.0
+          ]
+        ],
+        "z": [
+          [
+            0.0,
+            0.0,
+            0.0
+          ],
+          [
+            2.0,
+            2.0,
+            2.0
+          ],
+          [
+            4.0,
+            4.0,
+            4.0
+          ]
+        ]
+      }
+    },
+    "input": {
+      "new_points_per_section": 3,
+      "new_sections": 3,
+      "rotation": {
+        "angle_deg": 90.0,
+        "axis": "Z",
+        "x": [
+          1.0,
+          0.0,
+          -1.0
+        ],
+        "y": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "z": [
+          0.0,
+          1.0,
+          2.0
+        ]
+      },
+      "x": [
+        [
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          1.0
+        ]
+      ],
+      "y": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          2.0,
+          2.0
+        ]
+      ],
+      "z": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          4.0,
+          4.0
+        ]
+      ]
+    }
+  },
+  "optimization": {
+    "expected": {
+      "normalized_metrics": {
+        "efficiency": 0.561971830986,
+        "flow": 0.397700290798,
+        "pressure_ratio": 0.438209138301
+      },
+      "reward": 48.341813691058,
+      "round_trip": [
+        43.0,
+        -26.0,
+        0.21,
+        12.0,
+        0.5,
+        0.015,
+        -0.015,
+        55.0,
+        43.0,
+        0.13,
+        10.0,
+        0.62,
+        -0.015,
+        0.0,
+        80.0,
+        50.0,
+        0.17,
+        7.0,
+        0.4,
+        0.0,
+        0.015
+      ],
+      "search": {
+        "ga": {
+          "best_objective": 1.892748680856,
+          "best_params_sha256": "36b7edb0320554fd4e1e9c848af6b265eaed02ffb45079a92a786c8137058d6f",
+          "evaluation_count": 18,
+          "history_best_params_sha256": [
+            "db3d3f2628ecf07c645efd2f783ea0b437b3d6fe606f2863f014415501c1c5d2",
+            "36b7edb0320554fd4e1e9c848af6b265eaed02ffb45079a92a786c8137058d6f",
+            "36b7edb0320554fd4e1e9c848af6b265eaed02ffb45079a92a786c8137058d6f"
+          ],
+          "history_best_rewards": [
+            -2.232681536423,
+            -1.892748680856,
+            -1.892748680856
+          ],
+          "returned_reward": -1.892748680856
+        },
+        "pso": {
+          "best_objective": 2.090075917746,
+          "best_params_sha256": "f78a44db0becd965f29fa060a87019c145f05ae36292287a98c69ece3046361c",
+          "evaluation_count": 18,
+          "history_best_params_sha256": [
+            "e96bd0daf8b169e5134a359446f70608472940b4b88d9bf0152a55a11f24f74f",
+            "e96bd0daf8b169e5134a359446f70608472940b4b88d9bf0152a55a11f24f74f",
+            "f78a44db0becd965f29fa060a87019c145f05ae36292287a98c69ece3046361c"
+          ],
+          "history_best_rewards": [
+            -2.305385594408,
+            -2.305385594408,
+            -2.090075917746
+          ],
+          "returned_reward": -2.090075917746
+        }
+      },
+      "unit_parameters": [
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.5,
+        1.0,
+        0.0,
+        0.5,
+        1.0
+      ]
+    },
+    "input": {
+      "actual_parameters": [
+        43,
+        -26.0,
+        0.21,
+        12,
+        0.5,
+        0.015,
+        -0.015,
+        55.0,
+        43,
+        0.13,
+        10.0,
+        0.62,
+        -0.015,
+        0.0,
+        80,
+        50,
+        0.17,
+        7,
+        0.4,
+        0.0,
+        0.015
+      ],
+      "constraints": [
+        {
+          "metric": "pressure_ratio",
+          "type": "range",
+          "value": 1.52,
+          "value2": 1.6,
+          "weight": 1.5
+        },
+        {
+          "metric": "flow",
+          "type": "min",
+          "value": 13.5,
+          "weight": 1.0
+        }
+      ],
+      "objectives": [
+        {
+          "metric": "efficiency",
+          "type": "maximize",
+          "weight": 2.0
+        },
+        {
+          "metric": "flow",
+          "type": "minimize",
+          "weight": 1.0
+        }
+      ],
+      "performance": {
+        "efficiency": 0.86,
+        "flow": 14.0,
+        "pressure_ratio": 1.5
+      },
+      "search": {
+        "ga_seed": 17,
+        "generations": 3,
+        "initial_unit": [
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9,
+          0.9
+        ],
+        "population_size": 6,
+        "pso_seed": 23,
+        "target_unit": [
+          0.1,
+          0.14,
+          0.18,
+          0.22,
+          0.26,
+          0.3,
+          0.34,
+          0.38,
+          0.42,
+          0.46,
+          0.5,
+          0.54,
+          0.58,
+          0.62,
+          0.66,
+          0.7,
+          0.74,
+          0.78,
+          0.82,
+          0.86,
+          0.9
+        ]
+      }
+    }
+  },
+  "parameter_sweep": {
+    "expected": {
+      "parsed": [
+        0.14,
+        0.2,
+        4,
+        true
+      ],
+      "swept_column": [
+        0.14,
+        0.167,
+        0.18,
+        0.2
+      ],
+      "swept_index": 16,
+      "values": [
+        0.14,
+        0.167,
+        0.18,
+        0.2
+      ],
+      "variant_count": 4,
+      "variant_dimension": 21,
+      "variants_sha256": "7be4a97261659aceb3af29f71ce8ca84e9712234d1cccf0f8c2dc0ce5d9f3211"
+    },
+    "input": {
+      "base_value": 0.167,
+      "parameter": "tip_Chord",
+      "parameter_max": 0.21,
+      "parameter_min": 0.13,
+      "text": "from 0.14 to 0.20, 4 points"
+    }
+  },
+  "structural": {
+    "expected": {
+      "parsed_result": {
+        "default_height": "blade_50.plt",
+        "default_variable": "Smises",
+        "global_ranges": {
+          "Smises": [
+            10.0,
+            80.0
+          ]
+        },
+        "height_keys": [
+          "blade_50.plt"
+        ],
+        "n_cells": 1,
+        "n_points": 8,
+        "scalar_variables": [
+          "Smises"
+        ],
+        "smises": [
+          10.0,
+          20.0,
+          30.0,
+          40.0,
+          50.0,
+          60.0,
+          70.0,
+          80.0
+        ]
+      },
+      "paths": {
+        "default_rotation_speed_rad_s": 2312.212193042088,
+        "default_rotation_speed_rpm": 22080,
+        "scheme_dir": "structural_results/task_20260711_120000/scheme3",
+        "task_dir": "structural_results/task_20260711_120000"
+      }
+    },
+    "input": {
+      "plt_lines": [
+        "VARIABLES = \"X\" \"Y\" \"Z\" \"Smises\"",
+        "ZONE N=8, E=1, DATAPACKING=POINT, ZONETYPE=FEBRICK",
+        "0 0 0 10",
+        "1 0 0 20",
+        "1 1 0 30",
+        "0 1 0 40",
+        "0 0 1 50",
+        "1 0 1 60",
+        "1 1 1 70",
+        "0 1 1 80",
+        "1 2 3 4 5 6 7 8"
+      ],
+      "scheme_index": 3,
+      "task_timestamp": "20260711_120000"
+    }
+  },
+  "viewer": {
+    "expected": {
+      "default_height": "0.5",
+      "default_variable": "Mach Number",
+      "global_ranges": {
+        "Mach Number": [
+          0.9,
+          1.2
+        ],
+        "Pressure [ Pa ]": [
+          100.0,
+          220.0
+        ],
+        "Static Entropy [ J kg^-1 K^-1 ]": [
+          10.0,
+          12.0
+        ],
+        "Wall Distance [ m ]": [
+          0.003,
+          0.003
+        ]
+      },
+      "height_keys": [
+        "0.5",
+        "1.0"
+      ],
+      "meshes": {
+        "0.5": {
+          "mach": [
+            1.2,
+            1.1,
+            0.9
+          ],
+          "n_cells": 1,
+          "n_points": 3,
+          "pressure": [
+            100.0,
+            110.0,
+            120.0
+          ]
+        },
+        "1.0": {
+          "mach": [
+            1.2,
+            1.1,
+            0.9
+          ],
+          "n_cells": 1,
+          "n_points": 3,
+          "pressure": [
+            200.0,
+            210.0,
+            220.0
+          ]
+        }
+      },
+      "performance_data": {
+        "Efficiency": "0.83",
+        "MassFlow": "15.2"
+      },
+      "scalar_variables": [
+        "Mach Number",
+        "Pressure [ Pa ]",
+        "Static Entropy [ J kg^-1 K^-1 ]",
+        "Wall Distance [ m ]"
+      ]
+    },
+    "input": {
+      "files": {
+        "0.5_flow.csv": [
+          "[Data]",
+          "X [ m ],Y [ m ],Z [ m ],Mach Number,Pressure [ Pa ],Static Entropy [ J kg^-1 K^-1 ],Wall Distance [ m ]",
+          "0,0,0,1.2,100,10,0.003",
+          "1,0,0,1.1,110,11,0.003",
+          "0,1,0,0.9,120,12,0.003",
+          "[Faces]",
+          "0,1,2"
+        ],
+        "1.0_flow.csv": [
+          "[Data]",
+          "X [ m ],Y [ m ],Z [ m ],Mach Number,Pressure [ Pa ],Static Entropy [ J kg^-1 K^-1 ],Wall Distance [ m ]",
+          "0,0,0,1.2,200,10,0.003",
+          "1,0,0,1.1,210,11,0.003",
+          "0,1,0,0.9,220,12,0.003",
+          "[Faces]",
+          "0,1,2"
+        ]
+      },
+      "performance_lines": [
+        "MassFlow Efficiency",
+        "15.2[kg/s] 0.83[-]"
+      ]
+    }
+  }
+}

@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LangGraph 数字孪生研究中心压气机设计多智能体系统</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%23667eea%22/%3E%3Cpath d=%22M14 38C28 10 48 12 52 14C47 17 43 22 42 29C41 38 33 45 19 48Z%22 fill=%22white%22/%3E%3C/svg%3E">
+    <!-- Three.js CDN -->
+    <script
+        src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+        integrity="sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu"
+        crossorigin="anonymous"></script>
+    <!-- OrbitControls for drag/rotate -->
+    <script
+        src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"
+        integrity="sha384-wagZhIFgY4hD+7awjQjR4e2E294y6J2HSnd8eTNc15ZubTeQeVRZwhQJ+W6hnBsf"
+        crossorigin="anonymous"></script>
+
+    <!-- 语言切换按钮样式 -->
+
+    
+    <link rel="stylesheet" href="/static/css/main.css">
+    <link rel="stylesheet" href="/static/css/language.css">
+    <!-- 引入国际化模块 -->
+    <script src="/static/js/i18n.js"></script>
+    <!-- Markdown 解析与 XSS 净化：固定版本并启用 SRI，避免 CDN 漂移。 -->
+    <script
+        src="https://cdn.jsdelivr.net/npm/marked@18.0.5/lib/marked.umd.js"
+        integrity="sha384-ZD0fTOwPMHi7zM6WTVIWJR21I07lq0ccnqz3J6WMvQKG9thh4y7TA1QE6PJu0Af8"
+        crossorigin="anonymous"></script>
+    <script
+        src="https://cdn.jsdelivr.net/npm/dompurify@3.4.8/dist/purify.min.js"
+        integrity="sha384-jrsBdrv4eDpEYIq32u13DPbvB6tRmqIDnA6UlgFBoexpetaiWi7g/VbfMEL1WVen"
+        crossorigin="anonymous"></script>
+</head>
+<body>
+    <div class="container">
+        <!-- 主对话面板 -->
+        <div class="main-panel" id="mainPanel">
+            <div class="header">
+                <div class="header-row">
+                    <div class="header-left">
+                        <div class="brand-row">
+                            <h1 data-i18n="page_title">压气机设计多智能体系统</h1>
+                            <span class="brand-logo-frame">
+                                <img
+                                    class="brand-logo"
+                                    src="/static/images/logo.png"
+                                    width="2379"
+                                    height="249"
+                                    alt="中国科学院工程热物理研究所（Institute of Engineering Thermophysics, Chinese Academy of Sciences）">
+                            </span>
+                        </div>
+                        <p>
+                            <span class="status-indicator ready" id="statusIndicator"></span>
+                            <span id="statusText" data-i18n="status_active">多智能体协作中</span>
+                        </p>
+                    </div>
+                    <div class="header-actions" style="display:flex;align-items:center;gap:8px;position:relative;">
+                        <div class="token-badge" id="tokenBadge" onclick="toggleTokenDetail()" title="Token Usage">
+                            <span class="token-icon">🪙</span>
+                            <span id="tokenBadgeText">0 tokens</span>
+                        </div>
+                        <div class="token-detail-popup" id="tokenDetailPopup"></div>
+                        <button onclick="startNewSession()" title="新建会话"
+                            style="padding:6px 12px;border:1px solid #ddd;border-radius:6px;background:white;cursor:pointer;font-size:13px;transition:all 0.2s;"
+                            onmouseover="this.style.background='#e8f5e9'" onmouseout="this.style.background='white'">🆕</button>
+                        <button onclick="showSessionHistory()" title="历史会话"
+                            style="padding:6px 12px;border:1px solid #ddd;border-radius:6px;background:white;cursor:pointer;font-size:13px;transition:all 0.2s;"
+                            onmouseover="this.style.background='#e3f2fd'" onmouseout="this.style.background='white'">📂</button>
+                        <div class="lang-switch">
+                            <button class="lang-btn active" data-lang="zh" onclick="switchLanguage('zh')">中文</button>
+                            <button class="lang-btn" data-lang="en" onclick="switchLanguage('en')">EN</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="chat-container" id="chatContainer">
+                <div class="message assistant welcome-message">
+                    <div class="message-content">
+                        <div class="welcome-card">
+                            <h2 data-i18n="welcome">👋 欢迎使用</h2>
+                            <p data-i18n="welcome_desc">我拥有一个<strong>任务规划智能体</strong>和<strong>六个专家智能体</strong>为您服务，可以帮助您完成压气机叶片的设计、评估、优化和仿真任务。</p>
+
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px;">
+                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
+                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_coordinator">Task Planning Agent - Task Dispatch</span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
+                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_design">Generative Design Agent - CDDPM</span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
+                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_evaluate">Performance Evaluation Agent - TeM</span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
+                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_optimize">Optimization Agent - LLM/GA/PSO</span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
+                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_simulate">Physics Validation Agent - CFD/FEA</span>
+                                </div>
+                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
+                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_chat">Knowledge Synthesis Agent - Q&A</span>
+                                </div>
+                            </div>
+
+                            <div class="welcome-hints">
+                                <div class="welcome-hint" onclick="setHintText('design')" data-i18n="hint_design">
+                                    💡 帮我设计一个流量15kg/s、效率0.85的叶片
+                                </div>
+                                <div class="welcome-hint" onclick="setHintText('evaluate')" data-i18n="hint_evaluate">
+                                    📊 对当前设计进行性能评估
+                                </div>
+                                <div class="welcome-hint" onclick="setHintText('visualize')" data-i18n="hint_visualize">
+                                    🎨 可视化展示叶片几何结构
+                                </div>
+                            </div>
+
+                            <p style="margin-top: 16px; font-size: 12px;" id="configHint" data-i18n="config_hint">请先在右侧配置API设置，然后开始提问。</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 进度条区域 -->
+            <div class="progress-container" id="progressContainer">
+                <div class="progress-label">
+                    <span class="progress-stage" id="progressStage" data-i18n="processing">正在处理...</span>
+                    <span class="progress-percentage" id="progressPercentage">0%</span>
+                </div>
+                <div class="progress-bar-wrapper">
+                    <div class="progress-bar" id="progressBar" style="width: 0%"></div>
+                </div>
+                <div class="progress-message" id="progressMessage" data-i18n="initializing">初始化中...</div>
+            </div>
+
+            <!-- 仿真步骤进度显示（在输入框上方） -->
+            <div class="simulation-progress-container" id="simulationProgressContainer">
+                <div class="simulation-progress-title">
+                    <span>🔬</span>
+                    <span id="simulationProgressTitle" data-i18n="cfd_progress">CFD仿真进行中...</span>
+                </div>
+                <div class="simulation-steps" id="simulationSteps">
+                    <div class="simulation-step" id="simStep_geometry">
+                        <span class="simulation-step-icon">📐</span>
+                        <span data-i18n="sim_geometry">几何生成</span>
+                    </div>
+                    <span class="simulation-step-arrow">→</span>
+                    <div class="simulation-step" id="simStep_mesh_pre">
+                        <span class="simulation-step-icon">🔲</span>
+                        <span data-i18n="sim_mesh_pre">网格前处理</span>
+                    </div>
+                    <span class="simulation-step-arrow">→</span>
+                    <div class="simulation-step" id="simStep_solve">
+                        <span class="simulation-step-icon">⚙️</span>
+                        <span data-i18n="sim_solve">CFD求解</span>
+                    </div>
+                    <span class="simulation-step-arrow">→</span>
+                    <div class="simulation-step" id="simStep_post">
+                        <span class="simulation-step-icon">📊</span>
+                        <span data-i18n="sim_post">后处理</span>
+                    </div>
+                    <span class="simulation-step-arrow">→</span>
+                    <div class="simulation-step" id="simStep_cfd_visualization">
+                        <span class="simulation-step-icon">🎨</span>
+                        <span data-i18n="sim_viz">仿真可视化</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="input-area">
+                <div class="input-wrapper">
+                    <textarea id="userInput" data-i18n-placeholder="input_placeholder" placeholder="输入您的设计需求..." rows="1"></textarea>
+                    <button id="sendButton">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z"/>
+                        </svg>
+                        <span data-i18n="btn_send">发送</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 分隔条1：主面板 ↔ 图片面板 -->
+        <div class="resizer" id="resizer1"></div>
+
+        <!-- 图片展示面板 -->
+        <div class="image-panel" id="imagePanel">
+            <div class="header">
+                <h1 data-i18n="results_preview">结果预览</h1>
+                <p id="imageTaskInfo" style="font-size: 11px;" data-i18n="awaiting_task">等待任务执行</p>
+            </div>
+
+            <!-- 🆕 方案预览区域 -->
+            <div class="solution-preview-section" id="solutionPreviewSection">
+                <div class="solution-preview-header" onclick="toggleSolutionPreview()">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span class="preview-title" data-i18n="scheme_preview">🔍 方案预览</span>
+                        <span class="preview-count" id="previewCount">0 个基础方案 / 0 个版本</span>
+                    </div>
+                    <button class="preview-collapse-btn" id="previewCollapseBtn">
+                        <span id="previewCollapseIcon">▼</span>
+                    </button>
+                </div>
+                <div class="solution-preview-content" id="solutionPreviewContent">
+                    <!-- 动态生成的表格内容 -->
+                    <div style="text-align: center; padding: 20px; color: var(--text-muted);">
+                        <p style="font-size: 12px;" data-i18n="no_schemes">暂无方案</p>
+                        <p style="font-size: 11px; margin-top: 4px;" data-i18n="schemes_hint">生成设计后将在此显示</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="image-gallery">
+                <div class="gallery-title" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span id="galleryTitle" data-i18n="viz_results">可视化结果</span>
+                    <span class="gallery-badge" id="galleryBadge" style="display: none;">0</span>
+                    <select id="historyFilter" onchange="filterHistoryByType(this.value)" style="font-size: 11px; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-secondary); display: none;">
+                        <option value="all">All</option>
+                        <option value="design">Design</option>
+                        <option value="visualization">Geometry</option>
+                        <option value="optimization">Optimization</option>
+                        <option value="flowfield_interactive">CFD/Structural</option>
+                    </select>
+                    <button onclick="exportCurrentImage()" title="Download current image" style="font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-secondary); cursor: pointer; display: none;" id="exportBtn">⬇</button>
+                </div>
+                <div class="gallery-container" id="galleryContainer">
+                    <div class="gallery-placeholder" id="galleryPlaceholder">
+                        <span style="font-size: 40px; opacity: 0.4;">📊</span>
+                        <p style="margin-top: 8px;" data-i18n="no_results">暂无结果</p>
+                        <p style="font-size: 11px; margin-top: 4px;" data-i18n="results_hint">执行任务后在此显示</p>
+                    </div>
+                    <img class="gallery-image" id="galleryImage" style="display: none;" alt="结果图片">
+                    <!-- 交互式3D HTML iframe -->
+                    <iframe id="interactiveFrame" class="gallery-image"
+                            title="交互式三维可视化"
+                            sandbox="allow-scripts allow-downloads allow-pointer-lock"
+                            referrerpolicy="no-referrer"
+                            style="display: none; width: 100%; height: 100%; border: none;"></iframe>
+                    <!-- Three.js 3D交互画布 -->
+                    <canvas id="threejsCanvas"></canvas>
+                    <div class="threejs-hint" id="threejsHint" data-i18n="mouse_hint">🖱️ 拖拽旋转 | 滚轮缩放 | 右键平移</div>
+                    <div class="image-label" id="imageLabel" style="display: none;">10%</div>
+                    <div class="task-type-label" id="taskTypeLabel" style="display: none;" data-i18n="task_design_gen">设计生成</div>
+                    <!-- 3D/2D 切换按钮 -->
+                    <div class="view-toggle-container" id="viewToggleContainer" style="display: none;">
+                        <button class="view-toggle-btn" id="viewToggleBtn" onclick="toggleView()">
+                            <span id="viewToggleIcon">🎲</span>
+                            <span id="viewToggleText" data-i18n="view_3d">3D交互</span>
+                        </button>
+                    </div>
+                    <!-- 仿真提前结束按钮 -->
+                    <button class="simulation-pause-btn" id="simulationPauseBtn" onclick="pauseSimulation()">
+                        <span>⏹️</span>
+                        <span data-i18n="pause_solver">提前结束</span>
+                    </button>
+                    <!-- 仿真Web监控iframe -->
+                </div>
+                <div class="gallery-nav" id="galleryNav" style="display: none;">
+                    <button id="prevBtn" onclick="prevImage()" disabled>◀</button>
+                    <span class="gallery-counter" id="galleryCounter">1 / 1</span>
+                    <button id="nextBtn" onclick="nextImage()" disabled>▶</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 分隔条2：图片面板 ↔ 侧边栏 -->
+        <div class="resizer" id="resizer2"></div>
+
+        <!-- 侧边面板：配置 + 协作日志 -->
+        <div class="side-panel" id="sidePanel" style="width: 300px;">
+            <div class="header" style="padding: 14px 16px;">
+                <h1 style="font-size: 13px;" data-i18n="config_logs">配置与日志</h1>
+            </div>
+
+            <!-- 配置区域 -->
+            <div class="config-panel">
+                <div class="config-title" data-i18n="api_config">API 配置</div>
+                <form id="configForm">
+                    <div class="form-group">
+                        <label data-i18n="api_provider">API 提供商</label>
+                        <select id="apiProvider" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); font-size: 12px; background: var(--bg-secondary); color: var(--text-primary);">
+                            <option value="deepseek" data-i18n="provider_deepseek">DeepSeek（推荐）</option>
+                            <option value="openai" data-i18n="provider_openai">OpenAI</option>
+                            <option value="siliconflow" data-i18n="provider_siliconflow">硅基流动</option>
+                            <option value="custom" data-i18n="provider_custom">自定义</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label data-i18n="api_key">API Key</label>
+                        <input type="password" id="apiKey" placeholder="sk-xxx">
+                    </div>
+                    <div class="form-group" id="baseUrlGroup">
+                        <label data-i18n="base_url">Base URL</label>
+                        <input type="text" id="baseUrl" readonly style="background-color: var(--bg-tertiary);">
+                    </div>
+                    <div class="form-group">
+                        <label data-i18n="model_name">模型名称</label>
+                        <select id="modelName" style="width: 100%; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: var(--radius-sm); font-size: 12px; background: var(--bg-secondary); color: var(--text-primary);">
+                            <!-- 选项会根据提供商动态更新 -->
+                        </select>
+                    </div>
+                    <button type="submit" id="saveConfigButton" data-i18n="btn_save_test">保存并测试连接</button>
+                </form>
+            </div>
+
+            <!-- 协作日志区域 - 增强版 -->
+            <div class="log-panel" id="logPanel">
+                <div class="log-title" data-i18n="collab_flow">协作流程</div>
+
+                <!-- Agent 节点状态展示 -->
+                <div class="agent-flow-container">
+                    <div class="agent-nodes" id="agentNodes">
+                        <div class="agent-node" id="node-coordinator" data-agent="coordinator">
+                            <span class="agent-icon">◉</span>
+                            <span data-i18n="agent_short_coordinator">规划</span>
+                        </div>
+                        <div class="agent-node" id="node-design" data-agent="design_expert">
+                            <span class="agent-icon">◉</span>
+                            <span data-i18n="agent_short_design">设计</span>
+                        </div>
+                        <div class="agent-node" id="node-evaluate" data-agent="evaluation_expert">
+                            <span class="agent-icon">◉</span>
+                            <span data-i18n="agent_short_evaluate">评估</span>
+                        </div>
+                        <div class="agent-node" id="node-optimize" data-agent="optimization_expert">
+                            <span class="agent-icon">◉</span>
+                            <span data-i18n="agent_short_optimize">优化</span>
+                        </div>
+                        <div class="agent-node" id="node-simulate" data-agent="simulation_expert">
+                            <span class="agent-icon">◉</span>
+                            <span data-i18n="agent_short_simulate">验证</span>
+                        </div>
+                        <!-- 隐藏节点：后端仍会推送这些agent状态，保留DOM避免JS报错 -->
+                        <div class="agent-node" id="node-visualize" data-agent="visualization_expert" style="display:none;">
+                            <span class="agent-icon">◉</span>
+                            <span>可视化</span>
+                        </div>
+                        <div class="agent-node" id="node-chat" data-agent="chat_expert">
+                            <span class="agent-icon">◉</span>
+                            <span data-i18n="agent_short_chat">知识</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 当前任务展示 - 增强版 -->
+                <div class="current-task-display" id="currentTaskDisplay" style="display: none;">
+                    <div class="current-task-header">
+                        <span id="currentAgentIcon">◉</span>
+                        <span id="currentAgentName">协调者</span>
+                        <span class="current-task-status" data-i18n="running">执行中</span>
+                    </div>
+                    <div class="current-task-action" id="currentTaskAction" data-i18n="analyzing_intent">分析用户意图...</div>
+                    <div class="task-queue-display" id="taskQueueDisplay" style="display: none;">
+                        <span class="task-queue-label" data-i18n="task_queue">任务序列：</span>
+                        <div class="task-queue-items" id="taskQueueItems"></div>
+                    </div>
+                </div>
+
+                <!-- 协作历史时间线 -->
+                <div class="collaboration-timeline" id="collaborationTimeline">
+                    <div style="text-align: center; color: var(--text-muted); padding: 20px; font-size: 11px;" data-i18n="waiting_task">
+                        等待任务开始
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/app/core.js"></script>
+    <script src="/static/js/app/solutions.js"></script>
+    <script src="/static/js/app/layout.js"></script>
+    <script src="/static/js/app/visualization.js"></script>
+    <script src="/static/js/app/sessions.js"></script>
+    <script src="/static/js/app/progress.js"></script>
+    <script src="/static/js/app/streaming.js"></script>
+    <script src="/static/js/app/collaboration.js"></script>
+</body>
+</html>

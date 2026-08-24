@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CFD Web Visualizer</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%23667eea%22/%3E%3Cpath d=%22M14 38C28 10 48 12 52 14C47 17 43 22 42 29C41 38 33 45 19 48Z%22 fill=%22white%22/%3E%3C/svg%3E">
+    <!-- Bootstrap 5.3 CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"
+          integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM"
+          crossorigin="anonymous" rel="stylesheet">
+    <!-- Bootstrap Icons -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css"
+          integrity="sha384-Ay26V7L8bsJTsX9Sxclnvsn+hkdiwRnrjZJXqKmkIDobPgIIWBOVguEcQQLDuhfN"
+          crossorigin="anonymous" rel="stylesheet">
+
+    <style>
+        /* --- 全局变量定义 (支持亮/暗色模式) --- */
+        :root {
+            --sidebar-width: 340px;
+            --min-sidebar-width: 280px;
+            --max-sidebar-width: 800px;
+            --sidebar-bg: #f8f9fa;
+            --border-color: #dee2e6;
+            --resizer-width: 8px;
+        }
+
+        /* 深色模式覆盖变量 */
+        [data-bs-theme="dark"] {
+            --sidebar-bg: #212529;
+            --border-color: #373b3e;
+        }
+
+        body {
+            height: 100vh;
+            overflow: hidden;
+            margin: 0;
+            display: flex;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+
+        /* --- 侧边栏布局 --- */
+        .sidebar {
+            width: var(--sidebar-width);
+            height: 100vh;
+            background-color: var(--sidebar-bg);
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            position: relative;
+            flex-shrink: 0;
+            transition: width 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+            z-index: 1000;
+        }
+
+        .sidebar-content {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            scrollbar-width: thin;
+        }
+
+        /* 侧边栏滚动条美化 */
+        .sidebar-content::-webkit-scrollbar, .loc-list::-webkit-scrollbar { width: 6px; }
+        .sidebar-content::-webkit-scrollbar-thumb, .loc-list::-webkit-scrollbar-thumb {
+            background-color: #adb5bd; border-radius: 4px;
+        }
+
+        /* --- 拖拽手柄 (Resizer) --- */
+        .resizer {
+            position: absolute;
+            right: -4px;
+            top: 0;
+            width: var(--resizer-width);
+            height: 100%;
+            cursor: col-resize;
+            z-index: 1001;
+            background: transparent;
+            transition: background 0.2s;
+        }
+        .resizer:hover, .resizer.active {
+            background: rgba(13, 110, 253, 0.3); /* Bootstrap Primary Color */
+        }
+
+        /* --- 主视图区域 --- */
+        .viewer-area {
+            flex: 1;
+            height: 100vh;
+            position: relative;
+            background-color: var(--bs-body-bg); /* 跟随主题背景 */
+            overflow: hidden;
+        }
+
+        iframe { width: 100%; height: 100%; border: none; display: block; }
+
+        /* 拖拽中状态 */
+        body.resizing { cursor: col-resize; user-select: none; }
+        body.resizing iframe { pointer-events: none; }
+        body.resizing .sidebar { transition: none; }
+
+        /* --- 折叠/展开按钮 --- */
+        .toggle-btn {
+            position: absolute;
+            top: 15px; left: 15px; z-index: 1050;
+            width: 32px; height: 32px;
+            border-radius: 6px;
+            background: var(--bs-body-bg);
+            border: 1px solid var(--border-color);
+            color: var(--bs-body-color);
+            display: flex; align-items: center; justify-content: center;
+            cursor: pointer;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+            transition: all 0.2s;
+        }
+        .toggle-btn:hover { background-color: var(--bs-tertiary-bg); color: #0d6efd; }
+
+        /* 折叠状态 */
+        body.sidebar-collapsed { --sidebar-width: 0px; }
+        body.sidebar-collapsed .sidebar { border-right: none; overflow: hidden; }
+        body.sidebar-collapsed .toggle-btn i { transform: rotate(180deg); }
+        
+        /* 主侧边栏折叠动画 */
+        .sidebar.collapsed {
+            transform: translateX(-100%);
+            opacity: 0;
+        }
+
+        /* --- 组件样式 --- */
+        .control-group {
+            background: var(--bs-card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 15px;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.02);
+        }
+        .group-title {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            color: var(--bs-secondary-color);
+            margin-bottom: 10px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .group-title:hover {
+            color: var(--bs-primary);
+        }
+        .collapse-icon {
+            transition: transform 0.2s ease;
+            font-size: 0.8rem;
+        }
+        .collapsed .collapse-icon {
+            transform: rotate(-90deg);
+        }
+        .collapsible-content {
+            transition: all 0.3s ease;
+            overflow: hidden;
+        }
+        .collapsed .collapsible-content {
+            max-height: 0 !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+        }
+
+        /* Locations 列表容器 */
+        .loc-list {
+            max-height: 250px;
+            overflow-y: auto;
+            border: 1px solid var(--border-color);
+            background: var(--bs-tertiary-bg);
+            padding: 8px;
+            border-radius: 6px;
+        }
+
+        /* --- Loading 遮罩 (磨砂玻璃) --- */
+        #loading-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(var(--bs-body-bg-rgb), 0.75); /* 使用 Bootstrap RGB 变量 */
+            backdrop-filter: blur(4px);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 2000;
+            opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+        }
+        #loading-overlay.active { opacity: 1; pointer-events: all; }
+
+        /* --- Session History Styles --- */
+        .session-history-list {
+            scrollbar-width: thin;
+        }
+        .session-history-list::-webkit-scrollbar { width: 4px; }
+        .session-history-list::-webkit-scrollbar-thumb {
+            background-color: #adb5bd; border-radius: 4px;
+        }
+        .history-item {
+            display: flex;
+            align-items: center;
+            padding: 8px 10px;
+            margin-bottom: 4px;
+            border-radius: 6px;
+            background: var(--bs-tertiary-bg);
+            border: 1px solid transparent;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .history-item:hover {
+            border-color: var(--bs-primary);
+            background: var(--bs-primary-bg-subtle);
+        }
+        .history-item.selected {
+            border-color: var(--bs-primary);
+            background: var(--bs-primary-bg-subtle);
+        }
+        .history-item .history-checkbox {
+            margin-right: 8px;
+        }
+        .history-item .history-icon {
+            font-size: 1.2rem;
+            margin-right: 8px;
+        }
+        .history-item .history-icon.cfd { color: #0d6efd; }
+        .history-item .history-icon.structural { color: #dc3545; }
+        .history-item .history-info {
+            flex: 1;
+            min-width: 0;
+        }
+        .history-item .history-label {
+            font-size: 0.85rem;
+            font-weight: 500;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .history-item .history-time {
+            font-size: 0.7rem;
+            color: var(--bs-secondary);
+        }
+        .history-item .history-load-btn {
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        .history-item:hover .history-load-btn {
+            opacity: 1;
+        }
+
+        /* --- Multi-View Compare Layout --- */
+        .multi-view-container {
+            display: grid;
+            width: 100%;
+            height: 100%;
+            gap: 2px;
+            background: var(--border-color);
+        }
+        .multi-view-container.views-1 { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+        .multi-view-container.views-2 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr; }
+        .multi-view-container.views-3 { grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 1fr; }
+        .multi-view-container.views-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+        .view-panel {
+            position: relative;
+            background: var(--bs-body-bg);
+            overflow: hidden;
+        }
+        .view-panel iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+        .view-panel .view-label {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            padding: 4px 10px;
+            background: rgba(0,0,0,0.6);
+            color: white;
+            font-size: 0.75rem;
+            border-radius: 4px;
+            z-index: 10;
+        }
+        .view-panel .view-close {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            width: 24px;
+            height: 24px;
+            background: rgba(0,0,0,0.6);
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .view-panel .view-close:hover { background: rgba(220,53,69,0.8); }
+
+        /* 对比模式中的子页面只展示场景，控制器仍保留在 DOM 中用于自动渲染。 */
+        body.embed-mode .sidebar,
+        body.embed-mode .toggle-btn {
+            display: none !important;
+        }
+        body.embed-mode .viewer-area { width: 100vw; }
+    </style>
+</head>
+<body class="{% if embed_mode %}embed-mode{% endif %}">
+
+<!-- 侧边栏 -->
+<aside class="sidebar" id="sidebar">
+    <!-- 拖拽手柄 -->
+    <div class="resizer" id="resizer" title="Drag to resize"></div>
+
+    <div class="sidebar-content">
+        <!-- 头部：标题与深色模式开关 -->
+        <div class="d-flex align-items-center justify-content-between mb-4">
+            <div class="d-flex align-items-center text-primary">
+                <i class="bi bi-wind fs-3 me-2"></i>
+                <div>
+                    <h5 class="m-0 fw-bold">CFD Visualizer</h5>
+                    {% if data_type %}
+                    <small class="text-muted">
+                        {% if data_type == 'structural_strength' %}
+                        <i class="bi bi-gear-fill me-1"></i>Structural Strength Analysis
+                        {% else %}
+                        <i class="bi bi-water me-1"></i>Flow Field Analysis
+                        {% endif %}
+                    </small>
+                    {% endif %}
+                </div>
+            </div>
+            <button class="btn btn-sm btn-outline-secondary border-0" onclick="toggleTheme()" id="theme-btn" title="Toggle Dark Mode">
+                <i class="bi bi-moon-stars-fill"></i>
+            </button>
+        </div>
+
+        <!-- 1. Data Source -->
+        <div class="control-group">
+            <div class="group-title">
+                <span>Data Source</span>
+                {% if height_keys %}
+                <button class="btn btn-sm btn-link p-0 text-decoration-none" onclick="toggleDataSource()" id="btn-change-source" style="font-size: 0.8rem;">Change</button>
+                {% endif %}
+            </div>
+
+            <!-- 状态面板 (已加载) -->
+            {% if height_keys %}
+            <div id="source-status-panel">
+                <div class="d-flex align-items-center justify-content-between p-2 rounded border border-success border-opacity-25 bg-success bg-opacity-10 mb-2">
+                    <div class="d-flex align-items-center text-success">
+                        <i class="bi bi-check-circle-fill me-2"></i>
+                        <span class="fw-bold small">Data Loaded</span>
+                    </div>
+                </div>
+                {% if artifact_id %}
+                <div class="p-2 rounded border bg-body-tertiary" id="current-data-info" style="font-size: 0.75rem;">
+                    <div class="d-flex align-items-center mb-1">
+                        <i class="bi bi-box-seam me-1 text-primary"></i>
+                        <span class="text-muted">Current Artifact:</span>
+                    </div>
+                    <div class="d-flex align-items-center justify-content-between" id="current-version-display">
+                        <code class="text-break" style="font-size: 0.7rem; word-break: break-all;" id="current-artifact-id">{{ artifact_id }}</code>
+                        <button class="btn btn-sm btn-link p-0 ms-2" onclick="copyArtifactId()" title="Copy Artifact ID">
+                            <i class="bi bi-clipboard text-muted" style="font-size: 0.8rem;"></i>
+                        </button>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+            {% endif %}
+
+            <!-- Artifact 输入表单 (未加载/错误/点击Change时显示) -->
+            <div id="source-form-panel" {% if height_keys and not error %}style="display: none;"{% endif %}>
+                <form method="GET" id="artifact-form">
+                    <div class="input-group input-group-sm mb-1">
+                        <input type="text" class="form-control" name="artifact_id" id="artifact-id-input"
+                               value="{{ artifact_id }}"
+                               placeholder="a_0123456789abcdef"
+                               pattern="a_[0-9a-f]{16}" autocomplete="off">
+                        <button class="btn btn-primary" type="submit">Load</button>
+                    </div>
+                    <div class="form-text small text-muted" style="font-size: 0.75rem;">
+                        Enter a published directory Artifact ID
+                    </div>
+                </form>
+            </div>
+
+            {% if error %}
+            <div class="alert alert-danger py-2 mt-2 small d-flex align-items-center mb-0">
+                <i class="bi bi-exclamation-triangle-fill me-2"></i> {{ error }}
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Session History Panel (新增：会话可视化历史) -->
+        <div class="control-group" id="session-history-group">
+            <div class="group-title" onclick="toggleSection('session-history')">
+                <div class="d-flex align-items-center">
+                    <span>Session History <span class="badge bg-info rounded-pill ms-1" id="history-count">0</span></span>
+                </div>
+                <i class="bi bi-chevron-down collapse-icon"></i>
+            </div>
+            
+            <div class="collapsible-content" id="session-history-content">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div class="text-muted small">Visualization results from this session</div>
+                    <button class="btn btn-sm btn-link p-0 text-decoration-none" onclick="refreshSessionHistory()" title="Refresh">
+                        <i class="bi bi-arrow-clockwise"></i>
+                    </button>
+                </div>
+                
+                <!-- 历史记录列表 -->
+                <div id="session-history-list" class="session-history-list" style="max-height: 200px; overflow-y: auto;">
+                    <div class="text-muted small text-center py-3" id="history-empty">
+                        <i class="bi bi-inbox fs-4 d-block mb-2"></i>
+                        No visualization records yet
+                    </div>
+                </div>
+                
+                <!-- 多选对比区域 -->
+                <div id="compare-panel" class="mt-2 pt-2 border-top" style="display: none;">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <small class="text-muted">Selected <span id="compare-count">0</span>/4 for comparison</small>
+                        <button class="btn btn-sm btn-primary" onclick="applyCompare()" id="btn-compare" disabled>
+                            <i class="bi bi-grid-3x2 me-1"></i>Compare
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {% if height_keys %}
+        <!-- 2. Locations (搜索 + 计数 + 全选 + 折叠) -->
+        <div class="control-group" id="locations-group">
+            <div class="group-title" onclick="toggleSection('locations')">
+                <div class="d-flex align-items-center">
+                    <span>Locations <span class="badge bg-secondary rounded-pill ms-1" id="loc-count">0</span></span>
+                </div>
+                <i class="bi bi-chevron-down collapse-icon"></i>
+            </div>
+
+            <div class="collapsible-content" id="locations-content">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div class="text-muted small">
+                        <span id="total-locations">{{ height_keys|length }}</span> items available
+                    </div>
+                    <div>
+                        <button class="btn btn-sm btn-link p-0 text-decoration-none text-muted" style="font-size: 0.75rem;" onclick="toggleLocs(true)">All</button>
+                        <span class="text-muted mx-1 small">|</span>
+                        <button class="btn btn-sm btn-link p-0 text-decoration-none text-muted" style="font-size: 0.75rem;" onclick="toggleLocs(false)">None</button>
+                    </div>
+                </div>
+
+                <!-- 搜索框 -->
+                <div class="input-group input-group-sm mb-2">
+                    <span class="input-group-text bg-body-tertiary"><i class="bi bi-search text-muted"></i></span>
+                    <input type="text" class="form-control bg-body-tertiary border-start-0 ps-0" id="loc-search" placeholder="Filter..." onkeyup="filterLocations()">
+                </div>
+
+                <div class="loc-list">
+                    {% for key in height_keys %}
+                    <div class="form-check form-check-sm loc-item">
+                        <!-- 自动选中默认高度 -->
+                        <input class="form-check-input loc-chk" type="checkbox" value="{{ key }}" 
+                               id="loc_{{ loop.index }}" 
+                               {% if key == default_height %}checked{% endif %}
+                               onchange="updateLocCount()">
+                        <label class="form-check-label text-break" for="loc_{{ loop.index }}">{{ key }}</label>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. Visual Settings -->
+        <div class="control-group">
+            <div class="group-title">Settings</div>
+
+            <div class="mb-3">
+                <label class="form-label small text-muted mb-1">Variable</label>
+                <select class="form-select form-select-sm" id="var-select">
+                    {% for var in variables %}
+                    <option value="{{ var }}" {% if var == default_variable %}selected{% endif %}>{{ var }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="mb-3">
+                <label class="d-flex justify-content-between small text-muted mb-1">
+                    <span>Blade Count</span>
+                    <span class="badge bg-secondary" id="blade-val">1</span>
+                </label>
+                <input type="range" class="form-range"
+                       min="1"
+                       max="16"
+                       value="1"
+                       id="rng-blade">
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label small text-muted mb-1">Colorbar Range</label>
+                <select class="form-select form-select-sm" id="colorbar-range" onchange="toggleCustomRange()">
+                    <option value="global" selected>Global Range</option>
+                    <option value="local">Local Range</option>
+                    <option value="custom">Custom Range</option>
+                </select>
+                <div id="custom-range-inputs" style="display:none; margin-top:6px;">
+                    <div class="d-flex gap-1 align-items-center">
+                        <input type="text" class="form-control form-control-sm" id="clim-min" placeholder="Min" style="width:50%; font-size:0.75rem;">
+                        <span class="text-muted small">~</span>
+                        <input type="text" class="form-control form-control-sm" id="clim-max" placeholder="Max" style="width:50%; font-size:0.75rem;">
+                    </div>
+                    <small class="text-muted" style="font-size:0.65rem;">e.g. 0 ~ 1e8 (scientific notation supported)</small>
+                </div>
+            </div>
+
+            <div class="bg-body-tertiary p-2 rounded border mb-3">
+                <div class="form-check form-switch form-check-sm mb-1">
+                    <input class="form-check-input" type="checkbox" id="chk-edges">
+                    <label class="form-check-label">Edges</label>
+                </div>
+                {% if data_type != 'structural_strength' %}
+                <div class="form-check form-switch form-check-sm mb-1">
+                    <input class="form-check-input" type="checkbox" id="chk-shocks">
+                    <label class="form-check-label">Shocks <span class="badge bg-danger ms-1" style="font-size:0.6em">RED</span></label>
+                </div>
+                <div class="form-check form-switch form-check-sm mb-1">
+                    <input class="form-check-input" type="checkbox" id="chk-leakage">
+                    <label class="form-check-label">Leakage <span class="badge bg-info text-dark ms-1" style="font-size:0.6em">CYAN</span></label>
+                </div>
+                <div class="form-check form-switch form-check-sm">
+                    <input class="form-check-input" type="checkbox" id="chk-fitted">
+                    <label class="form-check-label">Fitted <span class="badge bg-warning text-dark ms-1" style="font-size:0.6em">ORG</span></label>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Action Buttons (Update + Screenshot) -->
+        <div class="d-grid gap-2">
+            <button class="btn btn-success shadow-sm fw-bold py-2" onclick="updateScene()" id="btn-update" title="Shortcut: Ctrl + Enter">
+                <i class="bi bi-gpu-card me-2"></i>Update Scene
+            </button>
+            <button class="btn btn-outline-primary py-2" onclick="captureScreenshot()" id="btn-screenshot" title="Download current view as PNG" disabled>
+                <i class="bi bi-camera me-2"></i>Screenshot
+            </button>
+        </div>
+
+        <!-- Statistics (Performance or Stress) -->
+        {% if performance or stress_stats %}
+        <div class="control-group py-2 border-0 bg-transparent shadow-none">
+            <div class="group-title mb-1">
+                {% if data_type == 'structural_strength' %}Stress Statistics{% else %}Performance{% endif %}
+            </div>
+            <div class="text-muted" style="font-size:0.75rem; font-family:monospace;">
+                {% if data_type == 'structural_strength' and stress_stats %}
+                    {% for var_name, stats in stress_stats.items() %}
+                    <div class="d-flex justify-content-between border-bottom border-secondary border-opacity-10 py-1">
+                        <span>{{ var_name }}</span>
+                        <span class="fw-bold">{{ "%.2e"|format(stats.max) }} / {{ "%.2e"|format(stats.min) }}</span>
+                    </div>
+                    {% endfor %}
+                {% elif performance %}
+                    {% for k, v in performance.items() %}
+                    <div class="d-flex justify-content-between border-bottom border-secondary border-opacity-10 py-1">
+                        <span>{{ k }}</span>
+                        <span class="fw-bold perf-value" data-raw="{{ v }}">{{ v }}</span>
+                    </div>
+                    {% endfor %}
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+
+        {% endif %}
+    </div>
+</aside>
+
+<!-- 主视图区域 -->
+<main class="viewer-area">
+    <!-- 折叠按钮 -->
+    <button class="toggle-btn" id="toggle-sidebar-btn" title="Toggle Sidebar">
+        <i class="bi bi-chevron-left"></i>
+    </button>
+
+    <!-- Loading 遮罩 -->
+    <div id="loading-overlay">
+        <div class="spinner-border text-primary mb-3" style="width: 3rem; height: 3rem;" role="status"></div>
+        <h4 class="text-body fw-normal">Rendering Simulation...</h4>
+        <small class="text-muted">Generating 3D Visualization</small>
+    </div>
+
+    <!-- 3D Iframe -->
+    <iframe id="scene-frame" src="" title="三维仿真场景"
+            sandbox="allow-scripts allow-downloads allow-pointer-lock"
+            referrerpolicy="no-referrer"></iframe>
+</main>
+
+<script>
+    const DATASET_ID = {{ dataset_id|default('', true)|tojson }};
+    const MAIN_SESSION_ID = {{ main_session_id|default('', true)|tojson }};
+    const EMBED_MODE = {{ embed_mode|default(false)|tojson }};
+
+    /* ============================================================
+       1. 布局交互：深色模式 | 拖拽 | 折叠
+       ============================================================ */
+
+    // 深色模式切换
+    function toggleTheme() {
+        const html = document.documentElement;
+        const currentTheme = html.getAttribute('data-bs-theme');
+        const icon = document.querySelector('#theme-btn i');
+
+        if (currentTheme === 'dark') {
+            html.setAttribute('data-bs-theme', 'light');
+            icon.className = 'bi bi-moon-stars-fill';
+        } else {
+            html.setAttribute('data-bs-theme', 'dark');
+            icon.className = 'bi bi-sun-fill';
+        }
+    }
+
+    // 侧边栏折叠
+    const body = document.body;
+    document.getElementById('toggle-sidebar-btn').addEventListener('click', () => {
+        body.classList.toggle('sidebar-collapsed');
+    });
+
+    // 侧边栏拖拽
+    const resizer = document.getElementById('resizer');
+    let isResizing = false;
+
+    resizer.addEventListener('mousedown', (e) => {
+        isResizing = true;
+        body.classList.add('resizing');
+        resizer.classList.add('active');
+        document.addEventListener('mousemove', handleMouseMove);
+        document.addEventListener('mouseup', handleMouseUp);
+    });
+
+    function handleMouseMove(e) {
+        if (!isResizing) return;
+        const minW = 280; const maxW = 800;
+        let newWidth = e.clientX;
+        if (newWidth < minW) newWidth = minW;
+        if (newWidth > maxW) newWidth = maxW;
+        document.documentElement.style.setProperty('--sidebar-width', `${newWidth}px`);
+    }
+
+    function handleMouseUp() {
+        isResizing = false;
+        body.classList.remove('resizing');
+        resizer.classList.remove('active');
+        document.removeEventListener('mousemove', handleMouseMove);
+        document.removeEventListener('mouseup', handleMouseUp);
+    }
+
+    /* ============================================================
+       2. 列表管理：搜索 | 计数 | 全选 | 折叠
+       ============================================================ */
+
+    // 折叠/展开功能
+    function toggleSection(sectionName) {
+        const group = document.getElementById(`${sectionName}-group`);
+        const content = document.getElementById(`${sectionName}-content`);
+        if (!group || !content) return;
+        
+        const icon = group.querySelector('.collapse-icon');
+        
+        if (group.classList.contains('collapsed')) {
+            // 展开
+            group.classList.remove('collapsed');
+            content.style.maxHeight = content.scrollHeight + 'px';
+            if (icon) {
+                icon.classList.remove('bi-chevron-right');
+                icon.classList.add('bi-chevron-down');
+            }
+        } else {
+            // 折叠
+            group.classList.add('collapsed');
+            content.style.maxHeight = '0px';
+            if (icon) {
+                icon.classList.remove('bi-chevron-down');
+                icon.classList.add('bi-chevron-right');
+            }
+        }
+    }
+
+    // 搜索 Locations
+    function filterLocations() {
+        const input = document.getElementById('loc-search');
+        if (!input) return;
+        
+        const filter = input.value.toLowerCase();
+        const items = document.getElementsByClassName('loc-item');
+
+        for (let i = 0; i < items.length; i++) {
+            const label = items[i].getElementsByTagName("label")[0];
+            if (!label) continue;
+            const txtValue = label.textContent || label.innerText;
+            // 简单包含匹配
+            items[i].style.display = txtValue.toLowerCase().indexOf(filter) > -1 ? "" : "none";
+        }
+    }
+
+    // 更新选中计数
+    function updateLocCount() {
+        const count = document.querySelectorAll('.loc-chk:checked').length;
+        const badge = document.getElementById('loc-count');
+        if(badge) badge.innerText = count;
+    }
+
+    // 全选/反选 (仅针对当前可见的搜索结果)
+    function toggleLocs(checked) {
+        const visibleItems = Array.from(document.getElementsByClassName('loc-item')).filter(item => item.style.display !== 'none');
+        visibleItems.forEach(item => {
+            const cb = item.querySelector('.loc-chk');
+            if (cb) cb.checked = checked;
+        });
+        updateLocCount();
+    }
+
+    // 初始化计数和折叠状态
+    window.addEventListener('load', function() {
+        updateLocCount();
+        
+        // 初始化所有collapsible content的高度
+        const collapsibleContents = document.querySelectorAll('.collapsible-content');
+        collapsibleContents.forEach(content => {
+            if (content.parentElement && !content.parentElement.classList.contains('collapsed')) {
+                content.style.maxHeight = content.scrollHeight + 'px';
+            }
+        });
+        
+        // 如果有默认选择，自动渲染场景
+        const checkedLocations = document.querySelectorAll('.loc-chk:checked');
+        const varSelect = document.getElementById('var-select');
+        const selectedVariable = varSelect ? varSelect.value : null;
+        
+        if (checkedLocations.length > 0 && selectedVariable) {
+            console.log('[Info] Default selection detected, auto-rendering scene...');
+            // 延迟一下确保页面完全加载
+            setTimeout(function() {
+                updateScene();
+            }, 500);
+        }
+    });
+
+    // 复制 Artifact ID 到剪贴板
+    function copyArtifactId() {
+        const artifactDisplay = document.getElementById('current-artifact-id');
+        if (!artifactDisplay) return;
+
+        navigator.clipboard.writeText(artifactDisplay.textContent).then(() => {
+            const btn = document.querySelector('#current-data-info button i');
+            if (btn) {
+                btn.className = 'bi bi-check text-success';
+                setTimeout(() => { btn.className = 'bi bi-clipboard text-muted'; }, 1500);
+            }
+        }).catch(err => {
+            console.error('Copy failed:', err);
+        });
+    }
+
+
+    /* ============================================================
+       3. 数据与业务逻辑
+       ============================================================ */
+
+    // 切换数据源面板显示
+    function toggleDataSource() {
+        const statusPanel = document.getElementById('source-status-panel');
+        const formPanel = document.getElementById('source-form-panel');
+        const btn = document.getElementById('btn-change-source');
+
+        if (!formPanel || !btn) return;
+
+        const isFormVisible = formPanel.style.display !== 'none';
+
+        if (isFormVisible) {
+            formPanel.style.display = 'none';
+            if(statusPanel) statusPanel.style.display = 'block';
+            btn.innerText = "Change";
+            btn.classList.remove('text-danger');
+        } else {
+            formPanel.style.display = 'block';
+            if(statusPanel) statusPanel.style.display = 'none';
+            btn.innerText = "Cancel";
+            btn.classList.add('text-danger');
+        }
+    }
+
+    // 滑块数值监听
+    const sliderBlade = document.getElementById('rng-blade');
+    if(sliderBlade) {
+        sliderBlade.addEventListener('input', (e) => {
+            const bladeVal = document.getElementById('blade-val');
+            if (bladeVal) bladeVal.innerText = e.target.value;
+        });
+    }
+
+    // 快捷键监听: Ctrl + Enter
+    document.addEventListener('keydown', function(event) {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+            const btn = document.getElementById('btn-update');
+            if (btn && !btn.disabled) {
+                updateScene();
+            }
+        }
+    });
+
+    // 带有超时的 Fetch 封装 (60s)
+    async function fetchWithTimeout(resource, options = {}) {
+        const { timeout = 60000, ...fetchOptions } = options;
+        const controller = new AbortController();
+        const id = setTimeout(() => controller.abort(), timeout);
+        try {
+            return await fetch(resource, { ...fetchOptions, signal: controller.signal });
+        } finally {
+            clearTimeout(id);
+        }
+    }
+
+    // 切换自定义范围输入框显示
+    function toggleCustomRange() {
+        const sel = document.getElementById('colorbar-range');
+        const box = document.getElementById('custom-range-inputs');
+        if (box) box.style.display = (sel && sel.value === 'custom') ? 'block' : 'none';
+    }
+
+    // 安全获取元素的checked状态
+    function getCheckedState(elementId, defaultValue = false) {
+        const element = document.getElementById(elementId);
+        return element ? element.checked : defaultValue;
+    }
+
+    // 核心渲染函数
+    async function updateScene() {
+        const locations = Array.from(document.querySelectorAll('.loc-chk:checked')).map(el => el.value);
+
+        if (locations.length === 0) {
+            alert("Please select at least one Location.");
+            return;
+        }
+
+        // 根据数据类型决定是否包含流场特定的参数
+        const dataType = {{ data_type|default('', true)|tojson }};
+        const isStructuralStrength = dataType === 'structural_strength';
+
+        const varSelect = document.getElementById('var-select');
+        const colorbarRange = document.getElementById('colorbar-range');
+        let customClim = null;
+        if (colorbarRange && colorbarRange.value === 'custom') {
+            const minimum = Number(document.getElementById('clim-min').value);
+            const maximum = Number(document.getElementById('clim-max').value);
+            if (!Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum >= maximum) {
+                alert('Custom color range must contain finite values with Min < Max.');
+                return;
+            }
+            customClim = [minimum, maximum];
+        }
+
+        const payload = {
+            dataset_id: DATASET_ID,
+            locations: locations,
+            variable: varSelect ? varSelect.value : '',
+            blade_count: sliderBlade ? Number(sliderBlade.value) : 1,
+            show_edges: getCheckedState('chk-edges'),
+            show_shocks: isStructuralStrength ? false : getCheckedState('chk-shocks'),
+            show_leakage: isStructuralStrength ? false : getCheckedState('chk-leakage'),
+            show_fitted: isStructuralStrength ? false : getCheckedState('chk-fitted'),
+            use_global_range: colorbarRange ? colorbarRange.value === 'global' : true,
+            custom_clim: customClim
+        };
+
+        const iframe = document.getElementById('scene-frame');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const btnUpdate = document.getElementById('btn-update');
+
+        if (!iframe || !loadingOverlay || !btnUpdate) {
+            console.error('Required elements not found');
+            return;
+        }
+
+        // 设置 Loading UI
+        btnUpdate.disabled = true;
+        btnUpdate.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Processing...';
+        loadingOverlay.classList.add('active');
+
+        try {
+            const response = await fetchWithTimeout('/render', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload),
+                timeout: 180000
+            });
+
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || "Server Error: " + response.statusText);
+
+            if(data.error) {
+                alert("Error: " + data.error);
+                // 仅在明确出错时恢复 UI，否则等待 iframe 加载
+                setLoadingState(false);
+            } else {
+                const sceneUrl = new URL(String(data.url || ''), window.location.origin);
+                if (
+                    sceneUrl.origin !== window.location.origin
+                    || !/^\/static\/scene_\d+_[0-9a-f]{32}\.html$/.test(sceneUrl.pathname)
+                ) {
+                    throw new Error('Server returned an invalid scene URL');
+                }
+
+                // 预加载 iframe 防止闪烁
+                const sceneLoadTimer = window.setTimeout(() => {
+                    iframe.onload = null;
+                    iframe.onerror = null;
+                    setLoadingState(false);
+                    alert('Scene file was generated, but the viewer did not load in time.');
+                }, 30000);
+                iframe.onload = () => {
+                    window.clearTimeout(sceneLoadTimer);
+                    setLoadingState(false);
+                    iframe.onload = null;
+                    iframe.onerror = null;
+                    // 启用截图功能
+                    const btnScreenshot = document.getElementById('btn-screenshot');
+                    if (btnScreenshot) btnScreenshot.disabled = false;
+                };
+                iframe.onerror = () => {
+                    window.clearTimeout(sceneLoadTimer);
+                    iframe.onload = null;
+                    iframe.onerror = null;
+                    setLoadingState(false);
+                    alert('The generated scene could not be loaded.');
+                };
+                iframe.src = sceneUrl.href;
+            }
+        } catch (err) {
+            console.error(err);
+            if (err.name === 'AbortError') {
+                alert("Timeout: Rendering took too long.");
+            } else {
+                alert("Network Error: " + err.message);
+            }
+            setLoadingState(false);
+        }
+
+        function setLoadingState(isLoading) {
+            if (!isLoading) {
+                btnUpdate.disabled = false;
+                btnUpdate.innerHTML = '<i class="bi bi-gpu-card me-2"></i>Update Scene';
+                loadingOverlay.classList.remove('active');
+            }
+        }
+    }
+
+    // 截图功能 - 增强版，支持当前视角
+    async function captureScreenshot() {
+        const iframe = document.getElementById('scene-frame');
+        const btnScreenshot = document.getElementById('btn-screenshot');
+        
+        if (!iframe || !btnScreenshot) return;
+        
+        if (!iframe.src) {
+            alert('Please render a scene first.');
+            return;
+        }
+
+        btnScreenshot.disabled = true;
+        btnScreenshot.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Capturing...';
+
+        const downloadBlob = (blob) => {
+            const url = window.URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = `CFD_Screenshot_${new Date().toISOString().slice(0,19).replace(/:/g,'-')}.png`;
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            window.URL.revokeObjectURL(url);
+        };
+
+        try {
+            // 导出 iframe 内当前 WebGL 画布，能够保留用户正在查看的交互视角。
+            const canvas = iframe.contentDocument?.querySelector('canvas');
+            if (canvas && canvas.width > 0 && canvas.height > 0) {
+                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                if (blob && blob.size > 0) {
+                    downloadBlob(blob);
+                    return;
+                }
+            }
+
+            // 浏览器画布不可用时，回退到受限的服务端高分辨率重渲染。
+            const sceneUrl = new URL(iframe.src, window.location.href);
+            const payload = {
+                dataset_id: DATASET_ID,
+                html_file: sceneUrl.pathname.split('/').pop(),
+                width: 1920,
+                height: 1080
+            };
+            const response = await fetchWithTimeout('/screenshot', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload),
+                timeout: 180000
+            });
+            if (!response.ok) {
+                const errorPayload = await response.json().catch(() => ({}));
+                throw new Error(errorPayload.error || `HTTP ${response.status}`);
+            }
+            downloadBlob(await response.blob());
+        } catch (error) {
+            console.error(error);
+            alert('Screenshot failed: ' + error.message);
+        } finally {
+            btnScreenshot.disabled = false;
+            btnScreenshot.innerHTML = '<i class="bi bi-camera me-2"></i>Screenshot';
+        }
+    }
+
+    /* ============================================================
+       5. Session History & Multi-View Compare (新增)
+       ============================================================ */
+    
+    // 会话历史数据
+    let sessionHistory = [];
+    let selectedForCompare = [];
+    let isMultiViewMode = false;
+
+    // 页面加载时获取会话历史
+    window.addEventListener('load', function() {
+        refreshSessionHistory();
+    });
+
+    // 刷新会话历史
+    async function refreshSessionHistory() {
+        try {
+            const historyParams = new URLSearchParams();
+            if (MAIN_SESSION_ID) historyParams.set('session_id', MAIN_SESSION_ID);
+            const historyUrl = '/api/session_history' + (historyParams.size ? `?${historyParams}` : '');
+            const response = await fetch(historyUrl);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+
+            if (data.status === 'success') {
+                sessionHistory = Array.isArray(data.history)
+                    ? data.history.filter(item =>
+                        item &&
+                        typeof item.artifact_id === 'string' &&
+                        /^a_[0-9a-f]{16}$/.test(item.artifact_id)
+                    )
+                    : [];
+                selectedForCompare = selectedForCompare.filter(index => index < sessionHistory.length);
+                renderSessionHistory();
+            }
+        } catch (error) {
+            console.log('[History] Failed to get session history:', error);
+        }
+    }
+
+    // 渲染会话历史列表
+    function renderSessionHistory() {
+        const listContainer = document.getElementById('session-history-list');
+        const emptyHint = document.getElementById('history-empty');
+        const countBadge = document.getElementById('history-count');
+        const comparePanel = document.getElementById('compare-panel');
+        
+        if (!listContainer) return;
+        
+        // 更新计数
+        if (countBadge) countBadge.textContent = sessionHistory.length;
+        
+        // 如果没有历史记录
+        if (sessionHistory.length === 0) {
+            if (emptyHint) emptyHint.style.display = 'block';
+            if (comparePanel) comparePanel.style.display = 'none';
+            listContainer.replaceChildren();
+            const empty = document.createElement('div');
+            empty.className = 'text-muted small text-center py-3';
+            const icon = document.createElement('i');
+            icon.className = 'bi bi-inbox fs-4 d-block mb-2';
+            empty.append(icon, document.createTextNode('No visualization records yet'));
+            listContainer.appendChild(empty);
+            return;
+        }
+        
+        if (emptyHint) emptyHint.style.display = 'none';
+        if (comparePanel) comparePanel.style.display = 'block';
+        
+        listContainer.replaceChildren();
+        sessionHistory.forEach((item, index) => {
+            const iconClass = item.type === 'cfd' ? 'bi-water cfd' : 'bi-gear-fill structural';
+            const isSelected = selectedForCompare.includes(index);
+            const timeStr = formatTime(item.timestamp);
+
+            const row = document.createElement('div');
+            row.className = `history-item${isSelected ? ' selected' : ''}`;
+            row.dataset.index = String(index);
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'form-check-input history-checkbox';
+            checkbox.checked = isSelected;
+            checkbox.disabled = selectedForCompare.length >= 4 && !isSelected;
+            checkbox.addEventListener('change', () => toggleCompareSelect(index, checkbox.checked));
+
+            const icon = document.createElement('i');
+            icon.className = `bi ${iconClass} history-icon`;
+
+            const info = document.createElement('div');
+            info.className = 'history-info';
+            const label = document.createElement('div');
+            label.className = 'history-label';
+            label.title = String(item.artifact_id || '');
+            label.textContent = String(item.label || 'Untitled visualization');
+            const time = document.createElement('div');
+            time.className = 'history-time';
+            time.textContent = timeStr;
+            info.append(label, time);
+
+            const loadButton = document.createElement('button');
+            loadButton.type = 'button';
+            loadButton.className = 'btn btn-sm btn-link history-load-btn p-0';
+            loadButton.title = 'Load separately';
+            loadButton.setAttribute('aria-label', 'Load visualization separately');
+            const loadIcon = document.createElement('i');
+            loadIcon.className = 'bi bi-box-arrow-in-right';
+            loadButton.appendChild(loadIcon);
+            loadButton.addEventListener('click', () => loadHistoryItem(index));
+
+            row.append(checkbox, icon, info, loadButton);
+            listContainer.appendChild(row);
+        });
+        updateCompareUI();
+    }
+
+    // 格式化时间
+    function formatTime(isoString) {
+        if (!isoString) return '';
+        try {
+            const date = new Date(isoString);
+            return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        } catch (e) {
+            return '';
+        }
+    }
+
+    // 切换对比选择
+    function toggleCompareSelect(index, checked) {
+        if (checked) {
+            if (selectedForCompare.length < 4) {
+                selectedForCompare.push(index);
+            }
+        } else {
+            selectedForCompare = selectedForCompare.filter(i => i !== index);
+        }
+        renderSessionHistory();
+    }
+
+    // 更新对比UI
+    function updateCompareUI() {
+        const countSpan = document.getElementById('compare-count');
+        const btnCompare = document.getElementById('btn-compare');
+        
+        if (countSpan) countSpan.textContent = selectedForCompare.length;
+        if (btnCompare) btnCompare.disabled = selectedForCompare.length < 2;
+        
+        // 禁用超过4个的checkbox
+        document.querySelectorAll('.history-checkbox').forEach((cb, idx) => {
+            if (selectedForCompare.length >= 4 && !selectedForCompare.includes(idx)) {
+                cb.disabled = true;
+            } else {
+                cb.disabled = false;
+            }
+        });
+    }
+
+    // 单独加载历史项
+    function loadHistoryItem(index) {
+        const item = sessionHistory[index];
+        if (!item) return;
+
+        const params = new URLSearchParams({ artifact_id: item.artifact_id });
+        if (MAIN_SESSION_ID) params.set('session_id', MAIN_SESSION_ID);
+        window.location.href = `/?${params}`;
+    }
+
+    // 应用多视图对比
+    function applyCompare() {
+        if (selectedForCompare.length < 2) return;
+        
+        const viewerArea = document.querySelector('.viewer-area');
+        if (!viewerArea) return;
+        
+        isMultiViewMode = true;
+        
+        // 清除现有内容
+        viewerArea.innerHTML = '';
+        
+        // 创建多视图容器
+        const container = document.createElement('div');
+        container.className = `multi-view-container views-${selectedForCompare.length}`;
+        container.id = 'multi-view-container';
+        
+        // 为每个选中项创建视图面板
+        selectedForCompare.forEach((historyIndex, viewIndex) => {
+            const item = sessionHistory[historyIndex];
+            if (!item) return;
+            
+            const panel = document.createElement('div');
+            panel.className = 'view-panel';
+            panel.id = `view-panel-${viewIndex}`;
+            
+            // 添加标签
+            const label = document.createElement('div');
+            label.className = 'view-label';
+            label.textContent = item.label;
+            panel.appendChild(label);
+            
+            // 添加关闭按钮
+            const closeBtn = document.createElement('button');
+            closeBtn.className = 'view-close';
+            closeBtn.innerHTML = '<i class="bi bi-x"></i>';
+            closeBtn.onclick = () => removeViewPanel(viewIndex);
+            panel.appendChild(closeBtn);
+            
+            // 添加 iframe，使用 Artifact ID 打开对应数据
+            const iframe = document.createElement('iframe');
+            const params = new URLSearchParams({ artifact_id: item.artifact_id, embed: 'true' });
+            if (MAIN_SESSION_ID) params.set('session_id', MAIN_SESSION_ID);
+            iframe.src = `/?${params}`;
+            iframe.title = String(item.label || `Comparison view ${viewIndex + 1}`);
+            // 完整 Viewer 是可信内部页面且需要同源 API；不使用形同虚设的同源脚本 sandbox。
+            iframe.setAttribute('referrerpolicy', 'no-referrer');
+            panel.appendChild(iframe);
+            
+            container.appendChild(panel);
+        });
+        
+        viewerArea.appendChild(container);
+        
+        // 添加退出多视图按钮
+        const exitBtn = document.createElement('button');
+        exitBtn.className = 'btn btn-danger position-absolute';
+        exitBtn.style.cssText = 'bottom: 20px; right: 20px; z-index: 100;';
+        exitBtn.innerHTML = '<i class="bi bi-x-lg me-2"></i>Exit Compare Mode';
+        exitBtn.onclick = exitMultiView;
+        exitBtn.id = 'exit-multi-view-btn';
+        viewerArea.appendChild(exitBtn);
+    }
+
+    // 移除视图面板
+    function removeViewPanel(viewIndex) {
+        // 从选中列表中移除
+        selectedForCompare.splice(viewIndex, 1);
+        
+        if (selectedForCompare.length === 0) {
+            exitMultiView();
+        } else {
+            applyCompare(); // 重新渲染
+        }
+        
+        renderSessionHistory();
+    }
+
+    // 退出多视图模式
+    function exitMultiView() {
+        isMultiViewMode = false;
+        selectedForCompare = [];
+        
+        const viewerArea = document.querySelector('.viewer-area');
+        if (!viewerArea) return;
+        
+        // 恢复原始内容
+        viewerArea.innerHTML = `
+            <button class="toggle-btn" id="toggle-sidebar-btn" type="button" title="Toggle Sidebar">
+                <i class="bi bi-chevron-left"></i>
+            </button>
+            <iframe id="scene-frame" title="三维仿真场景"
+                    sandbox="allow-scripts allow-downloads allow-pointer-lock"
+                    referrerpolicy="no-referrer"
+                    srcdoc="<html><body style='display:flex;justify-content:center;align-items:center;height:100%;color:#aaa;background:#1a1a1a;'><h2>Select data & click Update to render</h2></body></html>"></iframe>
+            <div id="loading-overlay">
+                <div class="spinner-border text-primary mb-3" style="width: 3rem; height: 3rem;"></div>
+                <span class="text-muted">Rendering 3D Scene...</span>
+            </div>`;
+
+        const restoredToggle = document.getElementById('toggle-sidebar-btn');
+        if (restoredToggle) {
+            restoredToggle.addEventListener('click', () => document.body.classList.toggle('sidebar-collapsed'));
+        }
+        
+        renderSessionHistory();
+    }
+
+    // 格式化性能指标数值：大数值用科学计数法，小数值保留合理位数
+    document.querySelectorAll('.perf-value').forEach(el => {
+        const raw = el.getAttribute('data-raw');
+        if (!raw) return;
+        const num = parseFloat(raw);
+        if (isNaN(num)) return;
+        const abs = Math.abs(num);
+        if (abs >= 1e4 || (abs > 0 && abs < 1e-2)) {
+            el.textContent = num.toExponential(3);
+        } else {
+            el.textContent = num.toPrecision(5);
+        }
+    });
+</script>
+
+</body>
+</html>

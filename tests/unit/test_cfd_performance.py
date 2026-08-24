@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+import platform
+from pathlib import Path
+
+from pydantic import BaseModel
+import pytest
+
+from turbo_agent.agents.session import ConversationMemory
+from turbo_agent.bootstrap import create_application_container
+from turbo_agent.engineering.compressor.component import _runtime_bound_spec
+from turbo_agent.engineering.compressor.cfd import atomic_post, step_post
+from turbo_agent.engineering.compressor.cfd.performance import (
+    read_cfd_performance_tsv,
+    resolve_cfd_performance_artifact,
+    resolve_latest_cfd_performance_artifact,
+)
+from turbo_agent.platform import Settings
+from turbo_agent.tooling import ExecutionContext, TaskResult, TaskStatus, ToolSpec
+
+
+@pytest.mark.parametrize(
+    ("content", "diagnostic"),
+    [
+        ("", "至少需要表头和一行数据"),
+        (
+            "MassFlow\tEfficiency\n15.0 [kg/s]\t0.86 [-]\n",
+            "缺少字段: pressure_ratio",
+        ),
+        (
+            "MassFlow\tEfficiency\tPressureRatio\n" "15.0 [kg/s]\tNaN [-]\t1.5 [-]\n",
+            "必须为有限数",
+        ),
+    ],
+)
+def test_cfd_performance_parser_rejects_empty_missing_and_nonfinite_values(
+    tmp_path: Path,
+    content: str,
+    diagnostic: str,
+) -> None:
+    performance_file = tmp_path / "performance.txt"
+    performance_file.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=diagnostic):
+        read_cfd_performance_tsv(performance_file)
+
+
+def _container(tmp_path: Path):
+    settings = Settings.from_env(
+        {"TURBO_AGENT_DATA_DIR": "runtime"},
+        project_root=tmp_path,
+        warn_legacy=False,
+    )
+    return create_application_container(settings)
+
+
+def test_post_processing_publishes_canonical_finite_performance(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    container = _container(tmp_path)
+    runtime = container.component_runtime("compressor")
+    context = container.execution_context(
+        session_id="session_post",
+        execution_id="exec_post",
+        turn_id="turn_post",
+    )
+    result_file = tmp_path / "case.res"
+    result_file.write_text("result", encoding="utf-8")
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+
+    def export(*, output_dir, **_kwargs):
+        output = Path(output_dir)
+        (output / "0.5_flow.csv").write_text("flow", encoding="utf-8")
+        (output / "performance.txt").write_text(
+            "MassFlow\tEfficiency\tPressureRatio\n" "14.93 [kg s^-1]\t0.8608 [-]\t1.501 [-]\n",
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(atomic_post, "run_cfx_post_export", export)
+
+    result = step_post.run_post_processing(
+        str(result_file),
+        scheme_index=1,
+        task_timestamp="20260727_120000",
+        task_id="task_20260727_120000",
+        version=1,
+        runtime=runtime,
+        context=context,
+    )
+
+    assert result["status"] == "success"
+    assert result["performance"] == {
+        "flow_rate": 14.93,
+        "efficiency": 0.8608,
+        "pressure_ratio": 1.501,
+    }
+
+
+def test_post_processing_missing_performance_file_is_an_error(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    container = _container(tmp_path)
+    runtime = container.component_runtime("compressor")
+    context = container.execution_context(
+        session_id="session_post_missing",
+        execution_id="exec_post_missing",
+        turn_id="turn_post_missing",
+    )
+    result_file = tmp_path / "case.res"
+    result_file.write_text("result", encoding="utf-8")
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+
+    def export(*, output_dir, **_kwargs):
+        Path(output_dir, "0.5_flow.csv").write_text("flow", encoding="utf-8")
+
+    monkeypatch.setattr(atomic_post, "run_cfx_post_export", export)
+
+    result = step_post.run_post_processing(
+        str(result_file),
+        scheme_index=1,
+        task_timestamp="20260727_120001",
+        task_id="task_20260727_120001",
+        version=1,
+        runtime=runtime,
+        context=context,
+    )
+
+    assert result["status"] == "error"
+    assert "未生成 performance.txt" in result["message"]
+    assert "performance" not in result
+
+
+class _CfdInput(BaseModel):
+    task_id: str
+    scheme_index: int = 1
+    version: int = 1
+
+
+def test_managed_characteristic_publishes_each_solver_output_with_case_metadata(
+    tmp_path: Path,
+) -> None:
+    container = _container(tmp_path)
+    session_id = "session_characteristic_outputs"
+    turn_id = "turn_characteristic_outputs"
+    with container.session_repository.unit_of_work() as uow:
+        uow.save_memory(session_id, ConversationMemory(), expected_revision=0)
+        uow.begin_turn(session_id, turn_id, status="running")
+    context = container.execution_context(
+        session_id=session_id,
+        execution_id="exec_characteristic_outputs",
+        turn_id=turn_id,
+    )
+
+    def handler(payload: _CfdInput, managed: ExecutionContext) -> TaskResult:
+        output_dir = (
+            Path(managed.metadata["compressor_paths"].geometry_dir)
+            / "characteristic_results"
+            / payload.task_id
+        )
+        output_dir.mkdir(parents=True)
+        cases = []
+        for index, case_id in enumerate(("point-case-a", "point-case-b"), start=1):
+            out_file = output_dir / f"point_{index}.out"
+            out_file.write_text("CFD Solver finished\n", encoding="utf-8")
+            cases.append({"case_id": case_id, "out_file": str(out_file)})
+        return TaskResult(
+            TaskStatus.SUCCESS,
+            data={
+                "status": "success",
+                "monitor_id": "cfx-characteristic-test",
+                "convergence_cases": cases,
+            },
+        )
+
+    spec = ToolSpec(
+        name="characteristic_line_tool",
+        component="compressor",
+        capability="simulation",
+        input_model=_CfdInput,
+        handler=handler,
+    )
+    result = _runtime_bound_spec(
+        spec,
+        container.component_runtime("compressor"),
+    ).invoke(
+        {
+            "task_id": "task_20260727_120001",
+            "scheme_index": 1,
+            "version": 1,
+        },
+        context,
+    )
+
+    assert result.status is TaskStatus.SUCCESS
+    assert all(
+        case["out_file"].startswith("/api/artifacts/a_")
+        for case in result.data["convergence_cases"]
+    )
+    artifacts = container.session_repository.list_artifacts(
+        run_id=result.data["run_id"],
+    )
+    outputs = {
+        record["metadata"].get("monitor_case_id"): record
+        for record in artifacts
+        if Path(record["name"]).suffix.lower() == ".out"
+    }
+    assert set(outputs) == {"point-case-a", "point-case-b"}
+    assert all(record["role"] == "log" for record in outputs.values())
+    assert all(
+        record["metadata"].get("monitor_id") == "cfx-characteristic-test"
+        for record in outputs.values()
+    )
+
+
+def test_managed_cfd_keeps_structured_performance_and_publishes_trusted_file(
+    tmp_path: Path,
+) -> None:
+    container = _container(tmp_path)
+    session_id = "session_performance_artifact"
+    turn_id = "turn_performance_artifact"
+    with container.session_repository.unit_of_work() as uow:
+        uow.save_memory(session_id, ConversationMemory(), expected_revision=0)
+        uow.begin_turn(session_id, turn_id, status="running")
+    context = container.execution_context(
+        session_id=session_id,
+        execution_id="exec_performance_artifact",
+        turn_id=turn_id,
+    )
+
+    def handler(payload: _CfdInput, managed: ExecutionContext) -> TaskResult:
+        flowfield = (
+            Path(managed.metadata["compressor_paths"].geometry_dir)
+            / "cfd_results"
+            / payload.task_id
+            / f"scheme{payload.scheme_index}_v{payload.version}"
+            / "flow_field"
+        )
+        flowfield.mkdir(parents=True)
+        performance_file = flowfield / "performance.txt"
+        performance_file.write_text(
+            "MassFlow\tEfficiency\tPressureRatio\n" "14.93 [kg/s]\t0.8608 [-]\t1.501 [-]\n",
+            encoding="utf-8",
+        )
+        return TaskResult(
+            TaskStatus.SUCCESS,
+            data={
+                "status": "success",
+                "results": {
+                    "post": {
+                        "status": "success",
+                        "performance": {
+                            "flow_rate": 14.93,
+                            "efficiency": 0.8608,
+                            "pressure_ratio": 1.501,
+                        },
+                        "performance_file": str(performance_file),
+                    }
+                },
+            },
+        )
+
+    spec = ToolSpec(
+        name="cfd_simulation_tool",
+        component="compressor",
+        capability="simulation",
+        input_model=_CfdInput,
+        handler=handler,
+    )
+    result = _runtime_bound_spec(
+        spec,
+        container.component_runtime("compressor"),
+    ).invoke(
+        {
+            "task_id": "task_20260727_120002",
+            "scheme_index": 1,
+            "version": 1,
+        },
+        context,
+    )
+
+    post = result.data["results"]["post"]
+    assert post["performance"] == {
+        "flow_rate": 14.93,
+        "efficiency": 0.8608,
+        "pressure_ratio": 1.501,
+    }
+    assert post["performance_file"].startswith("/api/artifacts/a_")
+    manager = context.metadata["run_manager"]
+    assert (
+        resolve_cfd_performance_artifact(
+            manager,
+            session_id=session_id,
+            run_id=result.data["run_id"],
+            artifact_reference=post["performance_file"],
+        )
+        == post["performance"]
+    )
+    assert (
+        resolve_cfd_performance_artifact(
+            manager,
+            session_id=session_id,
+            run_id=result.data["run_id"],
+        )
+        == post["performance"]
+    )
+    assert (
+        resolve_latest_cfd_performance_artifact(
+            manager,
+            session_id=session_id,
+            design_task_id="task_20260727_120002",
+            scheme_index=1,
+            design_version=1,
+        )
+        == post["performance"]
+    )
+    newer_solve_only = manager.rerun(
+        result.data["run_id"],
+        turn_id=turn_id,
+        execution_id="exec_performance_solve_only",
+    )
+    manager.transition(newer_solve_only.run_id, "succeeded", stage="terminal")
+    assert (
+        resolve_latest_cfd_performance_artifact(
+            manager,
+            session_id=session_id,
+            design_task_id="task_20260727_120002",
+            scheme_index=1,
+            design_version=1,
+        )
+        == post["performance"]
+    )
+    assert (
+        container.invoke_component_operation(
+            "compressor",
+            "resolve_cfd_performance",
+            context=context,
+            design_task_id="task_20260727_120002",
+            scheme_index=1,
+            design_version=1,
+        )
+        == post["performance"]
+    )
+    with pytest.raises(ValueError, match="requested session"):
+        resolve_cfd_performance_artifact(
+            manager,
+            session_id="session_other",
+            run_id=result.data["run_id"],
+            artifact_reference=post["performance_file"],
+        )
+    with pytest.raises(ValueError, match="HTTP URLs"):
+        resolve_cfd_performance_artifact(
+            manager,
+            session_id=session_id,
+            run_id=result.data["run_id"],
+            artifact_reference="https://example.invalid/performance.txt",
+        )

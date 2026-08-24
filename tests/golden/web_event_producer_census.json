@@ -1,0 +1,866 @@
+{
+  "contract": "turbo-agent-0.2-web-event-producer-census",
+  "producer_callsites": [
+    {
+      "event_schemas": [
+        "progress"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/compressor/coordinator.py",
+        "function": "_emit_task_plan_normalized",
+        "line": 60
+      },
+      "source": {
+        "payload_kind": "name"
+      }
+    },
+    {
+      "event_schemas": [
+        "progress"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/compressor/coordinator.py",
+        "function": "_dispatch_task_instance",
+        "line": 122
+      },
+      "source": {
+        "payload_kind": "name"
+      }
+    },
+    {
+      "event_schemas": [
+        "progress"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/compressor/optimization.py",
+        "function": "optimization_expert_node",
+        "line": 1028
+      },
+      "source": {
+        "fields": {
+          "current_scheme": "dynamic",
+          "message": "string",
+          "progress": "integer",
+          "scheme_index": "dynamic",
+          "stage": "string",
+          "total_schemes": "dynamic"
+        },
+        "stages": [
+          "optimization_reset"
+        ]
+      }
+    },
+    {
+      "event_schemas": [
+        "optimization_scheme_complete"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/compressor/optimization.py",
+        "function": "optimization_expert_node",
+        "line": 1311
+      },
+      "source": {
+        "fields": {
+          "algorithm": "dynamic",
+          "history_path": "dynamic",
+          "plot_path": "dynamic",
+          "scheme_index": "dynamic",
+          "selected": "boolean",
+          "source_version": "dynamic",
+          "stage": "string",
+          "task": "string",
+          "task_id": "dynamic",
+          "version": "dynamic"
+        },
+        "stages": [
+          "optimization_scheme_complete"
+        ]
+      }
+    },
+    {
+      "event_schemas": [
+        "optimization_batch_selected"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/compressor/optimization.py",
+        "function": "optimization_expert_node",
+        "line": 1624
+      },
+      "source": {
+        "fields": {
+          "algorithm": "dynamic",
+          "current_scheme": "dynamic",
+          "history_path": "dynamic",
+          "plot_path": "dynamic",
+          "progress": "integer",
+          "result": "dynamic",
+          "scheme_index": "dynamic",
+          "selected": "boolean",
+          "stage": "string",
+          "task": "string",
+          "task_id": "dynamic",
+          "total_schemes": "dynamic",
+          "version": "dynamic"
+        },
+        "stages": [
+          "optimization_batch_selected"
+        ]
+      }
+    },
+    {
+      "dynamic_fields": [
+        "decision",
+        "evidence_count",
+        "reason",
+        "subtype",
+        "task_id",
+        "task_type",
+        "turn_id"
+      ],
+      "dynamic_source": "record",
+      "event_schemas": [
+        "progress"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/compressor/planning.py",
+        "function": "_emit_task_decision",
+        "line": 3319
+      },
+      "source": {
+        "dynamic_payload": true,
+        "fields": {
+          "evidence": "dynamic",
+          "stage": "string",
+          "task": "dynamic"
+        },
+        "stages": [
+          "task_decision"
+        ]
+      }
+    },
+    {
+      "event_schemas": [
+        "progress"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/compressor/planning.py",
+        "function": "_rewrite_task_reference",
+        "line": 3392
+      },
+      "source": {
+        "fields": {
+          "original": "dynamic",
+          "rewritten": "dynamic",
+          "stage": "string",
+          "task": "dynamic",
+          "task_id": "dynamic"
+        },
+        "stages": [
+          "task_rewritten"
+        ]
+      }
+    },
+    {
+      "producer_contract": "turbo_agent.agents.shared.callbacks._send_stream_token",
+      "site": {
+        "callee": "callback",
+        "file": "agents/shared/callbacks.py",
+        "function": "_send_stream_token",
+        "line": 55
+      },
+      "source": {
+        "fields": {
+          "stage": "string",
+          "token": "dynamic"
+        },
+        "stages": [
+          "llm_stream"
+        ]
+      }
+    },
+    {
+      "producer_contract": "turbo_agent.agents.shared.callbacks._send_stream_start",
+      "site": {
+        "callee": "callback",
+        "file": "agents/shared/callbacks.py",
+        "function": "_send_stream_start",
+        "line": 65
+      },
+      "source": {
+        "fields": {
+          "stage": "string"
+        },
+        "stages": [
+          "llm_stream_start"
+        ]
+      }
+    },
+    {
+      "producer_contract": "turbo_agent.agents.shared.callbacks._send_stream_end",
+      "site": {
+        "callee": "callback",
+        "file": "agents/shared/callbacks.py",
+        "function": "_send_stream_end",
+        "line": 75
+      },
+      "source": {
+        "fields": {
+          "stage": "string"
+        },
+        "stages": [
+          "llm_stream_end"
+        ]
+      }
+    },
+    {
+      "producer_contract": "turbo_agent.agents.shared.callbacks._send_thinking",
+      "site": {
+        "callee": "callback",
+        "file": "agents/shared/callbacks.py",
+        "function": "_send_thinking",
+        "line": 91
+      },
+      "source": {
+        "fields": {
+          "message": "dynamic",
+          "stage": "string",
+          "thinking_type": "dynamic"
+        },
+        "stages": [
+          "thinking"
+        ]
+      }
+    },
+    {
+      "producer_contract": "turbo_agent.agents.shared.callbacks._send_task_result",
+      "site": {
+        "callee": "callback",
+        "file": "agents/shared/callbacks.py",
+        "function": "_send_task_result",
+        "line": 141
+      },
+      "source": {
+        "payload_kind": "name"
+      }
+    },
+    {
+      "event_schemas": [
+        "optimization_scheme_complete"
+      ],
+      "site": {
+        "callee": "task_result_callback",
+        "file": "agents/shared/chat.py",
+        "function": "_execute_param_modification_versioned",
+        "line": 1132
+      },
+      "source": {
+        "fields": {
+          "result": "dynamic",
+          "scheme_index": "dynamic",
+          "stage": "string",
+          "task": "string",
+          "task_id": "dynamic",
+          "version": "dynamic"
+        },
+        "stages": [
+          "optimization_scheme_complete"
+        ]
+      }
+    },
+    {
+      "producer_contract": "turbo_agent.agents.state.push_agent_status",
+      "site": {
+        "callee": "callback",
+        "file": "agents/state.py",
+        "function": "push_agent_status",
+        "line": 360
+      },
+      "source": {
+        "payload_kind": "name"
+      }
+    },
+    {
+      "dynamic_fields": [
+        "analysis_type",
+        "artifact_id",
+        "message",
+        "monitor_id",
+        "progress",
+        "run_id",
+        "scheme_index",
+        "solve_status",
+        "stage",
+        "target_task",
+        "version",
+        "visualization_url",
+        "web_monitor_port",
+        "web_monitor_url"
+      ],
+      "dynamic_source": "event",
+      "producer_contract": "turbo_agent.engineering.compressor.cfd.step_support._report_progress",
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/cfd/step_support.py",
+        "function": "_report_progress",
+        "line": 344
+      },
+      "source": {
+        "dynamic_payload": true,
+        "fields": {
+          "message": "dynamic",
+          "progress": "dynamic",
+          "stage": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "solver_monitor_ready"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 1394
+      },
+      "source": {
+        "fields": {
+          "analysis_type": "string",
+          "message": "string",
+          "monitor_id": "dynamic",
+          "progress": "integer",
+          "run_id": "dynamic",
+          "version": "dynamic",
+          "web_monitor_port": "dynamic",
+          "web_monitor_url": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 981
+      },
+      "source": {
+        "event_names": [
+          "speed_start"
+        ],
+        "fields": {
+          "rpm": "dynamic",
+          "speed_fraction": "dynamic",
+          "speed_index": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 991
+      },
+      "source": {
+        "event_names": [
+          "speed_complete"
+        ],
+        "fields": {
+          "csv_file": "null",
+          "num_points": "integer",
+          "speed_fraction": "dynamic",
+          "speed_index": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 1331
+      },
+      "source": {
+        "event_names": [
+          "plan_ready"
+        ],
+        "fields": {
+          "execution_plan": "dynamic",
+          "max_case_budget": "dynamic",
+          "monitor_id": "dynamic",
+          "planned_speeds": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "dynamic_fields": [
+        "actual_points",
+        "back_pressure",
+        "cache_hit",
+        "cache_hits",
+        "cancelled_lines",
+        "completed_cases",
+        "completed_speeds",
+        "csv_file",
+        "direction",
+        "execution_plan",
+        "failed_lines",
+        "failed_points",
+        "max_case_budget",
+        "monitor_id",
+        "num_points",
+        "partial_lines",
+        "planned_speeds",
+        "point_attempts",
+        "pressure",
+        "reason",
+        "rpm",
+        "speed_fraction",
+        "speed_index",
+        "status",
+        "stop_mode",
+        "stop_reason",
+        "success",
+        "successful_lines",
+        "total_speeds"
+      ],
+      "dynamic_source": "characteristic_event_payload",
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "report_characteristic",
+        "line": 1363
+      },
+      "source": {
+        "dynamic_payload": true,
+        "fields": {
+          "event": "dynamic",
+          "monitor_id": "dynamic",
+          "scheme_index": "dynamic",
+          "stage": "string"
+        },
+        "stages": [
+          "characteristic_progress"
+        ]
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 1579
+      },
+      "source": {
+        "event_names": [
+          "completed"
+        ],
+        "fields": {
+          "actual_points": "dynamic",
+          "cache_hits": "dynamic",
+          "cancelled_lines": "dynamic",
+          "failed_lines": "dynamic",
+          "monitor_id": "dynamic",
+          "partial_lines": "dynamic",
+          "status": "dynamic",
+          "stop_mode": "dynamic",
+          "successful_lines": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "progress_callback",
+        "file": "engineering/compressor/characteristic/step_windows.py",
+        "function": "_report_point",
+        "line": 490
+      },
+      "source": {
+        "event_names": [
+          "point_complete"
+        ],
+        "fields": {
+          "actual_points": "dynamic",
+          "back_pressure": "dynamic",
+          "cache_hit": "dynamic",
+          "cache_hits": "dynamic",
+          "completed_cases": "dynamic",
+          "direction": "dynamic",
+          "max_case_budget": "dynamic",
+          "point_attempts": "dynamic",
+          "pressure": "dynamic",
+          "rpm": "dynamic",
+          "speed_fraction": "dynamic",
+          "speed_index": "dynamic",
+          "success": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "progress_callback",
+        "file": "engineering/compressor/characteristic/step_windows.py",
+        "function": "calculate_full_characteristic_line",
+        "line": 939
+      },
+      "source": {
+        "event_names": [
+          "stopped"
+        ],
+        "fields": {
+          "actual_points": "dynamic",
+          "cache_hits": "dynamic",
+          "completed_cases": "dynamic",
+          "completed_speeds": "dynamic",
+          "max_case_budget": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "progress_callback",
+        "file": "engineering/compressor/characteristic/step_windows.py",
+        "function": "calculate_full_characteristic_line",
+        "line": 974
+      },
+      "source": {
+        "event_names": [
+          "speed_start"
+        ],
+        "fields": {
+          "max_case_budget": "dynamic",
+          "rpm": "dynamic",
+          "speed_fraction": "dynamic",
+          "speed_index": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "progress_callback",
+        "file": "engineering/compressor/characteristic/step_windows.py",
+        "function": "calculate_full_characteristic_line",
+        "line": 1103
+      },
+      "source": {
+        "event_names": [
+          "speed_failed"
+        ],
+        "fields": {
+          "actual_points": "dynamic",
+          "cache_hits": "dynamic",
+          "completed_cases": "dynamic",
+          "max_case_budget": "dynamic",
+          "point_attempts": "dynamic",
+          "reason": "dynamic",
+          "rpm": "dynamic",
+          "speed_fraction": "dynamic",
+          "speed_index": "dynamic",
+          "stop_reason": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "progress_callback",
+        "file": "engineering/compressor/characteristic/step_windows.py",
+        "function": "calculate_full_characteristic_line",
+        "line": 1337
+      },
+      "source": {
+        "event_names": [
+          "speed_complete"
+        ],
+        "fields": {
+          "actual_points": "dynamic",
+          "cache_hits": "dynamic",
+          "completed_cases": "dynamic",
+          "csv_file": "dynamic",
+          "failed_points": "dynamic",
+          "max_case_budget": "dynamic",
+          "num_points": "dynamic",
+          "point_attempts": "dynamic",
+          "rpm": "dynamic",
+          "speed_fraction": "dynamic",
+          "speed_index": "dynamic",
+          "status": "dynamic",
+          "stop_reason": "string",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "progress_callback",
+        "file": "engineering/compressor/characteristic/step_windows.py",
+        "function": "calculate_full_characteristic_line",
+        "line": 1372
+      },
+      "source": {
+        "event_names": [
+          "stopped"
+        ],
+        "fields": {
+          "actual_points": "dynamic",
+          "cache_hits": "dynamic",
+          "completed_cases": "dynamic",
+          "completed_speeds": "dynamic",
+          "max_case_budget": "dynamic",
+          "total_speeds": "dynamic"
+        }
+      }
+    },
+    {
+      "dynamic_fields": [
+        "message",
+        "progress",
+        "stage"
+      ],
+      "dynamic_source": "event",
+      "producer_contract": "turbo_agent.engineering.compressor.design.service._report_progress",
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/design/service.py",
+        "function": "_report_progress",
+        "line": 97
+      },
+      "source": {
+        "dynamic_payload": true,
+        "fields": {}
+      }
+    },
+    {
+      "dynamic_fields": [
+        "current_scheme",
+        "message",
+        "progress",
+        "scheme_index",
+        "stage",
+        "total_schemes"
+      ],
+      "dynamic_source": "event",
+      "producer_contract": "turbo_agent.engineering.compressor.optimization.service._report",
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/optimization/service.py",
+        "function": "_report",
+        "line": 137
+      },
+      "source": {
+        "dynamic_payload": true,
+        "fields": {}
+      }
+    },
+    {
+      "dynamic_fields": [
+        "image_path",
+        "json_path",
+        "label",
+        "message",
+        "progress",
+        "stage"
+      ],
+      "dynamic_source": "event",
+      "producer_contract": "turbo_agent.engineering.compressor.visualization.service._report_visualization_progress",
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/visualization/service.py",
+        "function": "_report_visualization_progress",
+        "line": 95
+      },
+      "source": {
+        "dynamic_payload": true,
+        "fields": {}
+      }
+    },
+    {
+      "event_schemas": [
+        "progress"
+      ],
+      "site": {
+        "callee": "publish",
+        "file": "web/blueprints/chat.py",
+        "function": "chat",
+        "line": 462
+      },
+      "source": {
+        "event_types": [
+          "progress"
+        ],
+        "fields": {
+          "message": "string",
+          "progress": "integer",
+          "stage": "string",
+          "type": "string"
+        },
+        "stages": [
+          "init"
+        ]
+      }
+    },
+    {
+      "event_schemas": [
+        "complete"
+      ],
+      "site": {
+        "callee": "publish",
+        "file": "web/blueprints/chat.py",
+        "function": "chat",
+        "line": 593
+      },
+      "source": {
+        "event_types": [
+          "complete"
+        ],
+        "fields": {
+          "message": "dynamic",
+          "progress": "integer",
+          "stage": "string",
+          "type": "string"
+        },
+        "stages": [
+          "waiting_for_user"
+        ]
+      }
+    },
+    {
+      "event_schemas": [
+        "complete",
+        "error"
+      ],
+      "site": {
+        "callee": "publish",
+        "file": "web/blueprints/chat.py",
+        "function": "chat",
+        "line": 665
+      },
+      "source": {
+        "event_types": [
+          "complete",
+          "error"
+        ],
+        "fields": {
+          "message": "dynamic",
+          "progress": "integer",
+          "stage": "string",
+          "token_usage": "dynamic",
+          "type": "string"
+        },
+        "stages": [
+          "all_complete",
+          "error"
+        ]
+      }
+    },
+    {
+      "event_schemas": [
+        "error"
+      ],
+      "site": {
+        "callee": "publish",
+        "file": "web/blueprints/chat.py",
+        "function": "chat",
+        "line": 703
+      },
+      "source": {
+        "event_types": [
+          "error"
+        ],
+        "fields": {
+          "message": "string",
+          "progress": "integer",
+          "stage": "string",
+          "type": "string"
+        },
+        "stages": [
+          "error"
+        ]
+      }
+    }
+  ],
+  "transport_exemptions": [
+    {
+      "reason": "Injected engineering callback forwards a prevalidated producer payload into the adapter.",
+      "site": {
+        "callee": "forward_engineering_event",
+        "file": "web/services/callbacks.py",
+        "function": "callback",
+        "line": 186
+      },
+      "source": {
+        "payload_kind": "name"
+      }
+    },
+    {
+      "reason": "ExecutionContext progress sink forwards a handler-owned payload into the existing normalized progress adapter.",
+      "site": {
+        "callee": "forward_engineering_event",
+        "file": "web/services/progress.py",
+        "function": "emit",
+        "line": 25
+      },
+      "source": {
+        "payload_kind": "call"
+      }
+    },
+    {
+      "reason": "Progress adapter publishes its normalized message through the internal broker transport.",
+      "site": {
+        "callee": "publish",
+        "file": "web/services/progress.py",
+        "function": "forward_engineering_event",
+        "line": 359
+      },
+      "source": {
+        "payload_kind": "name"
+      }
+    }
+  ]
+}

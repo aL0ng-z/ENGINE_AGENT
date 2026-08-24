@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CFX 统一求解监控</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/cfd_monitor.css') }}">
+    <script src="{{ url_for('plotly_javascript') }}"></script>
+</head>
+<body>
+    <header class="header">
+        <div class="header-left">
+            <div class="header-icon" aria-hidden="true">∿</div>
+            <div>
+                <div class="header-title">CFX 统一求解监控</div>
+                <div class="header-subtitle">设计点 CFD 与动态特性工况</div>
+            </div>
+        </div>
+        <div class="header-right">
+            <div class="status-summary" id="statusSummary"></div>
+            <div class="status-badge waiting" id="statusBadge">
+                <div class="status-dot"></div>
+                <span id="statusText">等待工况</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="main-content">
+        <section class="dir-panel" id="dirPanel">
+            <div class="dir-bar">
+                <label class="dir-label" for="dirInput">目录</label>
+                <input class="dir-input" id="dirInput" type="text" autocomplete="off"
+                       placeholder="输入包含 .out 文件的受信任目录">
+                <button class="load-btn" id="loadDirBtn" type="button">加载</button>
+            </div>
+            <div class="dir-msg" id="dirMsg"></div>
+        </section>
+
+        <section class="control-bar">
+            <div class="control-group control-group-wide">
+                <label class="control-label" for="caseSelect">工况</label>
+                <select class="case-select" id="caseSelect">
+                    <option value="">等待求解器...</option>
+                </select>
+                <label class="follow-control" for="followActive">
+                    <input id="followActive" type="checkbox" checked>
+                    跟随活动工况
+                </label>
+            </div>
+            <div class="control-group">
+                <label class="control-label" for="metricSelect">指标</label>
+                <select class="metric-select" id="metricSelect">
+                    <option value="rms_res">RMS Residual</option>
+                    <option value="max_res">Max Residual</option>
+                    <option value="rate">Rate</option>
+                    <option value="performance">Performance</option>
+                </select>
+            </div>
+        </section>
+
+        <section class="info-bar" id="infoBar">
+            <div class="info-item">
+                <span class="label" id="iterLabel">迭代</span>
+                <span class="value" id="iterValue">--</span>
+            </div>
+            <div class="info-divider"></div>
+            <div class="info-item">
+                <span class="label">求解时长</span>
+                <span class="value" id="elapsedValue">--:--:--</span>
+            </div>
+            <div class="info-divider"></div>
+            <div class="info-item">
+                <span class="label" id="varCountLabel">方程</span>
+                <span class="value" id="varCount">--</span>
+            </div>
+            <div class="info-divider"></div>
+            <div class="info-item">
+                <span class="label" id="worstLabel">最差残差</span>
+                <span class="value" id="worstValue">--</span>
+            </div>
+            <div class="info-divider"></div>
+            <div class="info-item">
+                <span class="label" id="verdictLabel">判据</span>
+                <span class="value verdict unknown" id="verdictValue">未知</span>
+            </div>
+            <div class="info-divider"></div>
+            <div class="info-item">
+                <span class="label">快照刷新时间</span>
+                <span class="value" id="updateTime">--</span>
+            </div>
+        </section>
+
+        <div class="dashboard-grid">
+            <aside class="case-card">
+                <div class="card-heading">工况列表</div>
+                <div class="case-list" id="caseList">
+                    <div class="empty-note">尚无注册工况</div>
+                </div>
+            </aside>
+
+            <section class="plot-card">
+                <div class="plot-toolbar">
+                    <span id="equationControlsLabel">显示方程</span>
+                    <div class="equation-controls" id="equationControls"
+                         role="group" aria-labelledby="equationControlsLabel"></div>
+                    <span class="toolbar-note">图上支持 hover、缩放及 SVG/PNG 导出</span>
+                </div>
+                <div id="plot">
+                    <div class="waiting" id="waiting">
+                        <div class="waiting-icon"></div>
+                        <h2>等待完整残差迭代</h2>
+                        <p>工况会在 CFX 真正启动前动态出现。</p>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <footer class="footer">
+            本地 Plotly.js 2.27.0 · 残差增量读取 · CFX 原生性能监控
+        </footer>
+    </main>
+
+    <div id="cfd-monitor-config"
+         data-config="{{ monitor_config | tojson | forceescape }}"
+         hidden></div>
+    <script src="{{ url_for('static', filename='js/cfd_monitor.js') }}"></script>
+</body>
+</html>
