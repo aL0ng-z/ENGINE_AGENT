@@ -121,7 +121,7 @@ def test_overall_candidate_maps_to_bounded_component_targets():
         }
     )
     assert bridge["combustion_fixed_cfd"]["cores"] == 24
-    assert bridge["combustion_fixed_cfd"]["iterations"] == 50
+    assert bridge["combustion_fixed_cfd"]["iterations"] == 10
     assert bridge["combustion"]["air_mass_flow_kg_s"] == pytest.approx(0.88)
     assert bridge["combustion_fixed_cfd"]["air_mass_flow_kg_s"] == pytest.approx(0.176)
     flow_contract = bridge["combustion_flow_contract"]
@@ -887,7 +887,7 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
     calls: list[tuple[str, str, dict[str, object]]] = []
     presentation_events: list[dict[str, object]] = []
     agent_events: list[dict[str, object]] = []
-    run_ids = iter(f"r_{index:016x}" for index in range(1, 32))
+    run_ids = iter(f"r_{index:016x}" for index in range(1, 80))
     best = _accepted_overall_best_design()
     best["component_interfaces"] = {
         "compressor": {
@@ -1005,6 +1005,61 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
                     "expansion_ratio": 2.073,
                     "efficiency": 0.874,
                 },
+            }
+        if tool == "characteristic_line_tool":
+            return {
+                "run_id": run_id,
+                "characteristic_executed": True,
+                "results_usable": True,
+                "source_map": "CompMap_WP100",
+                "rotation_speed_rpm": 61000.0,
+                "characteristic_points": [
+                    {
+                        "point_index": index,
+                        "corrected_mass_flow_kg_s": 1.9 + index / 100.0,
+                        "pressure_ratio": 3.0 + index / 10.0,
+                        "isentropic_efficiency": 0.75,
+                    }
+                    for index in range(1, 23)
+                ],
+                "image_path": "/api/artifacts/a_compressor_characteristic",
+            }
+        if tool == "turbine_characteristic_line_tool":
+            return {
+                "run_id": run_id,
+                "characteristic_executed": True,
+                "results_usable": True,
+                "source_map": "TurbMap_WP100",
+                "rotation_speed_rpm": 61000.0,
+                "characteristic_points": [
+                    {
+                        "point_index": index,
+                        "corrected_mass_flow_kg_s": 0.7 + index / 100.0,
+                        "expansion_ratio": 1.0 + index / 10.0,
+                        "isentropic_efficiency": 0.84,
+                    }
+                    for index in range(1, 23)
+                ],
+                "image_path": "/api/artifacts/a_turbine_characteristic",
+            }
+        if tool == "overall_weak_coupling_tool":
+            return {
+                "run_id": run_id,
+                "weak_coupling_executed": True,
+                "results_usable": True,
+                "condition": {
+                    "altitude_m": 10000.0,
+                    "mach": 0.8,
+                    "shaft_speed_rpm": 61000.0,
+                },
+                "compressor_inlet_mass_flow_kg_s": 0.8811054,
+                "performance": {
+                    "ExpanRatio_Turb": 2.12852,
+                    "Actual_Thrust": 414.5061,
+                    "SFC": 0.1358735,
+                    "Thrust_Specific": 470.4387,
+                },
+                "error_total": 1.04e-5,
             }
         if tool == "combustion_simulation_tool":
             return {
@@ -1197,6 +1252,72 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
     assert "## 5. 总体到部件的设计需求与仿真边界" in report
     assert "## 9. 整机三维装配与汇总产物" in report
     assert "parameter_66" in report
+
+    calls.clear()
+    characteristic_state = {
+        "component_id": "performance",
+        "execution_id": "agent_integrated_characteristic_contract",
+        "task_results": {},
+    }
+    characteristic_result = component_expert._run_whole_engine_pipeline(
+        {
+            "altitude_m": 10000.0,
+            "mach": 0.8,
+            "fuel_type": "RP3",
+            "target_thrust_n": 425.982,
+            "compressor_inlet_actual_mass_flow_kg_s": 0.88,
+        },
+        {},
+        characteristic_state,
+        request_text=(
+            "Run an end-to-end whole engine design for compressor, combustor and turbine, "
+            "calculate the 100% characteristic map, then weak coupling, final whole-engine "
+            "visualization and report, using 30 cores and 10 iterations."
+        ),
+    )
+    characteristic_tools = [tool for _component, tool, _payload in calls]
+    assert characteristic_tools.index("cfd_simulation_tool") < characteristic_tools.index(
+        "characteristic_line_tool"
+    )
+    assert characteristic_tools.index(
+        "turbine_simulation_tool"
+    ) < characteristic_tools.index(
+        "turbine_characteristic_line_tool"
+    ) < characteristic_tools.index(
+        "overall_weak_coupling_tool"
+    ) < characteristic_tools.index("overall_visualization_tool")
+    characteristic_payload = next(
+        payload for _, tool, payload in calls if tool == "characteristic_line_tool"
+    )
+    turbine_characteristic_payload = next(
+        payload
+        for _, tool, payload in calls
+        if tool == "turbine_characteristic_line_tool"
+    )
+    assert characteristic_payload["reference_map_only"] is True
+    assert turbine_characteristic_payload["reference_map_only"] is True
+    assert characteristic_result["characteristic_executed"] is True
+    assert characteristic_result["weak_coupling_executed"] is True
+    assert characteristic_result["pipeline_status"] == "success"
+    assert len(
+        characteristic_result["characteristic_results"]["compressor"][
+            "characteristic_points"
+        ]
+    ) == 22
+    assert len(
+        characteristic_result["characteristic_results"]["turbine"][
+            "characteristic_points"
+        ]
+    ) == 22
+    assert characteristic_result["weak_coupling"]["performance"][
+        "Actual_Thrust"
+    ] == pytest.approx(414.5061)
+    assert characteristic_state["component_workspaces"]["compressor"][
+        "characteristic_plot_path"
+    ] == "/api/artifacts/a_compressor_characteristic"
+    assert characteristic_state["component_workspaces"]["turbine"][
+        "characteristic_plot_path"
+    ] == "/api/artifacts/a_turbine_characteristic"
 
     calls.clear()
     structural_result = component_expert.component_expert_node(
@@ -3133,6 +3254,7 @@ def test_explicit_whole_engine_workflow_bypasses_llm_and_preserves_controls(
         "optimization_generations": 100,
         "structural_enabled": False,
         "characteristic_enabled": False,
+        "weak_coupling_enabled": False,
     }
     plan_message = component_expert._overall_plan_message(
         "integrated", question, {}, "zh"

@@ -1204,7 +1204,9 @@ function connectProgressStream(turnId = null) {
                         ['image_artifact_id', 'artifact_id'],
                         ['image_url', 'image_path']
                     );
-                    const simulationTaskImage = ['simulate', 'structural'].includes(data.task);
+                    const isCharacteristic = String(data.subtype || '').toLowerCase() === 'characteristic';
+                    const simulationTaskImage = ['simulate', 'structural'].includes(data.task)
+                        && !isCharacteristic;
                     if (taskImageUrl && !simulationTaskImage) {
                         const isVisualization = data.task === 'visualize';
                         const isOptimization = data.task === 'optimize';
@@ -1213,7 +1215,9 @@ function connectProgressStream(turnId = null) {
                             label: taskLabel,
                             type: isVisualization
                                 ? 'visualization'
-                                : (isOptimization ? 'optimization' : data.task),
+                                : (isOptimization
+                                    ? 'optimization'
+                                    : (isCharacteristic ? 'characteristic' : data.task)),
                             jsonPath: artifactUrlFromPayload(
                                 data,
                                 ['json_artifact_id'],
@@ -1225,7 +1229,7 @@ function connectProgressStream(turnId = null) {
                             rememberLiveComponentGalleryItem(
                                 data.component_id,
                                 taskImageItem,
-                                {replace: !isVisualization && !isOptimization}
+                                {replace: !isVisualization && !isOptimization && !isCharacteristic}
                             );
                         }
                         const hasMultipleVisualizationImages = isVisualization &&
@@ -1256,7 +1260,9 @@ function connectProgressStream(turnId = null) {
                                 [taskImageItem],
                                 isVisualization
                                     ? 'visualization'
-                                    : (isOptimization ? 'optimization' : data.task)
+                                    : (isOptimization
+                                        ? 'optimization'
+                                        : (isCharacteristic ? 'characteristic' : data.task))
                             );
                         }
                     }

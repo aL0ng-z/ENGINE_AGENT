@@ -62,7 +62,8 @@
     "web_monitor_url": [
       "string",
       "null"
-    ]
+    ],
+    "workspace_update": "object"
   },
   "contract": "engine-agent-0.2-web-sse-events",
   "event_schemas": [
@@ -707,7 +708,8 @@
         "stage",
         "task",
         "task_index",
-        "total_tasks"
+        "total_tasks",
+        "workspace_update"
       ],
       "schema": "task_result",
       "stage": "task_result"
@@ -832,6 +834,7 @@
       "allows_dynamic_fields": true,
       "callable": "engine_agent.engineering.compressor.cfd.step_support._report_progress",
       "dynamic_fields": [
+        "actual_points",
         "analysis_type",
         "artifact_id",
         "component_id",
@@ -843,6 +846,7 @@
         "scheme_index",
         "solve_status",
         "source_run_id",
+        "speed_fraction",
         "target_task",
         "type",
         "version",

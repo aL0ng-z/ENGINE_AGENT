@@ -79,6 +79,7 @@ _ACTION_TASK_CONTRACT = {
     "visualize": ("visualize", None),
     "simulate": ("simulate", "cfd"),
     "characteristic": ("simulate", "characteristic"),
+    "weak_coupling": ("simulate", "weak_coupling"),
     "structural": ("simulate", "structural"),
     "postprocess": ("simulate", "postprocess"),
     "integrated": ("simulate", "integrated"),
@@ -126,6 +127,7 @@ _ACTION_LABELS = {
         "stop": ("停止总体运行", "stop overall run"),
         "optimize": ("总体优化能力检查", "overall optimization capability check"),
         "simulate": ("总体仿真能力检查", "overall simulation capability check"),
+        "weak_coupling": ("总体 0D 弱耦合", "whole-engine 0-D weak coupling"),
         "chat": ("总体知识问答", "overall-engine question"),
     },
     "compressor": {
@@ -133,6 +135,7 @@ _ACTION_LABELS = {
         "evaluate": ("代理模型性能评估", "surrogate performance evaluation"),
         "visualize": ("完整离心压气机几何可视化", "complete compressor visualization"),
         "simulate": ("NUMECA/CFX设计点仿真与后处理", "NUMECA/CFX design-point simulation and post-processing"),
+        "characteristic": ("100%转速特性计算", "100% speed characteristic calculation"),
         "structural": ("结构强度校核", "structural check"),
     },
     "turbine": {
@@ -437,6 +440,7 @@ _WHOLE_ENGINE_STAGE_ORDER = (
     "compressor.optimized_evaluation",
     "compressor.visualization",
     "compressor.cfd",
+    "compressor.characteristic",
     "compressor.structural",
     "combustion.design",
     "combustion.visualization",
@@ -447,7 +451,9 @@ _WHOLE_ENGINE_STAGE_ORDER = (
     "turbine.optimized_evaluation",
     "turbine.visualization",
     "turbine.pipeline",
+    "turbine.characteristic",
     "turbine.structural",
+    "overall.weak_coupling",
     "overall.visualization",
     "overall.summary",
 )
@@ -460,6 +466,7 @@ _WHOLE_ENGINE_STAGE_ACTIONS = {
     "compressor.optimized_evaluation": "evaluate",
     "compressor.visualization": "visualize",
     "compressor.cfd": "simulate",
+    "compressor.characteristic": "characteristic",
     "compressor.structural": "structural",
     "combustion.design": "design",
     "combustion.visualization": "visualize",
@@ -470,7 +477,9 @@ _WHOLE_ENGINE_STAGE_ACTIONS = {
     "turbine.optimized_evaluation": "evaluate",
     "turbine.visualization": "visualize",
     "turbine.pipeline": "simulate",
+    "turbine.characteristic": "characteristic",
     "turbine.structural": "structural",
+    "overall.weak_coupling": "weak_coupling",
     "overall.visualization": "visualize",
     "overall.summary": "report",
 }
@@ -1594,7 +1603,13 @@ def _whole_engine_execution_options(text: str) -> dict[str, Any]:
         normalized,
         r"结构(?:强度)?|强度|structural|strength",
     )
-    characteristic_enabled = bool(
+    weak_coupling_enabled = bool(
+        re.search(r"弱耦合|weak[ -]?coupling", normalized, re.IGNORECASE)
+    ) and not _negates(
+        normalized,
+        r"弱耦合|weak[ -]?coupling",
+    )
+    characteristic_enabled = weak_coupling_enabled or bool(
         re.search(r"特性线|特性图|characteristic(?: line| map)?", normalized)
     ) and not _negates(
         normalized,
@@ -1611,6 +1626,7 @@ def _whole_engine_execution_options(text: str) -> dict[str, Any]:
         "optimization_generations": _requested_optimization_generations(text),
         "structural_enabled": structural_enabled,
         "characteristic_enabled": characteristic_enabled,
+        "weak_coupling_enabled": weak_coupling_enabled,
     }
 
 
@@ -2365,7 +2381,7 @@ def _combustion_simulation_conditions(
         for key in _COMBUSTION_FIXED_CONDITION_DEFAULTS:
             if confirmed.get(key) is not None:
                 conditions[key] = float(confirmed[key])
-    default_iterations = int(conditions.get("iterations") or 50)
+    default_iterations = int(conditions.get("iterations") or 10)
     default_cores = int(conditions.get("cores") or 24)
     confirmed_controls = component_state.get("confirmed_simulation_controls")
     controls = confirmed_controls if isinstance(confirmed_controls, Mapping) else {}
@@ -2667,6 +2683,28 @@ def _overall_plan_message(
         turbine_structural_zh = (
             "、转子结构强度校核" if options["structural_enabled"] else ""
         )
+        compressor_characteristic_en = (
+            ", then calculate the 100% speed characteristic"
+            if options["characteristic_enabled"]
+            else ""
+        )
+        turbine_characteristic_en = compressor_characteristic_en
+        compressor_characteristic_zh = (
+            "、100%转速特性计算" if options["characteristic_enabled"] else ""
+        )
+        turbine_characteristic_zh = compressor_characteristic_zh
+        weak_coupling_en = (
+            "5. **Overall agent:** run the 0-D weak-coupling match → "
+            if options["weak_coupling_enabled"]
+            else ""
+        )
+        weak_coupling_zh = (
+            "⑤ **总体智能体：**执行 0D 弱耦合匹配 → "
+            if options["weak_coupling_enabled"]
+            else ""
+        )
+        final_assembly_en = "6" if options["weak_coupling_enabled"] else "5"
+        final_assembly_zh = "⑥" if options["weak_coupling_enabled"] else "⑤"
         if is_en:
             exclusions = ", ".join(exclusions_en) or "none"
             optimization_note = (
@@ -2682,13 +2720,14 @@ def _overall_plan_message(
                 f"1. **Overall agent:** generate and rank {overall_count} schemes → "
                 f"2. **Compressor agent:** generate {component_count} schemes, select the best, "
                 "build geometry, run the design point and postprocess"
-                f"{compressor_structural_en} → "
+                f"{compressor_characteristic_en}{compressor_structural_en} → "
                 f"3. **Combustor agent:** generate {component_count} schemes, select the best, "
                 "build geometry, run the design point and postprocess → "
                 f"4. **Turbine agent:** generate {component_count} aerodynamic schemes, evaluate "
                 "their surrogate performance, select the best, build geometry, run the design "
-                f"point and postprocess{turbine_structural_en} → "
-                "5. **Overall agent:** assemble whole-engine geometry and summarize targets, "
+                f"point and postprocess{turbine_characteristic_en}{turbine_structural_en} → "
+                f"{weak_coupling_en}"
+                f"{final_assembly_en}. **Overall agent:** assemble whole-engine geometry and summarize targets, "
                 "parameters and actual performance\n\n"
                 f"> Solver controls: {controls}{optimization_note}; excluded: {exclusions}."
             )
@@ -2704,12 +2743,13 @@ def _overall_plan_message(
             "📋 **总师任务规划** — 整机流程\n\n"
             f"① **总体智能体：**生成并排序 {overall_count} 个总体方案 → "
             f"② **压气机智能体：**生成 {component_count} 个方案、选择最优、几何造型、"
-            f"设计点仿真与后处理{compressor_structural_zh} → "
+            f"设计点仿真与后处理{compressor_characteristic_zh}{compressor_structural_zh} → "
             f"③ **燃烧室智能体：**生成 {component_count} 个方案、选择最优、几何造型、"
             "设计点仿真与后处理 → "
             f"④ **涡轮智能体：**生成 {component_count} 个气动方案、代理模型性能评估、"
-            f"选择最优、几何造型、设计点仿真与后处理{turbine_structural_zh} → "
-            "⑤ **总体智能体：**装配整机几何并汇总各部件目标、参数和实际性能\n\n"
+            f"选择最优、几何造型、设计点仿真与后处理{turbine_characteristic_zh}{turbine_structural_zh} → "
+            f"{weak_coupling_zh}"
+            f"{final_assembly_zh} **总体智能体：**装配整机几何并汇总各部件目标、参数和实际性能\n\n"
             f"> 求解设置：{controls}{optimization_note}；跳过：{exclusions}。"
         )
     if action == "visualize":
@@ -2857,13 +2897,13 @@ def _announce_component_plan(
             (
                 "Use the fixed design point with "
                 f"{_requested_solver_cores(text, default=24)} cores and at most "
-                f"{_requested_solver_iterations(text, default=50)} iterations"
+                f"{_requested_solver_iterations(text, default=10)} iterations"
             )
             if language == "en"
             else (
                 "仿真采用固定设计点，"
                 f"{_requested_solver_cores(text, default=24)}核、"
-                f"最多{_requested_solver_iterations(text, default=50)}轮"
+                f"最多{_requested_solver_iterations(text, default=10)}轮"
             )
         )
 
@@ -3023,6 +3063,10 @@ def _pipeline_stage_workspace_update(
             child_state["last_design_run_id"] = run_id
         if action == "simulate":
             child_state["simulation_run_id"] = run_id
+        elif action == "characteristic":
+            child_state["characteristic_run_id"] = run_id
+        elif action == "weak_coupling":
+            child_state["weak_coupling_run_id"] = run_id
         elif action == "structural":
             child_state["structural_run_id"] = run_id
         elif action == "optimize":
@@ -3230,6 +3274,20 @@ def _pipeline_stage_workspace_update(
                 provenance["geometry_id"] = child_state.get("geometry_id")
             child_state["geometry_provenance"] = provenance
             workspace["geometry_provenance"] = deepcopy(provenance)
+    if action == "characteristic":
+        characteristic_plot = (
+            result.get("visualization_path")
+            or result.get("image_path")
+            or result.get("multi_speed_plot")
+        )
+        if characteristic_plot:
+            child_state["characteristic_plot_path"] = characteristic_plot
+            workspace["characteristic_plot_path"] = characteristic_plot
+        child_state["characteristic_result"] = deepcopy(dict(result))
+        workspace["characteristic_result"] = deepcopy(dict(result))
+    if action == "weak_coupling":
+        child_state["weak_coupling_result"] = deepcopy(dict(result))
+        workspace["weak_coupling_result"] = deepcopy(dict(result))
     if action == "structural":
         structural_result = {
             key: deepcopy(result[key])
@@ -3290,6 +3348,31 @@ def _pipeline_stage_summary(
             lines.append(f"- [打开/下载完整设计报告]({report_path})")
         if result.get("run_id"):
             lines.append(f"- 汇总运行编号：`{result['run_id']}`")
+        return "\n".join(lines)
+    if stage == "overall.weak_coupling":
+        if result.get("error"):
+            return f"总体 0D 弱耦合失败：{result['error']}"
+        performance = result.get("performance")
+        performance = performance if isinstance(performance, Mapping) else {}
+        condition = result.get("condition")
+        condition = condition if isinstance(condition, Mapping) else {}
+        lines = [
+            "总体 0D 弱耦合计算完成。",
+            "",
+            "| 工况/性能 | 数值 |",
+            "|---|---:|",
+            f"| 飞行高度 | {_display_number(condition.get('altitude_m'))} m |",
+            f"| 马赫数 | {_display_number(condition.get('mach'))} |",
+            f"| 轴转速 | {_display_number(condition.get('shaft_speed_rpm'))} rpm |",
+            f"| 压气机进口实际流量 | {_display_number(result.get('compressor_inlet_mass_flow_kg_s'))} kg/s |",
+            f"| 涡轮膨胀比 | {_display_number(performance.get('ExpanRatio_Turb'))} |",
+            f"| 实际推力 | {_display_number(performance.get('Actual_Thrust'))} N |",
+            f"| SFC | {_display_number(performance.get('SFC'))} kg/(h·N) |",
+            f"| 单位流量推力 | {_display_number(performance.get('Thrust_Specific'))} N·s/kg |",
+            f"| 平衡残差 | {_display_number(result.get('error_total'))} |",
+        ]
+        if result.get("run_id"):
+            lines.append(f"\n- 弱耦合运行编号：`{result['run_id']}`")
         return "\n".join(lines)
     return _summary_message(component, action, result)
 
@@ -3698,10 +3781,14 @@ def _run_whole_engine_pipeline(
     requested_iterations = options["requested_iterations"]
     structural_enabled = bool(options["structural_enabled"])
     optimization_enabled = bool(options["optimization_enabled"])
+    characteristic_enabled = bool(options["characteristic_enabled"])
+    weak_coupling_enabled = bool(options["weak_coupling_enabled"])
     stage_order = [
         stage
         for stage in _WHOLE_ENGINE_STAGE_ORDER
         if (structural_enabled or not stage.endswith(".structural"))
+        and (characteristic_enabled or not stage.endswith(".characteristic"))
+        and (weak_coupling_enabled or stage != "overall.weak_coupling")
         and (
             optimization_enabled
             or stage
@@ -3735,6 +3822,7 @@ def _run_whole_engine_pipeline(
         "target": dict(target),
         "stages": {},
         "characteristic_executed": False,
+        "weak_coupling_executed": False,
         "solver_policy": {
             "overall_candidate_count": options["overall_candidate_count"],
             "component_candidate_count": options["component_candidate_count"],
@@ -3762,7 +3850,10 @@ def _run_whole_engine_pipeline(
                 "turbine_algorithm": "pso",
             },
             "structural_enabled": structural_enabled,
-            "characteristic_requested": bool(options["characteristic_enabled"]),
+            "characteristic_requested": characteristic_enabled,
+            "characteristic_speed_fraction": 1.0,
+            "characteristic_source": "precomputed_cfd_characteristic_map",
+            "weak_coupling_requested": weak_coupling_enabled,
             "commercial_solver_license_precheck": False,
             "real_characteristic_line": False,
         },
@@ -3888,6 +3979,7 @@ def _run_whole_engine_pipeline(
     compressor_design_version = 1
     compressor_optimization: dict[str, Any] = {}
     compressor_optimized_evaluation: dict[str, Any] = {}
+    compressor_characteristic: dict[str, Any] = {}
     if selected_compressor is None or compressor_design.get("error"):
         reason = compressor_design.get("error") or "压气机设计未返回 22 维方案。"
         compressor_evaluation = _skipped_pipeline_stage(
@@ -3936,6 +4028,16 @@ def _run_whole_engine_pipeline(
             tool="cfd_simulation_tool",
             reason=reason,
         )
+        if characteristic_enabled:
+            compressor_characteristic = _skipped_pipeline_stage(
+                state,
+                component_state,
+                pipeline,
+                stage="compressor.characteristic",
+                component="compressor",
+                tool="characteristic_line_tool",
+                reason=reason,
+            )
         if structural_enabled:
             _skipped_pipeline_stage(
                 state,
@@ -4199,6 +4301,35 @@ def _run_whole_engine_pipeline(
                     "web_port": 5001,
                 },
             )
+            if characteristic_enabled:
+                if _stage_status(compressor_cfd) != "failed":
+                    compressor_characteristic = _pipeline_call(
+                        state,
+                        component_state,
+                        pipeline,
+                        stage="compressor.characteristic",
+                        component="compressor",
+                        tool="characteristic_line_tool",
+                        payload={
+                            "scheme_index": 1,
+                            "task_id": design_task_id,
+                            "version": compressor_design_version,
+                            "speed_fractions": [1.0],
+                            "design_speed_rpm": 61000.0,
+                            "generate_plots": True,
+                            "reference_map_only": True,
+                        },
+                    )
+                else:
+                    compressor_characteristic = _skipped_pipeline_stage(
+                        state,
+                        component_state,
+                        pipeline,
+                        stage="compressor.characteristic",
+                        component="compressor",
+                        tool="characteristic_line_tool",
+                        reason="压气机设计点 CFD 未形成可用结果。",
+                    )
             if structural_enabled:
                 _pipeline_call(
                     state,
@@ -4229,6 +4360,16 @@ def _run_whole_engine_pipeline(
                 tool="cfd_simulation_tool",
                 reason=f"压气机版本化设计解析失败：{exc}",
             )
+            if characteristic_enabled:
+                compressor_characteristic = _skipped_pipeline_stage(
+                    state,
+                    component_state,
+                    pipeline,
+                    stage="compressor.characteristic",
+                    component="compressor",
+                    tool="characteristic_line_tool",
+                    reason=f"压气机版本化设计解析失败：{exc}",
+                )
             if structural_enabled:
                 _skipped_pipeline_stage(
                     state,
@@ -4278,7 +4419,7 @@ def _run_whole_engine_pipeline(
                 "cores": requested_cores
                 or int(bridge["combustion_fixed_cfd"].get("cores") or 24),
                 "iterations": requested_iterations
-                or int(bridge["combustion_fixed_cfd"].get("iterations") or 50),
+                or int(bridge["combustion_fixed_cfd"].get("iterations") or 10),
             },
         )
     else:
@@ -4320,6 +4461,7 @@ def _run_whole_engine_pipeline(
     turbine_params = turbine_design.get("params_66d")
     turbine_optimization: dict[str, Any] = {}
     turbine_optimized_evaluation: dict[str, Any] = {}
+    turbine_characteristic: dict[str, Any] = {}
     if isinstance(turbine_params, list) and len(turbine_params) == 66:
         turbine_evaluation = _pipeline_call(
             state,
@@ -4556,6 +4698,37 @@ def _run_whole_engine_pipeline(
         },
     )
     turbine_run_id = turbine_pipeline.get("run_id")
+    if characteristic_enabled:
+        if _stage_status(turbine_pipeline) != "failed":
+            turbine_characteristic = _pipeline_call(
+                state,
+                component_state,
+                pipeline,
+                stage="turbine.characteristic",
+                component="turbine",
+                tool="turbine_characteristic_line_tool",
+                payload={
+                    **turbine_target,
+                    "params_66d": turbine_params
+                    if isinstance(turbine_params, list) and len(turbine_params) == 66
+                    else None,
+                    "cores": requested_cores or 1,
+                    "maximum_iterations": requested_iterations or 605,
+                    "rotation_speed_rpm": 61000.0,
+                    "reference_map_only": True,
+                },
+            )
+        else:
+            turbine_characteristic = _skipped_pipeline_stage(
+                state,
+                component_state,
+                pipeline,
+                stage="turbine.characteristic",
+                component="turbine",
+                tool="turbine_characteristic_line_tool",
+                reason=turbine_pipeline.get("error")
+                or "涡轮设计点 CFD 未形成可用结果。",
+            )
     if (
         structural_enabled
         and isinstance(turbine_run_id, str)
@@ -4580,6 +4753,56 @@ def _run_whole_engine_pipeline(
             tool="turbine_structural_simulation_tool",
             reason=turbine_pipeline.get("error") or "涡轮 CFD 未形成可用于结构求解的结果。",
         )
+
+    weak_coupling: dict[str, Any] = {}
+    if weak_coupling_enabled:
+        characteristic_ready = all(
+            bool(result.get("characteristic_executed"))
+            and _stage_status(result) == "success"
+            for result in (compressor_characteristic, turbine_characteristic)
+        )
+        if characteristic_ready:
+            weak_coupling = _pipeline_call(
+                state,
+                component_state,
+                pipeline,
+                stage="overall.weak_coupling",
+                component="performance",
+                tool="overall_weak_coupling_tool",
+                payload={
+                    "overall_run_id": overall["run_id"],
+                    "candidate_id": int(best.get("candidate_id") or 1),
+                    "altitude_m": float(target["altitude_m"]),
+                    "mach": float(target["mach"]),
+                    "shaft_speed_rpm": float(
+                        turbine_boundaries.get("rotation_speed_rpm") or 61000.0
+                    ),
+                    "control_steps": 5,
+                },
+            )
+        else:
+            weak_coupling = _skipped_pipeline_stage(
+                state,
+                component_state,
+                pipeline,
+                stage="overall.weak_coupling",
+                component="performance",
+                tool="overall_weak_coupling_tool",
+                reason="压气机或涡轮 100% 转速特性阶段未形成可用结果。",
+            )
+        pipeline["weak_coupling_executed"] = bool(
+            weak_coupling.get("weak_coupling_executed")
+            and _stage_status(weak_coupling) == "success"
+        )
+
+    pipeline["characteristic_executed"] = bool(
+        characteristic_enabled
+        and all(
+            bool(result.get("characteristic_executed"))
+            and _stage_status(result) == "success"
+            for result in (compressor_characteristic, turbine_characteristic)
+        )
+    )
 
     geometry_results = {
         "compressor": compressor_visualization,
@@ -4650,6 +4873,12 @@ def _run_whole_engine_pipeline(
         for component in ("compressor", "turbine", "combustion")
     }
     pipeline_status = _whole_pipeline_status(component_statuses)
+    if (
+        weak_coupling_enabled
+        and not pipeline["weak_coupling_executed"]
+        and pipeline_status == "success"
+    ):
+        pipeline_status = "partial"
     component_runs = {
         component: _pipeline_component_runs(pipeline, component)
         for component in ("compressor", "turbine", "combustion")
@@ -4672,6 +4901,9 @@ def _run_whole_engine_pipeline(
     )
     component_performance = {
         "overall": dict(best.get("performance") or {}),
+        "overall_weak_coupling": deepcopy(
+            weak_coupling.get("performance") or {}
+        ),
         "compressor": compressor_performance,
         "turbine": turbine_performance,
         "combustion": _result_performance(combustion_cfd),
@@ -4780,6 +5012,7 @@ def _run_whole_engine_pipeline(
             compressor_optimized_evaluation,
             compressor_visualization,
             compressor_cfd,
+            compressor_characteristic,
         ),
         "combustion": _report_artifact_links(
             combustion_design,
@@ -4793,9 +5026,11 @@ def _run_whole_engine_pipeline(
             turbine_optimized_evaluation,
             turbine_visualization,
             turbine_pipeline,
+            turbine_characteristic,
         ),
         "overall": _report_artifact_links(
             overall,
+            weak_coupling,
             overall_visualization,
         ),
     }
@@ -4814,7 +5049,13 @@ def _run_whole_engine_pipeline(
         "component_evaluations": component_evaluations,
         "component_artifacts": component_artifacts,
         "solver_policy": dict(pipeline["solver_policy"]),
-        "characteristic_executed": False,
+        "characteristic_executed": pipeline["characteristic_executed"],
+        "characteristic_results": {
+            "compressor": deepcopy(compressor_characteristic),
+            "turbine": deepcopy(turbine_characteristic),
+        },
+        "weak_coupling_executed": pipeline["weak_coupling_executed"],
+        "weak_coupling": deepcopy(weak_coupling),
     }
     summary_result = _pipeline_call(
         state,
@@ -4834,6 +5075,8 @@ def _run_whole_engine_pipeline(
             "summary_run_id": summary_result.get("run_id"),
             "summary_path": summary_result.get("summary_path"),
             "design_report_path": summary_result.get("design_report_path"),
+            "characteristic_results": summary_payload["characteristic_results"],
+            "weak_coupling": deepcopy(weak_coupling),
         }
     )
     _checkpoint_pipeline(state, component_state, pipeline)
@@ -4865,7 +5108,10 @@ def _run_whole_engine_pipeline(
         ),
         "results_usable": pipeline_status != "failed",
         "publish_partial": pipeline_status == "partial",
-        "characteristic_executed": False,
+        "characteristic_executed": pipeline["characteristic_executed"],
+        "characteristic_results": summary_payload["characteristic_results"],
+        "weak_coupling_executed": pipeline["weak_coupling_executed"],
+        "weak_coupling": deepcopy(weak_coupling),
         "solver_policy": dict(pipeline["solver_policy"]),
     }
     if pipeline_status == "failed":
@@ -7096,6 +7342,57 @@ def _compressor_structural_summary(result: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _characteristic_summary_message(
+    component: str, result: Mapping[str, Any]
+) -> str:
+    name = "压气机" if component == "compressor" else "涡轮"
+    points = result.get("characteristic_points")
+    points = points if isinstance(points, list) else []
+    lines = [
+        f"{name} 100% 转速特性计算完成。",
+        f"- 转速：{_display_number(result.get('rotation_speed_rpm') or 61000.0)} rpm",
+        f"- 有效工况点：{len(points)} 个",
+        f"- 数据来源：WP100 既有 CFD 特性数据（`{result.get('source_map') or 'WP100'}`）",
+    ]
+    if component == "compressor":
+        lines.extend(
+            [
+                "",
+                "| 工况点 | 修正流量 (kg/s) | 总压比 | 等熵效率 |",
+                "|---:|---:|---:|---:|",
+            ]
+        )
+        for point in points:
+            if not isinstance(point, Mapping):
+                continue
+            lines.append(
+                f"| {int(point.get('point_index') or 0)} | "
+                f"{_display_number(point.get('corrected_mass_flow_kg_s'), precision=8)} | "
+                f"{_display_number(point.get('pressure_ratio'), precision=8)} | "
+                f"{_display_percent_fraction(point.get('isentropic_efficiency'))} |"
+            )
+    else:
+        lines.extend(
+            [
+                "",
+                "| 工况点 | 修正流量 (kg/s) | 总压膨胀比 | 等熵效率 |",
+                "|---:|---:|---:|---:|",
+            ]
+        )
+        for point in points:
+            if not isinstance(point, Mapping):
+                continue
+            lines.append(
+                f"| {int(point.get('point_index') or 0)} | "
+                f"{_display_number(point.get('corrected_mass_flow_kg_s'), precision=8)} | "
+                f"{_display_number(point.get('expansion_ratio'), precision=8)} | "
+                f"{_display_percent_fraction(point.get('isentropic_efficiency'))} |"
+            )
+    if result.get("run_id"):
+        lines.append(f"\n- 特性计算运行编号：`{result['run_id']}`")
+    return "\n".join(lines)
+
+
 def _compressor_summary_message(
     action: str, result: Mapping[str, Any]
 ) -> str | None:
@@ -7109,6 +7406,8 @@ def _compressor_summary_message(
         return _compressor_visualization_summary(result)
     if action == "simulate":
         return _compressor_simulation_summary(result)
+    if action == "characteristic":
+        return _characteristic_summary_message("compressor", result)
     if action == "structural":
         return _compressor_structural_summary(result)
     return None
@@ -7433,6 +7732,8 @@ def _turbine_summary_message(action: str, result: Mapping[str, Any]) -> str:
                     lines.append(f"- 收敛诊断：{convergence['failure_reason']}")
         if source != "cfd":
             lines.append("- 当前未取得可用CFD性能，以上为代理模型预测值。")
+    elif action == "characteristic":
+        return _characteristic_summary_message("turbine", result)
     elif action == "visualize":
         schemes = result.get("visualized_scheme_indices")
         if isinstance(schemes, list) and schemes:
@@ -8458,6 +8759,17 @@ def _whole_engine_performance_lines(
                     f"- Specific thrust: {_display_number(overall.get('Thrust_Specific'))} N·s/kg",
                 ]
             )
+        weak = performances.get("overall_weak_coupling")
+        if isinstance(weak, Mapping) and weak:
+            lines.extend(
+                [
+                    "\nWhole-engine weak-coupling performance at 100% speed:",
+                    f"- Actual thrust: {_display_number(weak.get('Actual_Thrust'))} N",
+                    f"- Turbine expansion ratio: {_display_number(weak.get('ExpanRatio_Turb'))}",
+                    f"- SFC: {_display_number(weak.get('SFC'))} kg/(h·N)",
+                    f"- Specific thrust: {_display_number(weak.get('Thrust_Specific'))} N·s/kg",
+                ]
+            )
         compressor = performances.get("compressor")
         if isinstance(compressor, Mapping):
             lines.extend(
@@ -8513,6 +8825,17 @@ def _whole_engine_performance_lines(
                 f"- SFC：{_display_number(overall.get('SFC'))}",
                 "- 单位流量推力："
                 f"{_display_number(overall.get('Thrust_Specific'))}",
+            ]
+        )
+    weak = performances.get("overall_weak_coupling")
+    if isinstance(weak, Mapping) and weak:
+        lines.extend(
+            [
+                "\n100% 转速特性下的总体弱耦合性能：",
+                f"- 实际推力：{_display_number(weak.get('Actual_Thrust'))} N",
+                f"- 涡轮膨胀比：{_display_number(weak.get('ExpanRatio_Turb'))}",
+                f"- SFC：{_display_number(weak.get('SFC'))} kg/(h·N)",
+                f"- 单位流量推力：{_display_number(weak.get('Thrust_Specific'))} N·s/kg",
             ]
         )
     compressor = performances.get("compressor")
@@ -8724,9 +9047,16 @@ def _summary_message(
     if action == "integrated":
         status_labels = {"success": "完成", "partial": "部分完成", "failed": "失败"}
         pipeline_status = str(result.get("pipeline_status") or "failed")
+        execution_route = (
+            "总体 → 压气机 → 燃烧室 → 涡轮 → 100%转速特性 → 弱耦合 → 整机装配 → 设计报告"
+            if result.get("weak_coupling_executed")
+            else "总体 → 压气机 → 燃烧室 → 涡轮 → 100%转速特性 → 整机装配 → 设计报告"
+            if result.get("characteristic_executed")
+            else "总体 → 压气机 → 燃烧室 → 涡轮 → 整机装配 → 设计报告"
+        )
         lines = [
             f"整机流程{status_labels.get(pipeline_status, pipeline_status)}。",
-            "- 执行顺序：总体 → 压气机 → 燃烧室 → 涡轮 → 整机装配 → 设计报告",
+            f"- 执行顺序：{execution_route}",
         ]
         component_statuses = result.get("component_statuses")
         if isinstance(component_statuses, Mapping):
@@ -8757,6 +9087,7 @@ def _summary_message(
             lines.append(
                 f"- 求解配置：{cores} 核，每项最多 {iterations} 轮；"
                 f"特性线{'已执行' if result.get('characteristic_executed') else '未执行'}，"
+                f"弱耦合{'已执行' if result.get('weak_coupling_executed') else '未执行'}，"
                 f"结构强度{'已执行' if policy.get('structural_enabled') else '未执行'}。"
             )
         report_path = result.get("design_report_path")

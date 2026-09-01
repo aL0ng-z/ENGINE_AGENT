@@ -29,7 +29,7 @@ def _reject_boolean_speed(_cls, value: Any) -> Any:
 
 def _require_boolean(_cls, value: Any) -> Any:
     if not isinstance(value, bool):
-        raise ValueError("generate_plots 必须是布尔值")
+        raise ValueError("布尔参数必须使用 true 或 false")
     return value
 
 
@@ -56,6 +56,7 @@ def _characteristic_input_model() -> type[BaseModel]:
         )(classmethod(_reject_boolean_speed)),
         "require_boolean": field_validator(
             "generate_plots",
+            "reference_map_only",
             mode="before",
         )(classmethod(_require_boolean)),
     }

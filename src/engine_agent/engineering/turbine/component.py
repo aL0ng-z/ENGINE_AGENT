@@ -20,6 +20,9 @@ from engine_agent.engineering.component_runtime import (
     fail_component_run,
     publish_component_run,
 )
+from engine_agent.engineering.turbomachinery_characteristics import (
+    write_wp100_characteristic,
+)
 from engine_agent.platform.paths import RuntimePaths
 from engine_agent.platform.settings import Settings
 from engine_agent.tooling.contracts import (
@@ -126,6 +129,7 @@ class TurbineSimulationInput(TurbineTargetInput):
     inlet_total_pressure_pa: float | None = Field(default=None, gt=0.0)
     outlet_static_pressure_pa: float | None = Field(default=None, gt=0.0)
     rotation_speed_rpm: float | None = Field(default=None, gt=0.0)
+    reference_map_only: bool = False
 
     @field_validator("params_66d")
     @classmethod
@@ -672,6 +676,123 @@ def _condition_payload(condition: Any | None) -> dict[str, Any] | None:
     }
 
 
+def _reference_characteristic_handler(
+    payload: TurbineSimulationInput,
+    context: ExecutionContext,
+    run: Any,
+) -> TaskResult:
+    context.report(
+        type="simulation_started",
+        stage="characteristic_progress",
+        event="started",
+        progress=5,
+        message="涡轮 100% 转速特性计算已启动",
+        component_id=COMPONENT_ID,
+        run_id=run.run_id,
+        analysis_type="characteristic",
+        target_task="turbine_characteristic",
+        speed_fraction=1.0,
+        rpm=61000.0,
+    )
+    context.check_cancelled()
+    outputs = write_wp100_characteristic("turbine", run.bundle_dir)
+    rows = [dict(row) for row in outputs.dataset.rows]
+    context.report(
+        type="simulation_progress",
+        stage="characteristic_progress",
+        event="speed_complete",
+        progress=85,
+        message=f"涡轮 100% 转速线已形成 {len(rows)} 个有效工况点",
+        component_id=COMPONENT_ID,
+        run_id=run.run_id,
+        analysis_type="characteristic",
+        target_task="turbine_characteristic",
+        speed_fraction=1.0,
+        speed_index=1,
+        total_speeds=1,
+        rpm=outputs.dataset.rotation_speed_rpm,
+        num_points=len(rows),
+    )
+    context.check_cancelled()
+    records = publish_component_run(
+        run,
+        result_name="turbine_characteristic_line",
+        domain_status="success",
+        include_all_files=True,
+    )
+    plot_url = artifact_url_for_name(records, outputs.png_path.name)
+    csv_url = artifact_url_for_name(records, outputs.csv_path.name)
+    json_url = artifact_url_for_name(records, outputs.json_path.name)
+    message = f"涡轮 100% 转速特性计算完成，共 {len(rows)} 个有效工况点。"
+    context.report(
+        type="simulation_progress",
+        stage="characteristic_progress",
+        event="completed",
+        progress=100,
+        message=message,
+        component_id=COMPONENT_ID,
+        run_id=run.run_id,
+        analysis_type="characteristic",
+        target_task="turbine_characteristic",
+        scheme_index=run.run_context.scheme_index,
+        speed_fraction=1.0,
+        actual_points=len(rows),
+        successful_lines=1,
+        failed_lines=0,
+        partial_lines=0,
+        cancelled_lines=0,
+        status="success",
+        image_path=plot_url,
+        json_path=json_url,
+    )
+    context.report(
+        type="simulation_complete",
+        stage="simulation_complete",
+        progress=100,
+        message=message,
+        component_id=COMPONENT_ID,
+        run_id=run.run_id,
+        analysis_type="characteristic",
+        target_task="turbine_characteristic",
+        speed_fraction=1.0,
+        actual_points=len(rows),
+        image_path=plot_url,
+        json_path=json_url,
+    )
+    return TaskResult(
+        TaskStatus.SUCCESS,
+        message=message,
+        data={
+            "component_id": COMPONENT_ID,
+            "run_id": run.run_id,
+            "target": payload.target(),
+            "source_mode": "precomputed_cfd_characteristic_map",
+            "source_map": outputs.dataset.map_name,
+            "speed_fraction": outputs.dataset.speed_fraction,
+            "speed_percent": outputs.dataset.speed_fraction * 100.0,
+            "rotation_speed_rpm": outputs.dataset.rotation_speed_rpm,
+            "point_count": len(rows),
+            "characteristic_points": rows,
+            "visualization_path": plot_url,
+            "image_path": plot_url,
+            "csv_path": csv_url,
+            "json_path": json_url,
+            "results_usable": True,
+            "characteristic_executed": True,
+            "artifacts": artifact_payload(records),
+        },
+        artifacts={
+            key: value
+            for key, value in {
+                "characteristic_plot": plot_url,
+                "characteristic_data": csv_url,
+                "characteristic_metadata": json_url,
+            }.items()
+            if value
+        },
+    )
+
+
 def _simulation_handler(
     payload: TurbineSimulationInput,
     context: ExecutionContext,
@@ -696,6 +817,8 @@ def _simulation_handler(
     )
     target = payload.target()
     try:
+        if run_characteristic and payload.reference_map_only:
+            return _reference_characteristic_handler(payload, context, run)
         context.report(
             type="simulation_started",
             stage="simulation_start",

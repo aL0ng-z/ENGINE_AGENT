@@ -103,7 +103,7 @@ def _artifact_url(artifact_id: str) -> str:
 
 
 def _is_characteristic_image(artifact: dict) -> bool:
-    return str(artifact.get("kind") or "").startswith("characteristic")
+    return "characteristic" in str(artifact.get("kind") or "").casefold()
 
 
 def _is_preview_diagnostic_image(artifact: dict) -> bool:

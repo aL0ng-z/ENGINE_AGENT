@@ -69,6 +69,7 @@ namespaces = false
 "engine_agent.web" = ["templates/*.html", "static/**/*"]
 "engine_agent.viewer" = ["templates/*.html", "static/**/*"]
 "engine_agent.engineering.compressor.contracts" = ["*.csv"]
+"engine_agent.engineering.performance" = ["resources/maps/**/*.data", "resources/maps/**/*.csv"]
 
 [tool.black]
 line-length = 100

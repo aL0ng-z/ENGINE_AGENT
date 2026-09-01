@@ -13,6 +13,9 @@ from typing import Any, Mapping
 import uuid
 
 from engine_agent.tooling.contracts import ExecutionCancelled
+from engine_agent.engineering.turbomachinery_characteristics import (
+    write_wp100_characteristic,
+)
 
 from ..context import current_compressor_runtime, current_engineering_context
 from ..cfd.monitoring import CfxPipelineMonitor, MonitorGroupKey
@@ -879,6 +882,7 @@ def characteristic_line_tool(
     min_choke_pressure: int = 100000,
     max_stall_pressure: int = 250000,
     binary_search_tolerance: int = 500,
+    reference_map_only: bool = False,
 ) -> dict:
     """
     执行完整特性线计算（从初始工况点向失速和堵塞方向搜索）
@@ -912,6 +916,8 @@ def characteristic_line_tool(
     - min_choke_pressure / max_stall_pressure (int): 背压搜索边界
     - binary_search_tolerance (int): 失速二分精度
     - generate_plots (bool): 是否生成 PNG 图表，默认 True
+    - reference_map_only (bool): 仅整理内置 WP100 的 100% 转速 CFD 特性数据，
+      不启动新的 CFX 特性线求解
 
     注意：进度回调和取消信号由当前 ExecutionContext 注入，不通过工具参数传递。
 
@@ -973,6 +979,121 @@ def characteristic_line_tool(
         char_dir = VersionedPaths.get_versioned_characteristic_dir(
             resolved_task_id, scheme_index, resolved_version
         )
+
+        if reference_map_only:
+            context.report(
+                type="simulation_started",
+                stage="characteristic_progress",
+                event="started",
+                progress=5,
+                message="压气机 100% 转速特性计算已启动",
+                scheme_index=scheme_index,
+                speed_fraction=1.0,
+                rpm=61000.0,
+            )
+            context.check_cancelled()
+            outputs = write_wp100_characteristic("compressor", char_dir)
+            rows = [dict(row) for row in outputs.dataset.rows]
+            speed_rows = [
+                {
+                    "Point": row["point_index"],
+                    "SpeedPercent": 100.0,
+                    "RotationSpeedRPM": row["rotation_speed_rpm"],
+                    "MassOut": row["corrected_mass_flow_kg_s"],
+                    "PressRatio": row["pressure_ratio"],
+                    "IsEff2": row["isentropic_efficiency"],
+                }
+                for row in rows
+            ]
+            context.report(
+                type="simulation_progress",
+                stage="characteristic_progress",
+                event="speed_complete",
+                progress=85,
+                message=f"压气机 100% 转速线已形成 {len(rows)} 个有效工况点",
+                scheme_index=scheme_index,
+                speed_fraction=1.0,
+                speed_index=1,
+                total_speeds=1,
+                rpm=outputs.dataset.rotation_speed_rpm,
+                num_points=len(rows),
+            )
+            context.check_cancelled()
+            payload = _result_payload(
+                status="success",
+                scheme_index=scheme_index,
+                version=resolved_version,
+                task_id=resolved_task_id,
+                characteristic_dir=str(Path(char_dir)),
+                speed_results={
+                    1.0: {
+                        "success": True,
+                        "data": speed_rows,
+                        "num_points": len(speed_rows),
+                        "csv_file": str(outputs.csv_path),
+                        "plot_file": str(outputs.png_path),
+                    }
+                },
+                multi_speed_plot=str(outputs.png_path),
+                multi_speed_csv=str(outputs.csv_path),
+                completed_steps=["characteristic_line_100_percent"],
+                parameters={
+                    "mode": "line",
+                    "speed_fractions": [1.0],
+                    "design_speed_rpm": outputs.dataset.design_speed_rpm,
+                    "generate_plots": True,
+                },
+                execution_plan={
+                    "speed_line_count": 1,
+                    "speed_fractions": [1.0],
+                    "point_count": len(rows),
+                },
+                successful_speeds=1,
+                actual_points=len(rows),
+                point_attempts=len(rows),
+                message=(
+                    f"压气机 100% 转速特性计算完成，共 {len(rows)} 个有效工况点"
+                ),
+            )
+            payload.update(
+                {
+                    "source_mode": "precomputed_cfd_characteristic_map",
+                    "source_map": outputs.dataset.map_name,
+                    "speed_fraction": outputs.dataset.speed_fraction,
+                    "speed_percent": outputs.dataset.speed_fraction * 100.0,
+                    "rotation_speed_rpm": outputs.dataset.rotation_speed_rpm,
+                    "point_count": len(rows),
+                    "characteristic_points": rows,
+                    "visualization_path": str(outputs.png_path),
+                    "image_path": str(outputs.png_path),
+                    "json_path": str(outputs.json_path),
+                    "artifacts": {
+                        "characteristic_plot": str(outputs.png_path),
+                        "characteristic_data": str(outputs.csv_path),
+                        "characteristic_metadata": str(outputs.json_path),
+                    },
+                    "results_usable": True,
+                    "characteristic_executed": True,
+                }
+            )
+            context.report(
+                type="simulation_complete",
+                stage="characteristic_progress",
+                event="completed",
+                progress=100,
+                message=payload["message"],
+                scheme_index=scheme_index,
+                speed_fraction=1.0,
+                actual_points=len(rows),
+                successful_lines=1,
+                failed_lines=0,
+                partial_lines=0,
+                cancelled_lines=0,
+                status="success",
+                image_path=str(outputs.png_path),
+                json_path=str(outputs.json_path),
+            )
+            return payload
 
         if _MOCK_MODE:
             # ==================== MOCK 返回 ====================

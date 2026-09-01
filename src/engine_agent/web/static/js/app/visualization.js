@@ -105,7 +105,9 @@ function persistHistoryFilter() {
 function matchesHistoryFilter(image, filter = activeHistoryFilter) {
     if (filter === 'all') return true;
     if (filter === 'flowfield_interactive') {
-        return image.type === 'flowfield_interactive' || image.type === 'simulation';
+        return image.type === 'flowfield_interactive'
+            || image.type === 'simulation'
+            || image.type === 'characteristic';
     }
     return image.type === filter;
 }
@@ -122,7 +124,9 @@ function updateHistoryFilterControls() {
         flowfield_interactive: 0
     };
     for (const image of allHistoryImages) {
-        const countType = image.type === 'simulation' ? 'flowfield_interactive' : image.type;
+        const countType = ['simulation', 'characteristic'].includes(image.type)
+            ? 'flowfield_interactive'
+            : image.type;
         if (Object.hasOwn(counts, countType)) counts[countType] += 1;
     }
     if (typeof simulationRunsById === 'object' && simulationRunsById !== null) {
@@ -136,7 +140,7 @@ function updateHistoryFilterControls() {
         design: 'Design',
         visualization: 'Geometry',
         optimization: 'Optimization',
-        flowfield_interactive: 'CFD/Structural'
+        flowfield_interactive: 'CFD/Structural/Characteristic'
     };
     for (const option of historyFilter.options) {
         const count = counts[option.value] || 0;
@@ -491,6 +495,8 @@ function updateGalleryDisplay() {
             taskTypeLabel.textContent = isEnLabel ? 'Design Generation' : '设计生成';
         } else if (currentImg.type === 'optimization') {
             taskTypeLabel.textContent = isEnLabel ? 'Optimization' : '优化迭代';
+        } else if (currentImg.type === 'characteristic') {
+            taskTypeLabel.textContent = isEnLabel ? '100% Characteristic' : '100% 转速特性';
         } else if (currentImg.type === 'simulation' || currentImg.type === 'flowfield_interactive') {
             taskTypeLabel.textContent = isEnLabel ? 'CFD/Structural' : 'CFD/结构';
         } else {
@@ -505,6 +511,9 @@ function updateGalleryDisplay() {
         } else if (currentImg.type === 'optimization') {
             taskInfo.textContent = isEnLang ? 'Optimization iteration intermediate result' : '优化迭代过程中间结果';
             galleryTitle.textContent = isEnLang ? 'Optimization Progress' : '优化迭代进度';
+        } else if (currentImg.type === 'characteristic') {
+            taskInfo.textContent = isEnLang ? '100% speed characteristic result' : '100% 转速特性结果';
+            galleryTitle.textContent = isEnLang ? 'Characteristic Result' : '特性结果';
         } else if (currentImg.type === 'simulation' || currentImg.type === 'flowfield_interactive') {
             taskInfo.textContent = isEnLang ? 'CFD/structural result' : 'CFD/结构仿真结果';
             galleryTitle.textContent = isEnLang ? 'CFD/Structural Results' : 'CFD/结构结果';

@@ -13,6 +13,16 @@ from engine_agent.engineering.compressor.characteristic import service
 from engine_agent.engineering.compressor.characteristic import stage
 from engine_agent.engineering.compressor.characteristic import step_windows
 from engine_agent.engineering.compressor.component import build_compressor_runtime
+from engine_agent.engineering.performance.model_adapter import (
+    WP100_WEAK_COUPLING_PROFILE,
+)
+from engine_agent.engineering.performance.weak_coupling import (
+    calculate_wp100_weak_coupling,
+)
+from engine_agent.engineering.turbomachinery_characteristics import (
+    load_wp100_characteristic,
+    write_wp100_characteristic,
+)
 from engine_agent.platform import RuntimePaths, Settings
 from engine_agent.tooling import ExecutionContext, RunContext
 
@@ -30,6 +40,81 @@ SAMPLE_DATA = [
         "IsEff2": 0.86,
     },
 ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("component", "map_name", "third_metric"),
+    (
+        ("compressor", "CompMap_WP100", "pressure_ratio"),
+        ("turbine", "TurbMap_WP100", "expansion_ratio"),
+    ),
+)
+def test_wp100_characteristics_publish_exact_100_percent_speed_line(
+    tmp_path: Path,
+    component: str,
+    map_name: str,
+    third_metric: str,
+):
+    dataset = load_wp100_characteristic(component)
+
+    assert dataset.map_name == map_name
+    assert dataset.speed_fraction == pytest.approx(1.0)
+    assert dataset.rotation_speed_rpm == pytest.approx(61000.0)
+    assert len(dataset.rows) == 22
+    assert all(row["speed_fraction"] == pytest.approx(1.0) for row in dataset.rows)
+    assert all(float(row[third_metric]) > 0.0 for row in dataset.rows)
+
+    outputs = write_wp100_characteristic(component, tmp_path / component)
+    assert outputs.csv_path.is_file()
+    assert outputs.json_path.is_file()
+    assert outputs.png_path.is_file()
+    assert outputs.png_path.stat().st_size > 0
+
+
+@pytest.mark.unit
+def test_wp100_weak_coupling_uses_packaged_maps_and_writes_results(tmp_path: Path):
+    captured = {}
+
+    def fake_runner(design_result, condition, **kwargs):
+        captured.update(
+            design_result=design_result,
+            condition=condition,
+            kwargs=kwargs,
+        )
+        return (
+            {
+                "component_perf": {"Turbine": {"er": 2.12852}},
+                "overall_perf": {
+                    "thrust": [414.5061],
+                    "sfc": [0.1358735],
+                    "thrust_specific": [470.4387],
+                },
+                "port_and_bleed": {"port_ex_intake": {"mfr": 0.8811054}},
+                "error_total": 1.04e-5,
+            },
+            [{"iteration": 1, "error_total": 1.04e-5}],
+            True,
+        )
+
+    outputs = calculate_wp100_weak_coupling(
+        {"ref_params": {"Shaft": {}}, "ind_vars": {}},
+        (10000.0, 0.8, 61000.0),
+        tmp_path,
+        runner=fake_runner,
+    )
+
+    assert captured["kwargs"]["profile"] is WP100_WEAK_COUPLING_PROFILE
+    assert captured["kwargs"]["control_steps"] == 5
+    assert outputs.status == "success"
+    assert outputs.results_usable is True
+    assert outputs.performance["Actual_Thrust"] == pytest.approx(414.5061)
+    assert outputs.compressor_inlet_mass_flow_kg_s == pytest.approx(0.8811054)
+    assert outputs.profile["compressor_map_name"] == "CompMap_WP100"
+    assert outputs.profile["turbine_map_name"] == "TurbMap_WP100"
+    assert outputs.summary_csv.is_file()
+    assert outputs.result_json.is_file()
+    assert outputs.history_json.is_file()
 
 
 def _stub_characteristic_search(monkeypatch: pytest.MonkeyPatch) -> None:

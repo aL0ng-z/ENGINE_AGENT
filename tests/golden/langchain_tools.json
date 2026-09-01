@@ -23,7 +23,7 @@
             "type": "number"
           },
           "batch_size": {
-            "default": 100,
+            "default": 200,
             "maximum": 10000,
             "minimum": 1,
             "title": "Batch Size",
@@ -54,7 +54,7 @@
             "title": "Random Seed"
           },
           "timesteps": {
-            "default": 100,
+            "default": 200,
             "maximum": 5000,
             "minimum": 1,
             "title": "Timesteps",
@@ -406,7 +406,7 @@
     },
     {
       "input_schema": {
-        "description": "执行完整特性线计算（从初始工况点向失速和堵塞方向搜索）\n\n**功能说明**：\n- 基于已有的CFD设计点结果，自动向两个方向搜索完整特性线\n- 支持多转速模式（多根特性线），逐根计算并递推初场\n- 并行搜索失速点和堵点（内部使用2个CFX求解线程）\n- 自动计算喘振裕度（稳定裕度）\n- 生成特性线数据文件(CSV/TXT)，可选生成 PNG 图表\n\n**前置条件**：\n- 需要已完成CFD求解（至少到solve步骤），有可用的.def文件和.res初场文件\n\n**计算时间估算**：\n- 单根特性线（单转速）：约2.5-4.5小时\n- 多转速（4根线）：约9-12小时\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（用于定位方案文件）\n- task_id (str): 设计任务ID，用于版本化路径管理\n- version (int): 方案版本号\n- initial_pressure (int): 兼容别名；绝对背压(Pa)，默认设计点182496\n- pressure_step (int): 绝对背压步长(Pa)，默认5000\n- max_iterations (int): 每个方向最大搜索次数，默认50\n- mode (str): line 为单转速、map 为多转速；兼容调用未传时按转速数推断\n- speed_fractions: 转速比例列表，或兼容逗号分隔字符串\n- initial_back_pressure (int): 名义初始背压；优先于兼容别名 initial_pressure\n- design_speed_rpm (float): 设计转速；优先于兼容别名 design_angular_velocity\n- min_choke_pressure / max_stall_pressure (int): 背压搜索边界\n- binary_search_tolerance (int): 失速二分精度\n- generate_plots (bool): 是否生成 PNG 图表，默认 True\n\n注意：进度回调和取消信号由当前 ExecutionContext 注入，不通过工具参数传递。\n\n返回值：\n包含特性线数据、喘振裕度、图表路径的字典",
+        "description": "执行完整特性线计算（从初始工况点向失速和堵塞方向搜索）\n\n**功能说明**：\n- 基于已有的CFD设计点结果，自动向两个方向搜索完整特性线\n- 支持多转速模式（多根特性线），逐根计算并递推初场\n- 并行搜索失速点和堵点（内部使用2个CFX求解线程）\n- 自动计算喘振裕度（稳定裕度）\n- 生成特性线数据文件(CSV/TXT)，可选生成 PNG 图表\n\n**前置条件**：\n- 需要已完成CFD求解（至少到solve步骤），有可用的.def文件和.res初场文件\n\n**计算时间估算**：\n- 单根特性线（单转速）：约2.5-4.5小时\n- 多转速（4根线）：约9-12小时\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（用于定位方案文件）\n- task_id (str): 设计任务ID，用于版本化路径管理\n- version (int): 方案版本号\n- initial_pressure (int): 兼容别名；绝对背压(Pa)，默认设计点182496\n- pressure_step (int): 绝对背压步长(Pa)，默认5000\n- max_iterations (int): 每个方向最大搜索次数，默认50\n- mode (str): line 为单转速、map 为多转速；兼容调用未传时按转速数推断\n- speed_fractions: 转速比例列表，或兼容逗号分隔字符串\n- initial_back_pressure (int): 名义初始背压；优先于兼容别名 initial_pressure\n- design_speed_rpm (float): 设计转速；优先于兼容别名 design_angular_velocity\n- min_choke_pressure / max_stall_pressure (int): 背压搜索边界\n- binary_search_tolerance (int): 失速二分精度\n- generate_plots (bool): 是否生成 PNG 图表，默认 True\n- reference_map_only (bool): 仅整理内置 WP100 的 100% 转速 CFD 特性数据，\n  不启动新的 CFX 特性线求解\n\n注意：进度回调和取消信号由当前 ExecutionContext 注入，不通过工具参数传递。\n\n返回值：\n包含特性线数据、喘振裕度、图表路径的字典",
         "properties": {
           "binary_search_tolerance": {
             "default": 500,
@@ -495,6 +495,11 @@
             "default": 5000,
             "title": "Pressure Step",
             "type": "integer"
+          },
+          "reference_map_only": {
+            "default": false,
+            "title": "Reference Map Only",
+            "type": "boolean"
           },
           "scheme_index": {
             "default": 1,

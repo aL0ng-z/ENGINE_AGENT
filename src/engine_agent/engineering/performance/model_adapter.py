@@ -15,6 +15,7 @@ import os
 import shutil
 import sys
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -33,6 +34,7 @@ PYD_DIR = ASSETS_DIR / "pyd"
 PROPERTY_DATA_DIR = ASSETS_DIR / "property_data"
 MAP_DIR = ASSETS_DIR / "maps"
 TEMPLATE_DIR = ASSETS_DIR / "templates"
+PACKAGED_WP100_MAP_DIR = Path(__file__).resolve().parent / "resources" / "maps"
 
 CONDITION_NAMES = (
     "FlightInFlow_alt",
@@ -136,6 +138,60 @@ EXPECTED_PYDS = (
 _DLL_DIRECTORY_HANDLE = None
 _ENGINE_MODULES: dict[str, Any] | None = None
 _ENGINE_EXTENSION_FINDER: "_EngineAssetExtensionFinder | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class OffDesignModelProfile:
+    """Map selection and optional off-design component correction factors."""
+
+    name: str
+    compressor_map_name: str
+    turbine_map_name: str
+    map_root: Path
+    compressor_cor_mfr: float | None = None
+    compressor_cor_pr: float | None = None
+    compressor_cor_eff: float | None = None
+    turbine_cor_mfr: float | None = None
+    turbine_cor_er: float | None = None
+    turbine_cor_eff: float | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "compressor_map_name": self.compressor_map_name,
+            "turbine_map_name": self.turbine_map_name,
+            "compressor_corrections": {
+                "cor_mfr": self.compressor_cor_mfr,
+                "cor_pr": self.compressor_cor_pr,
+                "cor_eff": self.compressor_cor_eff,
+            },
+            "turbine_corrections": {
+                "cor_mfr": self.turbine_cor_mfr,
+                "cor_er": self.turbine_cor_er,
+                "cor_eff": self.turbine_cor_eff,
+            },
+        }
+
+
+STANDARD_OFFDESIGN_PROFILE = OffDesignModelProfile(
+    name="baseline_0d",
+    compressor_map_name="CompMap2",
+    turbine_map_name="TurbMap2",
+    map_root=MAP_DIR,
+)
+
+WP100_WEAK_COUPLING_PROFILE = OffDesignModelProfile(
+    name="weak_coupling_cfd_maps",
+    compressor_map_name="CompMap_WP100",
+    turbine_map_name="TurbMap_WP100",
+    map_root=PACKAGED_WP100_MAP_DIR,
+    compressor_cor_mfr=1.0,
+    compressor_cor_pr=1.0,
+    compressor_cor_eff=1.0,
+    turbine_cor_mfr=1.0,
+    turbine_cor_er=1.0,
+    turbine_cor_eff=1.0,
+)
 
 
 class _EngineAssetExtensionFinder(importlib.abc.MetaPathFinder):
@@ -682,6 +738,27 @@ def _apply_design_inputs(config: dict[str, Any], values: dict[str, float]) -> di
     return updated
 
 
+def _apply_offdesign_corrections(
+    config: dict[str, Any], profile: OffDesignModelProfile
+) -> None:
+    compressor = config["Compressor"]["perf_configs_off"]
+    turbine = config["Turbine"]["perf_configs_off"]
+    for key, value in (
+        ("cor_mfr", profile.compressor_cor_mfr),
+        ("cor_pr", profile.compressor_cor_pr),
+        ("cor_eff", profile.compressor_cor_eff),
+    ):
+        if value is not None:
+            compressor[key] = float(value)
+    for key, value in (
+        ("cor_mfr", profile.turbine_cor_mfr),
+        ("cor_er", profile.turbine_cor_er),
+        ("cor_eff", profile.turbine_cor_eff),
+    ):
+        if value is not None:
+            turbine[key] = float(value)
+
+
 def run_design_point(
     target: Sequence[float],
     design: Sequence[float],
@@ -720,6 +797,7 @@ def run_offdesign_point(
     *,
     control_steps: int = 5,
     quiet: bool = True,
+    profile: OffDesignModelProfile = STANDARD_OFFDESIGN_PROFILE,
 ) -> tuple[Any, Any, bool]:
     """Run one off-design condition from a converged design-point result."""
 
@@ -730,6 +808,7 @@ def run_offdesign_point(
         raise ValueError("control_steps must be a non-negative integer.")
     modules = _prepare_engine_environment()
     cycle_config = _load_template("turbojet_offcycle_cfg.json")
+    _apply_offdesign_corrections(cycle_config, profile)
     shaft_reference = design_result.get("ref_params", {}).get("Shaft", {}).get("rs_phy_des")
     if shaft_reference is not None:
         cycle_config["Shaft"]["perf_configs"]["rs_phy_des"] = float(shaft_reference)
@@ -739,8 +818,32 @@ def run_offdesign_point(
     inflow["ma"] = mach
     solver_config["target_control"]["primary_control_variables"]["control_val1"]["target_value"] = shaft_speed
     solver_config["solver"]["control_steps"] = int(control_steps)
+    solver_config["maps"]["map1"]["params"]["map_name"] = profile.compressor_map_name
+    solver_config["maps"]["map2"]["params"]["map_name"] = profile.turbine_map_name
+    required_maps = (
+        profile.map_root
+        / "CompressorMap"
+        / profile.compressor_map_name
+        / f"{profile.compressor_map_name}.data",
+        profile.map_root
+        / "TurbineMap"
+        / profile.turbine_map_name
+        / f"{profile.turbine_map_name}.data",
+        profile.map_root
+        / "CompressorMap"
+        / profile.compressor_map_name
+        / f"{profile.compressor_map_name}_betatable.csv",
+        profile.map_root
+        / "TurbineMap"
+        / profile.turbine_map_name
+        / f"{profile.turbine_map_name}_betatable.csv",
+    )
+    missing_maps = [path for path in required_maps if not path.is_file()]
+    if missing_maps:
+        formatted = "\n".join(f"- {path}" for path in missing_maps)
+        raise FileNotFoundError(f"Missing off-design map files:\n{formatted}")
     for map_config in solver_config["maps"].values():
-        map_config["params"]["file_path"] = str(MAP_DIR)
+        map_config["params"]["file_path"] = str(profile.map_root)
     with tempfile.TemporaryDirectory(prefix="turbojet_offdesign_") as temporary_dir:
         temporary = Path(temporary_dir)
         cycle_path = write_json(temporary / "offdesign_cycle.json", cycle_config)
@@ -775,6 +878,24 @@ def extract_performance(result: Any) -> dict[str, float]:
     if not all(math.isfinite(value) for value in performance.values()):
         raise ValueError("Solver performance contains NaN or Inf.")
     return performance
+
+
+def extract_compressor_inlet_mass_flow(result: Any) -> float:
+    """Return the actual compressor inlet mass flow from one raw 0D result."""
+
+    if not isinstance(result, dict):
+        raise TypeError("Solver result must be a dictionary.")
+    try:
+        value = float(result["port_and_bleed"]["port_ex_intake"]["mfr"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            "Solver result is missing compressor inlet actual mass flow."
+        ) from exc
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(
+            "Compressor inlet actual mass flow must be positive and finite."
+        )
+    return value
 
 
 def result_error_total(result: Any) -> float | None:

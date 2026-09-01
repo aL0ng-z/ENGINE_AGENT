@@ -844,6 +844,7 @@
     {
       "fields": {
         "artifact_bytes": "integer",
+        "chat_images": "array",
         "component_id": "string",
         "component_state": "object",
         "continuation": "null",

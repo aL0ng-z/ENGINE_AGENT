@@ -37,7 +37,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/optimization.py",
         "function": "optimization_expert_node",
-        "line": 1004
+        "line": 1440
       },
       "source": {
         "fields": {
@@ -61,7 +61,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/optimization.py",
         "function": "optimization_expert_node",
-        "line": 1289
+        "line": 1725
       },
       "source": {
         "fields": {
@@ -89,7 +89,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/optimization.py",
         "function": "optimization_expert_node",
-        "line": 1612
+        "line": 2058
       },
       "source": {
         "fields": {
@@ -130,7 +130,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/planning.py",
         "function": "_emit_task_decision",
-        "line": 3333
+        "line": 3558
       },
       "source": {
         "dynamic_payload": true,
@@ -152,7 +152,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/planning.py",
         "function": "_rewrite_task_reference",
-        "line": 3406
+        "line": 3631
       },
       "source": {
         "fields": {
@@ -244,7 +244,7 @@
         "callee": "callback",
         "file": "agents/shared/callbacks.py",
         "function": "_send_task_result",
-        "line": 143
+        "line": 146
       },
       "source": {
         "payload_kind": "name"
@@ -256,7 +256,7 @@
         "callee": "callback",
         "file": "agents/state.py",
         "function": "push_agent_status",
-        "line": 479
+        "line": 482
       },
       "source": {
         "payload_kind": "name"
@@ -304,7 +304,86 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 990
+        "line": 984
+      },
+      "source": {
+        "event_names": [
+          "started"
+        ],
+        "fields": {
+          "message": "string",
+          "progress": "integer",
+          "rpm": "number",
+          "speed_fraction": "number",
+          "type": "string"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 1008
+      },
+      "source": {
+        "event_names": [
+          "speed_complete"
+        ],
+        "fields": {
+          "message": "string",
+          "num_points": "dynamic",
+          "progress": "integer",
+          "rpm": "dynamic",
+          "speed_fraction": "number",
+          "speed_index": "integer",
+          "total_speeds": "integer",
+          "type": "string"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 1079
+      },
+      "source": {
+        "event_names": [
+          "completed"
+        ],
+        "fields": {
+          "actual_points": "dynamic",
+          "cancelled_lines": "integer",
+          "failed_lines": "integer",
+          "image_path": "dynamic",
+          "json_path": "dynamic",
+          "message": "dynamic",
+          "partial_lines": "integer",
+          "progress": "integer",
+          "speed_fraction": "number",
+          "status": "string",
+          "successful_lines": "integer",
+          "type": "string"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "characteristic_progress"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 1111
       },
       "source": {
         "event_names": [
@@ -326,7 +405,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1000
+        "line": 1121
       },
       "source": {
         "event_names": [
@@ -349,7 +428,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1447
+        "line": 1568
       },
       "source": {
         "event_names": [
@@ -378,13 +457,17 @@
         "execution_plan",
         "failed_lines",
         "failed_points",
+        "image_path",
+        "json_path",
         "max_case_budget",
+        "message",
         "monitor_id",
         "num_points",
         "partial_lines",
         "planned_speeds",
         "point_attempts",
         "pressure",
+        "progress",
         "reason",
         "rpm",
         "speed_fraction",
@@ -394,7 +477,8 @@
         "stop_reason",
         "success",
         "successful_lines",
-        "total_speeds"
+        "total_speeds",
+        "type"
       ],
       "dynamic_source": "characteristic_event_payload",
       "event_schemas": [
@@ -404,7 +488,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "report_characteristic",
-        "line": 1479
+        "line": 1600
       },
       "source": {
         "dynamic_payload": true,
@@ -427,7 +511,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1510
+        "line": 1631
       },
       "source": {
         "fields": {
@@ -450,7 +534,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1695
+        "line": 1816
       },
       "source": {
         "event_names": [
@@ -821,7 +905,7 @@
         "callee": "_make_progress_callback",
         "file": "engineering/turbine/optimization/stage.py",
         "function": "optimize_geometry_for_performance",
-        "line": 343
+        "line": 347
       },
       "source": {
         "payload_kind": "name"
@@ -857,7 +941,7 @@
         "callee": "publish",
         "file": "web/services/progress.py",
         "function": "forward_engineering_event",
-        "line": 362
+        "line": 363
       },
       "source": {
         "payload_kind": "name"

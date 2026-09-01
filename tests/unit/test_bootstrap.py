@@ -70,6 +70,7 @@ def test_bootstrap_registers_all_implemented_components(tmp_path):
         "describe_design_version",
         "visualize_schemes_versioned",
         "visualize_schemes_from_csv",
+        "render_b2b_contour",
     )
 
 

@@ -86,7 +86,7 @@ class CombustionSimulationInput(CombustionVisualizationInput):
     fuel_temperature_k: float = Field(default=700.0, gt=0.0)
     air_temperature_k: float = Field(default=424.0, gt=0.0)
     fuel_lower_heating_value_j_kg: float = Field(default=43_200_000.0, gt=0.0)
-    iterations: int = Field(default=50, ge=1, le=10000)
+    iterations: int = Field(default=10, ge=1, le=10000)
     cores: int = Field(default=24, ge=1, le=256)
 
 

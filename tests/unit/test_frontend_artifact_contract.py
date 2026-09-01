@@ -115,7 +115,7 @@ def test_turbine_workspace_renders_ranked_candidates_and_restores_scene_selectio
     assert "['jsonPath']" in sessions
 
 
-def test_gallery_deduplicates_api_and_sse_in_both_arrival_orders():
+def test_gallery_deduplicates_api_and_sse_and_keeps_optimization_results():
     visualization = _asset("visualization.js")
     progress = _asset("progress.js")
 
@@ -124,7 +124,9 @@ def test_gallery_deduplicates_api_and_sse_in_both_arrival_orders():
     assert "visualizationGenerationsWithImages.has(generationId)" in progress
     assert "generation_id: scheme.generation_id || ''" in progress
     assert "['plot_artifact_id', 'artifact_id']" in progress
-    assert "优化收敛曲线仅保留为 Artifact，不加入结果预览" in progress
+    assert "const optimizationItem = {" in progress
+    assert "{replace: false}" in progress
+    assert "addImageToGallery(" in progress
 
 
 def test_simulation_monitor_replay_uses_activation_endpoint_not_historic_port():
