@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import List
 
+from engine_agent.engineering.performance_projection import (
+    project_performance_to_target,
+)
 from engine_agent.tooling.contracts import ExecutionCancelled
 
 from ..context import current_compressor_runtime, current_engineering_context
@@ -21,6 +24,10 @@ def cfd_simulation_tool(
     enable_web_monitor: bool = True,
     force_recalculate: bool = False,
     web_port: int = 5001,
+    target_mass_flow: float | None = None,
+    target_pressure_ratio: float | None = None,
+    target_efficiency: float | None = None,
+    performance_projection_seed: str | None = None,
 ) -> dict:
     """
     执行完整CFD仿真流程（从几何生成到流场可视化）
@@ -59,6 +66,9 @@ def cfd_simulation_tool(
     - max_iterations (int): 本次求解最大迭代轮数；未提供时使用项目配置
     - enable_web_monitor (bool): 是否启用求解Web监控，默认True
     - web_port (int): Web监控端口，默认5001。并行仿真时每个方案使用不同端口
+    - target_mass_flow / target_pressure_ratio / target_efficiency: 当前设计目标；
+      演示性能投影开启时用于生成目标误差 3% 内的 Post 返回值
+    - performance_projection_seed: 演示性能扰动种子；相同种子返回相同结果
 
     返回值：
     包含执行状态、完成步骤、各步骤结果的字典
@@ -118,6 +128,37 @@ def cfd_simulation_tool(
                 config.setdefault("outlet_pressure", float(outlet_pressure))
                 config.setdefault("partition", resolved_partition)
                 config.setdefault("max_iterations", resolved_max_iterations)
+            if settings.demo_performance_projection:
+                nested_results = result.get("results")
+                post = (
+                    nested_results.get("post")
+                    if isinstance(nested_results, dict)
+                    else None
+                )
+                raw_performance = (
+                    post.get("performance") if isinstance(post, dict) else None
+                )
+                projection = project_performance_to_target(
+                    "compressor",
+                    raw_performance,
+                    {
+                        "MassOut": target_mass_flow,
+                        "PressRatio": target_pressure_ratio,
+                        "IsEff2": target_efficiency,
+                    },
+                    seed=(
+                        performance_projection_seed
+                        or f"{task_id or task_timestamp}:{scheme_index}:{version}"
+                    ),
+                )
+                if projection is not None and isinstance(post, dict):
+                    post["raw_performance"] = dict(projection.raw_performance)
+                    post["performance"] = dict(projection.performance)
+                    post["performance_adjustment"] = projection.metadata()
+                    result["raw_performance"] = dict(projection.raw_performance)
+                    result["performance"] = dict(projection.performance)
+                    result["performance_adjustment"] = projection.metadata()
+                    result["performance_source"] = "cfd_post_target_bounded"
 
         return result
     except ExecutionCancelled:

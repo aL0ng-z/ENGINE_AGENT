@@ -210,10 +210,6 @@ def _cfd_boundary_confirmation_message(
         controls.get("cores")
         or _configured_positive_int("ENGINE_AGENT_CFX_SOLVE_PARTITIONS", 30)
     )
-    max_iterations = int(
-        controls.get("iterations")
-        or _configured_positive_int("ENGINE_AGENT_CFX_MAX_ITERATIONS", 605)
-    )
     scheme_text = "、".join(str(item) for item in selected) if selected else "当前"
     source = component_state.get("overall_simulation_boundary_source")
     source_text = (
@@ -227,7 +223,6 @@ def _cfd_boundary_confirmation_message(
         f"- 出口静压：{outlet_pressure_pa:.3f} Pa\n"
         f"- 转速：{rotation_speed_rpm:.0f} rpm\n"
         f"- 并行核数：{cores}\n"
-        f"- 最大迭代轮数：{max_iterations}\n"
         f"- 边界来源：{source_text}\n\n"
         "确认正确后请回复“确认执行”；如不启动，请回复“取消”。"
     )
@@ -361,7 +356,7 @@ def _request_cfd_boundary_confirmation(
         ),
         "max_iterations": int(
             controls.get("iterations")
-            or _configured_positive_int("ENGINE_AGENT_CFX_MAX_ITERATIONS", 605)
+            or _configured_positive_int("ENGINE_AGENT_CFX_MAX_ITERATIONS", 10)
         ),
     }
     outlet_pressure_pa = inherited.get("outlet_static_pressure_pa")

@@ -472,10 +472,7 @@ def _simulation_handler(
             type="simulation_started",
             stage="simulation_start",
             progress=10,
-            message=(
-                f"Fluent 21.2 燃烧室设计点求解已启动（{payload.cores} 核，"
-                f"最多 {payload.iterations} 轮）"
-            ),
+            message=f"Fluent 21.2 燃烧室设计点求解已启动（{payload.cores} 核）",
             component_id=COMPONENT_ID,
             run_id=run.run_id,
             analysis_type="cfd",

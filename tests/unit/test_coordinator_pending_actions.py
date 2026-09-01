@@ -309,7 +309,8 @@ def test_pending_cfd_iteration_edit_updates_confirmation_without_dispatch(monkey
     assert updated["target_agent"] is None
     assert updated["_task_dispatches"] == []
     assert "已确认求解设置" in updated["user_question"]
-    assert "最大迭代轮数：10" in updated["user_question"]
+    assert "最大迭代轮数=10" in updated["user_question"]
+    assert "最大迭代轮数：10" not in updated["user_question"]
     assert "尚未启动求解" in updated["user_question"]
 
     updated["user_input"] = "确认执行"
@@ -333,7 +334,8 @@ def test_pending_cfd_iteration_edit_is_idempotent_at_default_ten(monkeypatch) ->
     assert result["waiting_for_user"] is True
     assert result["_task_dispatches"] == []
     assert "已确认求解设置" in result["user_question"]
-    assert "最大迭代轮数：10" in result["user_question"]
+    assert "最大迭代轮数=10" in result["user_question"]
+    assert "最大迭代轮数：10" not in result["user_question"]
 
 
 @pytest.mark.parametrize("reply", ["仿真轮数设为0", "使用257核"])
@@ -497,7 +499,8 @@ def test_new_cfd_plan_preserves_subtypes_and_waits_for_boundary_confirmation(
     assert "入口总温：251.783 K" in result["user_question"]
     assert "出口静压：166504.487 Pa" in result["user_question"]
     assert "并行核数：30" in result["user_question"]
-    assert "最大迭代轮数：100" in result["user_question"]
+    assert "最大迭代轮数" not in result["user_question"]
+    assert result["component_state"]["overall_simulation_controls"]["iterations"] == 100
     assert result["_task_dispatches"] == []
     assert any(event["stage"] == "task_plan_normalized" for event in events)
     assert not any(event["stage"] == "task_dispatched" for event in events)

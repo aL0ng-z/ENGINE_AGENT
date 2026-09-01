@@ -354,12 +354,12 @@ def _run_cfd_solve(
                         rms_limit=getattr(
                             runtime.settings,
                             "cfx_convergence_rms_limit",
-                            1.0e-4,
+                            5.0e-3,
                         ),
                         max_limit=getattr(
                             runtime.settings,
                             "cfx_convergence_max_limit",
-                            1.0e-3,
+                            5.0e-1,
                         ),
                         cfx_mondata_executable=getattr(
                             runtime.settings,

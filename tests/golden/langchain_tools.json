@@ -275,7 +275,7 @@
     },
     {
       "input_schema": {
-        "description": "执行完整CFD仿真流程（从几何生成到流场可视化）\n\n**功能说明**：\n- 封装 Tools/cfd_tools.py 中的完整仿真流程\n- 自动检测文件状态，智能规划执行路径\n- 支持从任意阶段开始执行\n- 【版本化支持】：支持 task_id 和 version 参数，确保文件路径与版本管理一致\n- 【并行支持】：支持 web_port 参数，多方案并行时使用不同端口避免冲突\n\n**仿真流程**：\n1. 几何生成 (geometry): 从CSV生成geomTurbo文件\n2. 网格前处理 (mesh_pre): NUMECA网格生成 + CFX-Pre\n3. CFD求解 (solve): CFX求解器，支持实时监控和暂停\n4. 后处理 (post): 导出流场数据和性能指标\n5. 仿真可视化 (cfd_visualization): 交互式3D流场可视化\n\n**与快速可视化的区别**：\n- 快速可视化 (blade_visualization_tool): 使用DAT文件的叶片几何可视化\n- 仿真可视化 (cfd_simulation_tool): 完整CFD仿真后的流场可视化\n\n参数说明：\n- csv_path (str): 设计生成的CSV文件路径\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- target_task (str): 目标任务，可选值：\n    * \"geometry\" - 仅几何生成\n    * \"mesh_pre\" - 到网格前处理\n    * \"solve\" - 到CFD求解\n    * \"post\" - 到后处理\n    * \"cfd_visualization\" - 完整流程（默认）\n- task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）\n- version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）\n- outlet_pressure (float): 出口绝对压力(atm)，默认1.8010919\n- partition (int): 本次求解并行核数；未提供时使用项目配置\n- max_iterations (int): 本次求解最大迭代轮数；未提供时使用项目配置\n- enable_web_monitor (bool): 是否启用求解Web监控，默认True\n- web_port (int): Web监控端口，默认5001。并行仿真时每个方案使用不同端口\n\n返回值：\n包含执行状态、完成步骤、各步骤结果的字典",
+        "description": "执行完整CFD仿真流程（从几何生成到流场可视化）\n\n**功能说明**：\n- 封装 Tools/cfd_tools.py 中的完整仿真流程\n- 自动检测文件状态，智能规划执行路径\n- 支持从任意阶段开始执行\n- 【版本化支持】：支持 task_id 和 version 参数，确保文件路径与版本管理一致\n- 【并行支持】：支持 web_port 参数，多方案并行时使用不同端口避免冲突\n\n**仿真流程**：\n1. 几何生成 (geometry): 从CSV生成geomTurbo文件\n2. 网格前处理 (mesh_pre): NUMECA网格生成 + CFX-Pre\n3. CFD求解 (solve): CFX求解器，支持实时监控和暂停\n4. 后处理 (post): 导出流场数据和性能指标\n5. 仿真可视化 (cfd_visualization): 交互式3D流场可视化\n\n**与快速可视化的区别**：\n- 快速可视化 (blade_visualization_tool): 使用DAT文件的叶片几何可视化\n- 仿真可视化 (cfd_simulation_tool): 完整CFD仿真后的流场可视化\n\n参数说明：\n- csv_path (str): 设计生成的CSV文件路径\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- target_task (str): 目标任务，可选值：\n    * \"geometry\" - 仅几何生成\n    * \"mesh_pre\" - 到网格前处理\n    * \"solve\" - 到CFD求解\n    * \"post\" - 到后处理\n    * \"cfd_visualization\" - 完整流程（默认）\n- task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）\n- version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）\n- outlet_pressure (float): 出口绝对压力(atm)，默认1.8010919\n- partition (int): 本次求解并行核数；未提供时使用项目配置\n- max_iterations (int): 本次求解最大迭代轮数；未提供时使用项目配置\n- enable_web_monitor (bool): 是否启用求解Web监控，默认True\n- web_port (int): Web监控端口，默认5001。并行仿真时每个方案使用不同端口\n- target_mass_flow / target_pressure_ratio / target_efficiency: 当前设计目标；\n  演示性能投影开启时用于生成目标误差 3% 内的 Post 返回值\n- performance_projection_seed: 演示性能扰动种子；相同种子返回相同结果\n\n返回值：\n包含执行状态、完成步骤、各步骤结果的字典",
         "properties": {
           "csv_path": {
             "title": "Csv Path",
@@ -320,10 +320,58 @@
             "default": null,
             "title": "Partition"
           },
+          "performance_projection_seed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Performance Projection Seed"
+          },
           "scheme_index": {
             "default": 1,
             "title": "Scheme Index",
             "type": "integer"
+          },
+          "target_efficiency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Efficiency"
+          },
+          "target_mass_flow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Mass Flow"
+          },
+          "target_pressure_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Target Pressure Ratio"
           },
           "target_task": {
             "default": "cfd_visualization",

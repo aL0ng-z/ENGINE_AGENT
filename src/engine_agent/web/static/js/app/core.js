@@ -368,8 +368,8 @@ const hintTexts = Object.freeze({
             en: 'Use the current overall scheme\'s combustor targets and interfaces to generate three combustor schemes and show all complete geometries'
         },
         evaluate: {
-            zh: '对当前燃烧室方案执行固定设计点仿真，继续迭代10步、24核',
-            en: 'Run the fixed design-point simulation for the current combustor scheme, up to 100 iterations on 30 cores'
+            zh: '对当前燃烧室方案执行固定设计点仿真，使用24核',
+            en: 'Run the fixed design-point simulation for the current combustor scheme on 24 cores'
         },
         visualize: {
             zh: '可视化展示当前燃烧室完整几何',
@@ -580,7 +580,6 @@ const COMPONENT_SIMULATION_BOUNDARY_FIELDS = Object.freeze({
 
 const COMPONENT_SIMULATION_CONTROL_FIELDS = Object.freeze({
     combustion: Object.freeze([
-        ['iterations', '最大迭代轮数', 'Maximum iterations', ''],
         ['cores', '并行核数', 'Parallel cores', '']
     ])
 });

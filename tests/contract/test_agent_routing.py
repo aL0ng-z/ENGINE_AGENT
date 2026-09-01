@@ -876,7 +876,7 @@ def test_combustion_requirement_query_separates_boundaries_from_solver_controls(
     assert "1/5扇区空气质量流量：0.17 kg/s" in answer
     assert "1/5扇区燃料质量流量：0.0032 kg/s" in answer
     assert "操作压力：183559 Pa" in answer
-    assert "最大迭代轮数：100" in answer
+    assert "最大迭代轮数" not in answer
     assert "并行核数：30" in answer
     assert "燃料低热值继承总体方案" in answer
 
@@ -1211,6 +1211,9 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
     assert compressor_cfd_payload["outlet_pressure"] == pytest.approx(
         182500.0 / 101325.0
     )
+    assert compressor_cfd_payload["target_mass_flow"] == pytest.approx(0.88)
+    assert compressor_cfd_payload["target_pressure_ratio"] == pytest.approx(4.68)
+    assert compressor_cfd_payload["target_efficiency"] == pytest.approx(0.75)
     assert turbine_payload["cores"] == 30
     assert turbine_payload["maximum_iterations"] == 10
     assert turbine_payload["inlet_total_temperature_k"] == pytest.approx(1461.8)
@@ -1238,7 +1241,8 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
     assert "compressor.structural" not in pipeline["stage_order"]
     assert "turbine.structural" not in pipeline["stage_order"]
     assert pipeline["stages"]["overall.visualization"]["status"] == "success"
-    assert "每项最多 10 轮" in result["final_result"]
+    assert "每项最多" not in result["final_result"]
+    assert "求解配置：30 核" in result["final_result"]
     assert "完整 Markdown 设计报告" in result["final_result"]
     summary_payload = next(
         payload for _, tool, payload in calls if tool == "overall_pipeline_summary_tool"
@@ -2667,7 +2671,8 @@ def test_failed_turbine_scheme_can_switch_and_retry_with_explicit_controls(monke
     assert confirmation["waiting_for_user"] is True
     assert confirmation["component_state"]["selected_scheme_index"] == 2
     assert "error" not in confirmation["component_state"]
-    assert "30核，最多3轮" in confirmation["user_question"]
+    assert "求解配置：30核" in confirmation["user_question"]
+    assert "最多3轮" not in confirmation["user_question"]
     assert calls == []
 
     simulated = component_expert.component_expert_node(
@@ -2865,7 +2870,8 @@ def test_combustion_confirmation_preserves_overall_lhv_and_requested_controls(
     assert confirmation["waiting_for_user"] is True
     assert calls == []
     assert "4.308e+07" in confirmation["user_question"]
-    assert "30核，最多3轮" in confirmation["user_question"]
+    assert "求解配置：30核" in confirmation["user_question"]
+    assert "最多3轮" not in confirmation["user_question"]
 
     completed = component_expert.component_expert_node(
         {
@@ -3264,7 +3270,8 @@ def test_explicit_whole_engine_workflow_bypasses_llm_and_preserves_controls(
     assert "3 个总体方案" in plan_message
     assert "压气机智能体" in plan_message
     assert plan_message.index("燃烧室智能体") < plan_message.index("涡轮智能体")
-    assert "30 核、最多 10 轮" in plan_message
+    assert "30 核" in plan_message
+    assert "最多 10 轮" not in plan_message
     assert "跳过：特性线、结构强度" in plan_message
 
 
@@ -4527,7 +4534,7 @@ def test_compressor_solver_stage_summaries_report_convergence_and_result_scope()
     assert "流量：1.246" in cfd_summary
     assert "等熵效率：71.0800%" in cfd_summary
     assert "收敛判定：未收敛" in cfd_summary
-    assert "最终迭代 10" in cfd_summary
+    assert "最终迭代" not in cfd_summary
     assert "求解结果可用性：可用" in cfd_summary
     assert "结构强度分析成功完成" in structural_summary
     assert "应力结果文件：已生成" in structural_summary

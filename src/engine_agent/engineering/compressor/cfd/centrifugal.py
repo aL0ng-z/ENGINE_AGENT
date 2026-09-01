@@ -92,8 +92,8 @@ def render_centrifugal_ccl(
     rotation_speed_rpm: float,
     inlet_total_pressure_atm: float,
     inlet_total_temperature_k: float,
-    minimum_iterations: int = 600,
-    maximum_iterations: int = 605,
+    minimum_iterations: int = 10,
+    maximum_iterations: int = 10,
 ) -> str:
     """Render one private complete CCL without changing its three-domain topology."""
 

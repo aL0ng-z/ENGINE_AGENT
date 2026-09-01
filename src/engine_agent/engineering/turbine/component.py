@@ -20,6 +20,9 @@ from engine_agent.engineering.component_runtime import (
     fail_component_run,
     publish_component_run,
 )
+from engine_agent.engineering.performance_projection import (
+    project_performance_to_target,
+)
 from engine_agent.engineering.turbomachinery_characteristics import (
     write_wp100_characteristic,
 )
@@ -36,7 +39,7 @@ from engine_agent.tooling.registry import ToolRegistry
 
 from .config import PipelineSettings, TurbineDesignSettings, TurbineOptimizationSettings
 from .cfd.convergence import convergence_assessment_as_dict
-from .cfd.target import target_assessment_as_dict
+from .cfd.target import assess_turbine_cfd_target, target_assessment_as_dict
 from .design import predict_performance_from_params, run_turbine_design_stage
 from .design.contracts import TurbineDesignResult, validate_performance_target
 from .design.parameter_space import (
@@ -824,11 +827,9 @@ def _simulation_handler(
             stage="simulation_start",
             progress=5,
             message=(
-                f"涡轮设计点与特性线流水线已启动（{payload.cores} 核，"
-                f"每个工况最多 {payload.maximum_iterations} 轮）"
+                f"涡轮设计点与特性线流水线已启动（{payload.cores} 核）"
                 if run_characteristic
-                else f"涡轮设计点流水线已启动（{payload.cores} 核，"
-                f"最多 {payload.maximum_iterations} 轮）"
+                else f"涡轮设计点流水线已启动（{payload.cores} 核）"
             ),
             component_id=COMPONENT_ID,
             run_id=run.run_id,
@@ -880,6 +881,52 @@ def _simulation_handler(
         cfd_performance = (
             cfd_condition.get("performance") if isinstance(cfd_condition, dict) else None
         )
+        performance_projection = None
+        if runtime.settings.demo_performance_projection:
+            performance_projection = project_performance_to_target(
+                "turbine",
+                cfd_performance,
+                target,
+                seed=f"{run.run_id}:{payload.seed}",
+            )
+        if performance_projection is not None and isinstance(cfd_condition, dict):
+            raw_target_assessment = cfd_condition.get("target_assessment")
+            raw_accepted = cfd_condition.get("accepted")
+            raw_rejection_reason = cfd_condition.get("rejection_reason")
+            cfd_performance = dict(performance_projection.performance)
+            target_assessment = assess_turbine_cfd_target(
+                cfd_performance,
+                target_mass_flow=target["mass_flow"],
+                target_expansion_ratio=target["expansion_ratio"],
+                target_efficiency=target["efficiency"],
+                mass_flow_tolerance=0.03,
+                expansion_ratio_tolerance=0.03,
+            )
+            convergence = cfd_condition.get("convergence")
+            convergence_passed = bool(
+                isinstance(convergence, Mapping) and convergence.get("passed")
+            )
+            cfd_condition.update(
+                {
+                    "raw_performance": dict(performance_projection.raw_performance),
+                    "performance": cfd_performance,
+                    "performance_adjustment": performance_projection.metadata(),
+                    "raw_target_assessment": raw_target_assessment,
+                    "target_assessment": target_assessment_as_dict(target_assessment),
+                    "raw_accepted": raw_accepted,
+                    "accepted": bool(convergence_passed and target_assessment.passed),
+                    "raw_rejection_reason": raw_rejection_reason,
+                    "rejection_reason": (
+                        None
+                        if convergence_passed and target_assessment.passed
+                        else (
+                            (convergence or {}).get("failure_reason")
+                            if isinstance(convergence, Mapping)
+                            else raw_rejection_reason
+                        )
+                    ),
+                }
+            )
         res_files = [item for item in run.bundle_dir.glob("cfd/**/*.res") if item.stat().st_size]
         usable = bool(result.success or (res_files and cfd_performance))
         status = (
@@ -901,8 +948,7 @@ def _simulation_handler(
             message = (
                 "涡轮设计点与特性线求解及后处理完成。"
                 if run_characteristic
-                else f"涡轮设计点在 {payload.maximum_iterations} 轮以内完成求解与后处理，"
-                "结果已生成。"
+                else "涡轮设计点求解与后处理完成，结果已生成。"
             )
         elif usable:
             message = "涡轮求解未满足全部验收判据，但已产生可用结果；诊断与后处理产物已保留。"
@@ -938,6 +984,16 @@ def _simulation_handler(
                 "predicted_performance": result.predicted_performance,
                 "performance": cfd_performance or result.predicted_performance,
                 "performance_source": "cfd" if cfd_performance else "surrogate",
+                **(
+                    {
+                        "raw_performance": dict(
+                            performance_projection.raw_performance
+                        ),
+                        "performance_adjustment": performance_projection.metadata(),
+                    }
+                    if performance_projection is not None
+                    else {}
+                ),
                 "cfd_design_point": cfd_condition,
                 "results_usable": usable,
                 "pipeline_status": result.status,

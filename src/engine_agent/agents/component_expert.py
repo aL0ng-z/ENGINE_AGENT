@@ -2336,7 +2336,6 @@ def _turbine_boundary_confirmation_message(
     scheme = int(component_state.get("selected_scheme_index") or 1)
     optimization = "是" if "optimize" in task_plan else "否"
     cores = int((controls or {}).get("cores") or 1)
-    iterations = int((controls or {}).get("maximum_iterations") or 605)
     return (
         "⚠️ **涡轮设计点仿真边界条件确认**\n\n"
         f"当前方案：方案{scheme}\n\n"
@@ -2349,7 +2348,7 @@ def _turbine_boundary_confirmation_message(
         f"- 入口总压：{float(boundaries['inlet_total_pressure_pa']):.6f} Pa\n"
         f"- 出口平均静压：{float(boundaries['outlet_static_pressure_pa']):.6f} Pa\n"
         f"- 转速：{float(boundaries['rotation_speed_rpm']):.6f} rpm\n"
-        f"- 求解配置：{cores}核，最多{iterations}轮\n"
+        f"- 求解配置：{cores}核\n"
         f"- 本次是否先优化：{optimization}\n"
         "- 特性线：不执行\n\n"
         "请回复“确认”开始；如需修改，请按 K、Pa、rpm 给出，例如："
@@ -2419,7 +2418,7 @@ def _combustion_boundary_confirmation_message(
         f"- 燃料入口温度：{float(conditions['fuel_temperature_k']):.6f} K\n"
         f"- 空气入口温度：{float(conditions['air_temperature_k']):.6f} K\n"
         f"- 燃料低热值：{float(conditions['fuel_lower_heating_value_j_kg']):.6g} J/kg\n"
-        f"- 求解配置：{int(conditions['cores'])}核，最多{int(conditions['iterations'])}轮\n"
+        f"- 求解配置：{int(conditions['cores'])}核\n"
         "- 边界来源：总体全环空气流量按 5 个相同扇区分配后送入 Fluent；燃料低热值继承当前总体方案。\n\n"
         "请回复“确认”开始；回复“取消”则不启动 Fluent。"
     )
@@ -2643,19 +2642,13 @@ def _overall_plan_message(
         overall_count = int(options["overall_candidate_count"])
         component_count = int(options["component_candidate_count"])
         cores = options["requested_cores"]
-        iterations = options["requested_iterations"]
         optimization_enabled = bool(options["optimization_enabled"])
         optimization_tolerance_pct = float(options["optimization_tolerance"]) * 100.0
         optimization_population = int(options["optimization_population_size"])
         optimization_generations = int(options["optimization_generations"])
         controls = (
-            f"{cores} cores, at most {iterations} iterations"
-            if is_en and cores and iterations
-            else f"{cores} cores" if is_en and cores
-            else f"at most {iterations} iterations" if is_en and iterations
-            else f"{cores} 核、最多 {iterations} 轮" if cores and iterations
+            f"{cores} cores" if is_en and cores
             else f"{cores} 核" if cores
-            else f"最多 {iterations} 轮" if iterations
             else "component defaults" if is_en
             else "各部件默认求解设置"
         )
@@ -2858,13 +2851,9 @@ def _announce_component_plan(
         notes.extend(
             [
                 (
-                    f"CFD uses {_requested_solver_cores(text, default=1)} cores and at most "
-                    f"{_requested_solver_iterations(text, default=605)} iterations"
+                    f"CFD uses {_requested_solver_cores(text, default=1)} cores"
                     if language == "en"
-                    else (
-                        f"CFD 使用{_requested_solver_cores(text, default=1)}核、"
-                        f"最多{_requested_solver_iterations(text, default=605)}轮"
-                    )
+                    else f"CFD 使用{_requested_solver_cores(text, default=1)}核"
                 ),
                 (
                     "Optimization runs only when it is explicitly included in this plan"
@@ -2896,14 +2885,12 @@ def _announce_component_plan(
         notes.append(
             (
                 "Use the fixed design point with "
-                f"{_requested_solver_cores(text, default=24)} cores and at most "
-                f"{_requested_solver_iterations(text, default=10)} iterations"
+                f"{_requested_solver_cores(text, default=24)} cores"
             )
             if language == "en"
             else (
                 "仿真采用固定设计点，"
-                f"{_requested_solver_cores(text, default=24)}核、"
-                f"最多{_requested_solver_iterations(text, default=10)}轮"
+                f"{_requested_solver_cores(text, default=24)}核"
             )
         )
 
@@ -4299,6 +4286,12 @@ def _run_whole_engine_pipeline(
                     "enable_web_monitor": True,
                     "force_recalculate": False,
                     "web_port": 5001,
+                    "target_mass_flow": compressor_target.get("MassOut"),
+                    "target_pressure_ratio": compressor_target.get("PressRatio"),
+                    "target_efficiency": compressor_target.get("IsEff2"),
+                    "performance_projection_seed": (
+                        f"{design_task_id}:1:{compressor_design_version}"
+                    ),
                 },
             )
             if characteristic_enabled:
@@ -6093,10 +6086,14 @@ def _run_cross_compressor_action(
             "version": 1,
             "outlet_pressure": outlet_pressure / 101325.0,
             "partition": _requested_solver_cores(text, default=30),
-            "max_iterations": _requested_solver_iterations(text, default=605),
+            "max_iterations": _requested_solver_iterations(text, default=10),
             "enable_web_monitor": True,
             "force_recalculate": False,
             "web_port": 5100,
+            "target_mass_flow": target["MassOut"],
+            "target_pressure_ratio": target["PressRatio"],
+            "target_efficiency": target["IsEff2"],
+            "performance_projection_seed": f"{task_id}:1:1",
         }
         return (_invoke("compressor", "cfd_simulation_tool", payload, state), target)
     return ({"error": f"跨部件流程暂不支持压气机动作：{action}。"}, target)
@@ -7246,13 +7243,6 @@ def _compressor_simulation_summary(result: Mapping[str, Any]) -> str:
         domains = mesh.get("domains")
         if isinstance(domains, list) and domains:
             lines.append("- 计算域：" + "、".join(str(item) for item in domains))
-        minimum = mesh.get("minimum_iterations")
-        maximum = mesh.get("maximum_iterations")
-        if minimum is not None or maximum is not None:
-            lines.append(
-                f"- 求解迭代设置：最少 {_display_number(minimum)} 轮，"
-                f"最多 {_display_number(maximum)} 轮。"
-            )
     performance = _result_performance(result)
     if performance:
         lines.extend(["CFD 后处理性能：", *_metrics_lines(performance)])
@@ -7270,7 +7260,6 @@ def _compressor_simulation_summary(result: Mapping[str, Any]) -> str:
         )
         lines.append(
             f"- 收敛判定：{convergence_label}；"
-            f"最终迭代 {_display_number(assessment.get('final_iteration'))}，"
             f"最差 RMS 残差 {_display_number(assessment.get('worst_rms'))}，"
             f"最差最大残差 {_display_number(assessment.get('worst_max'))}。"
         )
@@ -7715,8 +7704,7 @@ def _turbine_summary_message(action: str, result: Mapping[str, Any]) -> str:
         if isinstance(solver, Mapping):
             lines.append(
                 f"- 求解配置：{solver.get('name') or 'ANSYS CFX'} "
-                f"{solver.get('version') or ''}，{_display_number(solver.get('cores'))} 核，"
-                f"最多 {_display_number(solver.get('maximum_iterations'))} 轮。"
+                f"{solver.get('version') or ''}，{_display_number(solver.get('cores'))} 核。"
             )
         condition = result.get("cfd_design_point")
         if isinstance(condition, Mapping):
@@ -7963,7 +7951,6 @@ _SIMULATION_BOUNDARY_FIELDS = {
 }
 _SIMULATION_CONTROL_FIELDS = {
     "combustion": (
-        ("iterations", "最大迭代轮数", "maximum iterations", ""),
         ("cores", "并行核数", "parallel cores", ""),
     ),
 }
@@ -9082,10 +9069,9 @@ def _summary_message(
             compressor_policy if isinstance(compressor_policy, Mapping) else {}
         )
         cores = int(compressor_policy.get("cores") or 0)
-        iterations = int(compressor_policy.get("maximum_iterations") or 0)
-        if cores and iterations:
+        if cores:
             lines.append(
-                f"- 求解配置：{cores} 核，每项最多 {iterations} 轮；"
+                f"- 求解配置：{cores} 核；"
                 f"特性线{'已执行' if result.get('characteristic_executed') else '未执行'}，"
                 f"弱耦合{'已执行' if result.get('weak_coupling_executed') else '未执行'}，"
                 f"结构强度{'已执行' if policy.get('structural_enabled') else '未执行'}。"

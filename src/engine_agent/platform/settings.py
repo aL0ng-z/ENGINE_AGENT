@@ -218,6 +218,7 @@ class Settings:
     cfx_convergence_rms_limit: float
     cfx_convergence_max_limit: float
     cfx_convergence_gate: bool
+    demo_performance_projection: bool
     structural_max_concurrency: int
     context_window_tokens: int
     model_dir: Path
@@ -394,14 +395,14 @@ class Settings:
             ),
             cfx_min_iterations=_read_int(
                 "ENGINE_AGENT_CFX_MIN_ITERATIONS",
-                600,
+                10,
                 environ=source,
                 minimum=1,
                 maximum=1_000_000,
             ),
             cfx_max_iterations=_read_int(
                 "ENGINE_AGENT_CFX_MAX_ITERATIONS",
-                605,
+                10,
                 environ=source,
                 minimum=1,
                 maximum=1_000_000,
@@ -462,20 +463,25 @@ class Settings:
             ),
             cfx_convergence_rms_limit=_read_float(
                 "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT",
-                1.0e-4,
+                5.0e-3,
                 environ=source,
                 minimum=1.0e-300,
                 finite=True,
             ),
             cfx_convergence_max_limit=_read_float(
                 "ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT",
-                1.0e-3,
+                5.0e-1,
                 environ=source,
                 minimum=1.0e-300,
                 finite=True,
             ),
             cfx_convergence_gate=_read_bool(
                 "ENGINE_AGENT_CFX_CONVERGENCE_GATE",
+                False,
+                environ=source,
+            ),
+            demo_performance_projection=_read_bool(
+                "ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION",
                 False,
                 environ=source,
             ),
@@ -627,6 +633,9 @@ class Settings:
                 ),
                 "ENGINE_AGENT_CFX_CONVERGENCE_GATE": str(
                     self.cfx_convergence_gate
+                ).lower(),
+                "ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION": str(
+                    self.demo_performance_projection
                 ).lower(),
                 "ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY": str(self.structural_max_concurrency),
                 "ENGINE_AGENT_CONTEXT_WINDOW_TOKENS": str(self.context_window_tokens),

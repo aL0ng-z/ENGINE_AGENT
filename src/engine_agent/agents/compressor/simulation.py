@@ -2446,6 +2446,18 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                         "enable_web_monitor": True,
                         "force_recalculate": force_recalculate,
                         "web_port": web_port,
+                        "target_mass_flow": (
+                            (state.get("performance_targets") or {}).get("MassOut")
+                        ),
+                        "target_pressure_ratio": (
+                            (state.get("performance_targets") or {}).get("PressRatio")
+                        ),
+                        "target_efficiency": (
+                            (state.get("performance_targets") or {}).get("IsEff2")
+                        ),
+                        "performance_projection_seed": (
+                            f"{task_id}:{scheme_index}:{version}"
+                        ),
                     },
                     state=state,
                 )
