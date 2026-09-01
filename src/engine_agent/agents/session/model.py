@@ -14,7 +14,12 @@ from ._utils import migrate_legacy_param_keys as _migrate_legacy_param_keys
 from ._utils import safe_fmt as _safe_fmt
 from ._utils import synchronized
 from .versioning import VersioningMixin
-from ..state import CHARACTERISTIC_CONFIG_DEFAULTS
+from ..state import (
+    BLADE_22D_PARAM_NAMES,
+    BLADE_22D_PARAMETER_SPECS,
+    CHARACTERISTIC_CONFIG_DEFAULTS,
+    validate_agent_params_22d as validate_params_22d,
+)
 
 
 def _stamp_legacy_message_ids(history: list[dict]) -> None:
@@ -61,15 +66,22 @@ class ConversationMemory(VersioningMixin):
             "active_design_ref": None,  # 当前活动 task/scheme/version 制品引用
             "selected_scheme_indices": [],  # 最近一次明确选择的方案
             "performance_by_scheme": {},  # 最近评估结果（按真实方案编号）
+            "component_id": "compressor",  # 最近一次自动路由到的部件
+            "component_workspaces": {},  # 同一会话内各部件的独立工程状态
+            "full_access_mode": False,  # 当前会话是否自动批准工程求解启动
             # ==================== 新增：方案版本管理 ====================
             "scheme_versions": {},  # 方案版本记录 {"task_id::scheme_idx": {...}}
             # ==================== 新增：仿真配置和结果 ====================
             "simulation_config": {
-                "cfd": {"outlet_pressure": 6000.0},
+                "cfd": {
+                    "outlet_pressure": 1.8010919,
+                    "partitions": 20,
+                    "max_iterations": 605,
+                },
                 "structural": {
-                    "rotation_speed": 22080,
-                    "density": 7850,
-                    "youngs_modulus": 2.1e11,
+                    "rotation_speed": 61000,
+                    "density": 4500,
+                    "youngs_modulus": 1.11e11,
                     "poisson_ratio": 0.3,
                 },
                 "characteristic": deepcopy(CHARACTERISTIC_CONFIG_DEFAULTS),
@@ -293,9 +305,9 @@ class ConversationMemory(VersioningMixin):
         # 添加到对话历史
         self.add_system_event(
             "task_completed",
-            f"设计任务完成：根据目标（流量={performance_targets.get('flow_rate')}, "
-            f"效率={performance_targets.get('efficiency')}, "
-            f"压比={performance_targets.get('pressure_ratio')}）生成了 {len(generated_schemes)} 个设计方案",
+            f"设计任务完成：根据目标（流量={performance_targets.get('MassOut')}, "
+            f"效率={performance_targets.get('IsEff2')}, "
+            f"压比={performance_targets.get('PressRatio')}）生成了 {len(generated_schemes)} 个设计方案",
             turn_id=turn_id,
         )
 
@@ -329,9 +341,9 @@ class ConversationMemory(VersioningMixin):
             perf = result.get("performance", {})
             v_info = f"v{versions.get(idx, 1)}" if versions else ""
             summary_parts.append(
-                f"方案{idx}{v_info}: 流量={perf.get('flow_rate', 'N/A')}, "
-                f"效率={perf.get('efficiency', 'N/A')}, "
-                f"压比={perf.get('pressure_ratio', 'N/A')}"
+                f"方案{idx}{v_info}: 流量={perf.get('MassOut', 'N/A')}, "
+                f"效率={perf.get('IsEff2', 'N/A')}, "
+                f"压比={perf.get('PressRatio', 'N/A')}"
             )
 
         self.add_system_event(
@@ -369,8 +381,8 @@ class ConversationMemory(VersioningMixin):
 
         # 构建摘要
         improvement = optimization_result.get("improvement", {})
-        primary_obj = optimization_config.get("primary_objective", "efficiency")
-        obj_names = {"efficiency": "效率", "flow": "流量", "pressure_ratio": "压比"}
+        primary_obj = optimization_config.get("primary_objective", "IsEff2")
+        obj_names = {"IsEff2": "效率", "flow": "流量", "PressRatio": "压比"}
 
         primary_change = improvement.get(primary_obj, {}).get("percent", 0)
 
@@ -553,8 +565,8 @@ class ConversationMemory(VersioningMixin):
                 targets = task.get("targets", {})
                 parts.append(
                     f"- {is_active}{task_id}: "
-                    f"流量={targets.get('flow_rate')}, 效率={targets.get('efficiency')}, "
-                    f"压比={targets.get('pressure_ratio')}, 共{task.get('scheme_count')}个方案"
+                    f"流量={targets.get('MassOut')}, 效率={targets.get('IsEff2')}, "
+                    f"压比={targets.get('PressRatio')}, 共{task.get('scheme_count')}个方案"
                 )
 
         # 方案版本状态（包含参数变化详情）
@@ -604,11 +616,11 @@ class ConversationMemory(VersioningMixin):
         targets = self.current_state.get("performance_targets")
         if targets:
             parts.append(f"\n### 用户设定的性能目标")
-            parts.append(f"- 流量: {targets.get('flow_rate', 'N/A')} kg/s")
-            parts.append(f"- 效率: {targets.get('efficiency', 'N/A')}")
-            parts.append(f"- 压比: {targets.get('pressure_ratio', 'N/A')}")
+            parts.append(f"- 流量: {targets.get('MassOut', 'N/A')} kg/s")
+            parts.append(f"- 效率: {targets.get('IsEff2', 'N/A')}")
+            parts.append(f"- 压比: {targets.get('PressRatio', 'N/A')}")
 
-        # 设计方案（包含完整21维参数，显示初始值和当前版本值）
+        # 设计方案（包含完整22维参数，显示初始值和当前版本值）
         schemes = self.current_state.get("design_schemes")
         if schemes:
             parts.append(f"\n### 已生成的设计方案")
@@ -620,11 +632,11 @@ class ConversationMemory(VersioningMixin):
                 current_ver = version_info.get("current_version", 1)
 
                 if current_ver > 1:
-                    parts.append(f"\n**方案{i}的21维叶片参数（初始 v1）：**")
+                    parts.append(f"\n**方案{i}的22维叶片参数（初始 v1）：**")
                 else:
-                    parts.append(f"\n**方案{i}的21维叶片参数：**")
-                # 完整输出21维参数，按叶根/叶中/叶顶分组
-                parts.append(self._format_21d_params(scheme, compact=True))
+                    parts.append(f"\n**方案{i}的22维叶片参数：**")
+                # 完整输出正式22维参数，按两个 span 分组。
+                parts.append(self._format_22d_params(scheme, compact=True))
 
                 # 如果有更新版本，显示当前版本的参数
                 if current_ver > 1 and active_id:
@@ -632,39 +644,12 @@ class ConversationMemory(VersioningMixin):
                         latest_params = self.get_versioned_params_from_csv(
                             active_id, i, current_ver
                         )
-                        if latest_params and len(latest_params) == 21:
+                        if latest_params and len(latest_params) == 22:
                             parts.append(f"\n**方案{i}的当前参数（v{current_ver}，优化后）：**")
-                            # 用参数名格式化最新版本
-                            param_short_names = [
-                                "进口角",
-                                "出口角",
-                                "弦长",
-                                "厚度",
-                                "厚度位置",
-                                "掠",
-                                "弯",
-                                "进口角",
-                                "出口角",
-                                "弦长",
-                                "厚度",
-                                "厚度位置",
-                                "掠",
-                                "弯",
-                                "进口角",
-                                "出口角",
-                                "弦长",
-                                "厚度",
-                                "厚度位置",
-                                "掠",
-                                "弯",
-                            ]
-                            for section, start_idx in [("叶根", 0), ("叶中", 7), ("叶顶", 14)]:
-                                section_vals = []
-                                for j in range(7):
-                                    name = param_short_names[start_idx + j]
-                                    val = latest_params[start_idx + j]
-                                    section_vals.append(f"{name}={_safe_fmt(val)}")
-                                parts.append(f"- {section}: {', '.join(section_vals)}")
+                            latest_mapping = dict(
+                                zip(BLADE_22D_PARAM_NAMES, latest_params, strict=True)
+                            )
+                            parts.append(self._format_22d_params(latest_mapping, compact=True))
                     except Exception as e:
                         print(f"[Memory] 读取方案{i}当前版本参数失败: {e}")
 
@@ -676,9 +661,9 @@ class ConversationMemory(VersioningMixin):
                 perf = result.get("performance", {})
 
                 parts.append(
-                    f"- 方案{idx}: 流量={_safe_fmt(perf.get('flow_rate'))}, "
-                    f"效率={_safe_fmt(perf.get('efficiency'))}, "
-                    f"压比={_safe_fmt(perf.get('pressure_ratio'))}"
+                    f"- 方案{idx}: 流量={_safe_fmt(perf.get('MassOut'))}, "
+                    f"效率={_safe_fmt(perf.get('IsEff2'))}, "
+                    f"压比={_safe_fmt(perf.get('PressRatio'))}"
                 )
 
                 # 如果有目标，计算偏差
@@ -688,37 +673,37 @@ class ConversationMemory(VersioningMixin):
                         flow_diff = (
                             (
                                 (
-                                    float(perf.get("flow_rate", 0))
-                                    - float(targets.get("flow_rate", 0))
+                                    float(perf.get("MassOut", 0))
+                                    - float(targets.get("MassOut", 0))
                                 )
-                                / float(targets.get("flow_rate", 1))
+                                / float(targets.get("MassOut", 1))
                                 * 100
                             )
-                            if targets.get("flow_rate")
+                            if targets.get("MassOut")
                             else 0
                         )
                         eff_diff = (
                             (
                                 (
-                                    float(perf.get("efficiency", 0))
-                                    - float(targets.get("efficiency", 0))
+                                    float(perf.get("IsEff2", 0))
+                                    - float(targets.get("IsEff2", 0))
                                 )
-                                / float(targets.get("efficiency", 1))
+                                / float(targets.get("IsEff2", 1))
                                 * 100
                             )
-                            if targets.get("efficiency")
+                            if targets.get("IsEff2")
                             else 0
                         )
                         pr_diff = (
                             (
                                 (
-                                    float(perf.get("pressure_ratio", 0))
-                                    - float(targets.get("pressure_ratio", 0))
+                                    float(perf.get("PressRatio", 0))
+                                    - float(targets.get("PressRatio", 0))
                                 )
-                                / float(targets.get("pressure_ratio", 1))
+                                / float(targets.get("PressRatio", 1))
                                 * 100
                             )
-                            if targets.get("pressure_ratio")
+                            if targets.get("PressRatio")
                             else 0
                         )
                         parts.append(
@@ -753,14 +738,14 @@ class ConversationMemory(VersioningMixin):
             cfd_cfg = sim_config.get("cfd", {})
             if cfd_cfg:
                 parts.append(f"**CFD仿真配置：**")
-                parts.append(f"- 出口压力: {cfd_cfg.get('outlet_pressure', 6000)} Pa")
+                parts.append(f"- 出口绝对压力: {cfd_cfg.get('outlet_pressure', 1.8010919)} atm")
 
             struct_cfg = sim_config.get("structural", {})
             if struct_cfg:
                 parts.append(f"**结构强度配置：**")
-                parts.append(f"- 转速: {struct_cfg.get('rotation_speed', 22080)} rpm")
-                parts.append(f"- 材料密度: {struct_cfg.get('density', 7850)} kg/m³")
-                parts.append(f"- 杨氏模量: {struct_cfg.get('youngs_modulus', 2.1e11):.2e} Pa")
+                parts.append(f"- 转速: {struct_cfg.get('rotation_speed', 61000)} rpm")
+                parts.append(f"- 材料密度: {struct_cfg.get('density', 4500)} kg/m³")
+                parts.append(f"- 杨氏模量: {struct_cfg.get('youngs_modulus', 1.11e11):.2e} Pa")
                 parts.append(f"- 泊松比: {struct_cfg.get('poisson_ratio', 0.3)}")
 
             char_cfg = sim_config.get("characteristic", {})
@@ -779,7 +764,7 @@ class ConversationMemory(VersioningMixin):
                 )
                 parts.append(f"- 最大迭代次数: {char_cfg.get('max_iterations', 50)}")
                 parts.append(f"- 二分精度: {char_cfg.get('binary_search_tolerance', 100)} Pa")
-                parts.append(f"- 设计转速: {char_cfg.get('design_speed_rpm', 22080)} rpm")
+                parts.append(f"- 设计转速: {char_cfg.get('design_speed_rpm', 61000)} rpm")
 
         # 仿真结果（新增）
         sim_results = self.current_state.get("simulation_results", {})
@@ -816,18 +801,10 @@ class ConversationMemory(VersioningMixin):
                     perf = result.get("performance", {})
                     if perf:
                         if analysis_type == "cfd":
-                            flow_rate = perf.get(
-                                "flow_rate",
-                                perf.get("mass_flow_rate", perf.get("MassFlow")),
-                            )
-                            pressure_ratio = perf.get(
-                                "pressure_ratio",
-                                perf.get("PressureRatio"),
-                            )
                             parts.append(
-                                f"  CFD真实流量={_safe_fmt(flow_rate)}, "
-                                f"CFD真实效率={_safe_fmt(perf.get('efficiency'))}, "
-                                f"CFD真实压比={_safe_fmt(pressure_ratio)}"
+                                f"  CFD真实流量={_safe_fmt(perf.get('MassOut'))}, "
+                                f"CFD真实效率={_safe_fmt(perf.get('IsEff2'))}, "
+                                f"CFD真实压比={_safe_fmt(perf.get('PressRatio'))}"
                             )
 
                     # 查找并展示关联的详细CFD性能数据
@@ -898,9 +875,9 @@ class ConversationMemory(VersioningMixin):
                     for spd, sdata in speed_results.items():
                         num_pts = sdata.get("num_points", 0)
                         # ★ 显示性能范围
-                        mf_range = sdata.get("mass_flow_range")
-                        pr_range = sdata.get("pressure_ratio_range")
-                        ef_range = sdata.get("efficiency_range")
+                        mf_range = sdata.get("MassOut_range")
+                        pr_range = sdata.get("PressRatio_range")
+                        ef_range = sdata.get("IsEff2_range")
                         range_info = ""
                         if mf_range:
                             range_info += (
@@ -920,7 +897,7 @@ class ConversationMemory(VersioningMixin):
                         op_points = sdata.get("operating_points", [])
                         if op_points:
                             parts.append(
-                                f"    工况点详细数据 (BackPressure[Pa] | MassFlow[kg/s] | PressureRatio | Efficiency):"
+                                f"    工况点详细数据 (BackPressure[Pa] | MassOut[kg/s] | PressRatio | IsEff2):"
                             )
                             display_points = op_points
                             if len(op_points) > 20:
@@ -929,9 +906,9 @@ class ConversationMemory(VersioningMixin):
                             for pt in display_points:
                                 if isinstance(pt, dict):
                                     bp = _safe_fmt(pt.get("BackPressure", "N/A"))
-                                    mf = _safe_fmt(pt.get("MassFlow", "N/A"), ".4f")
-                                    pr = _safe_fmt(pt.get("PressureRatio", "N/A"), ".4f")
-                                    ef = _safe_fmt(pt.get("Efficiency", "N/A"), ".4f")
+                                    mf = _safe_fmt(pt.get("MassOut", "N/A"), ".4f")
+                                    pr = _safe_fmt(pt.get("PressRatio", "N/A"), ".4f")
+                                    ef = _safe_fmt(pt.get("IsEff2", "N/A"), ".4f")
                                     parts.append(f"    | {bp} | {mf} | {pr} | {ef} |")
 
                 if char_data.get("multi_speed_plot"):
@@ -970,8 +947,8 @@ class ConversationMemory(VersioningMixin):
                 targets = req.get("performance_targets", {})
                 result = task.get("result", {})
                 parts.append(
-                    f"- 目标: 流量={targets.get('flow_rate')}, "
-                    f"效率={targets.get('efficiency')}, 压比={targets.get('pressure_ratio')}"
+                    f"- 目标: 流量={targets.get('MassOut')}, "
+                    f"效率={targets.get('IsEff2')}, 压比={targets.get('PressRatio')}"
                 )
                 parts.append(
                     f"- 参数: top_k={req.get('top_k')}, "
@@ -989,9 +966,9 @@ class ConversationMemory(VersioningMixin):
                 for idx, eval_result in evaluations.items():
                     perf = eval_result.get("performance", {})
                     parts.append(
-                        f"- 方案{idx}结果: 流量={_safe_fmt(perf.get('flow_rate'))}, "
-                        f"效率={_safe_fmt(perf.get('efficiency'))}, "
-                        f"压比={_safe_fmt(perf.get('pressure_ratio'))}"
+                        f"- 方案{idx}结果: 流量={_safe_fmt(perf.get('MassOut'))}, "
+                        f"效率={_safe_fmt(perf.get('IsEff2'))}, "
+                        f"压比={_safe_fmt(perf.get('PressRatio'))}"
                     )
 
             elif task_type == "optimize":
@@ -1027,8 +1004,9 @@ class ConversationMemory(VersioningMixin):
                 perf = result.get("performance", {})
                 if perf:
                     parts.append(
-                        f"- 性能结果: 流量={_safe_fmt(perf.get('mass_flow_rate'))}, "
-                        f"效率={_safe_fmt(perf.get('efficiency'))}"
+                        f"- 性能结果: 流量={_safe_fmt(perf.get('MassOut'))}, "
+                        f"效率={_safe_fmt(perf.get('IsEff2'))}, "
+                        f"压比={_safe_fmt(perf.get('PressRatio'))}"
                     )
 
             elif task_type == "characteristic":
@@ -1089,113 +1067,64 @@ class ConversationMemory(VersioningMixin):
         return summaries
 
     def _extract_key_params(self, scheme: Dict[str, Any]) -> str:
-        """提取关键几何参数"""
-        # 提取几个最重要的参数
-        key_params = []
-        param_names = ["Chord_b", "Gamma_b", "Theta_c_b", "Chord_t", "Gamma_t"]
+        """Extract a compact subset from the native centrifugal contract."""
 
-        for name in param_names:
-            if name in scheme:
-                key_params.append(f"{name}={_safe_fmt(scheme[name])}")
+        names = (
+            "span=0.angle_in_metal",
+            "span=0.thickness.max_thickness",
+            "span=1.angle_in_metal",
+            "span=1.thickness.max_thickness",
+        )
+        parts = [
+            f"{name}={_safe_fmt(scheme[name])}"
+            for name in names
+            if name in scheme
+        ]
+        return ", ".join(parts) if parts else "22维离心参数详情已保存"
 
-        return ", ".join(key_params) if key_params else "参数详情已保存"
-
-    def _format_21d_params(self, scheme: Dict[str, Any], compact: bool = False) -> str:
-        """格式化21维叶片参数"""
-        # 21维参数的标准顺序和中文名称
-        param_mapping = {
-            # 叶根参数（7个）- β₁/β₂/C/T/TP/RS/RB
-            "root_Angle_in（叶根进口金属角[°]）": ("叶根β₁(前缘角)", "°"),
-            "root_Angle_out（叶根出口金属角[°]）": ("叶根β₂(尾缘角)", "°"),
-            "root_Chord（叶根弦长[m]）": ("叶根C(弦长)", "m"),
-            "root_THmax_CH（叶根最大相对厚度[%]）": ("叶根T(厚度)", "%"),
-            "root_THmaxP（叶根最大相对厚度位置[-]）": ("叶根TP(厚度位置)", ""),
-            "root_SWA（叶根掠[m]）": ("叶根RS(掠)", "m"),
-            "root_BOWA（叶根弯[m]）": ("叶根RB(弯)", "m"),
-            # 叶中参数（7个）- β₁/β₂/C/T/TP/RS/RB
-            "mid_Angle_in（叶中进口金属角[°]）": ("叶中β₁(前缘角)", "°"),
-            "mid_Angle_out（叶中出口金属角[°]）": ("叶中β₂(尾缘角)", "°"),
-            "mid_Chord（叶中弦长[m]）": ("叶中C(弦长)", "m"),
-            "mid_THmax_CH（叶中最大相对厚度[%]）": ("叶中T(厚度)", "%"),
-            "mid_THmaxP（叶中最大相对厚度位置[-]）": ("叶中TP(厚度位置)", ""),
-            "mid_SWA（叶中掠[m]）": ("叶中RS(掠)", "m"),
-            "mid_BOWA（叶中弯[m]）": ("叶中RB(弯)", "m"),
-            # 叶顶参数（7个）- β₁/β₂/C/T/TP/RS/RB
-            "tip_Angle_in（叶顶进口金属角[°]）": ("叶顶β₁(前缘角)", "°"),
-            "tip_Angle_out（叶顶出口金属角[°]）": ("叶顶β₂(尾缘角)", "°"),
-            "tip_Chord（叶顶弦长[m]）": ("叶顶C(弦长)", "m"),
-            "tip_THmax_CH（叶顶最大相对厚度[%]）": ("叶顶T(厚度)", "%"),
-            "tip_THmaxP（叶顶最大相对厚度位置[-]）": ("叶顶TP(厚度位置)", ""),
-            "tip_SWA（叶顶掠[m]）": ("叶顶RS(掠)", "m"),
-            "tip_BOWA（叶顶弯[m]）": ("叶顶RB(弯)", "m"),
-        }
+    def _format_22d_params(self, scheme: Dict[str, Any], compact: bool = False) -> str:
+        """Format the canonical 22D centrifugal parameter mapping."""
 
         if compact:
-            # 紧凑格式：分叶根/叶中/叶顶三行
-            parts = []
-            for section, prefix in [("叶根", "root_"), ("叶中", "mid_"), ("叶顶", "tip_")]:
-                section_params = []
-                for full_key, (short_name, unit) in param_mapping.items():
-                    if prefix in full_key:
-                        value = scheme.get(full_key)
-                        if value is not None:
-                            section_params.append(
-                                f"{short_name.replace(section, '')}={_safe_fmt(value)}"
-                            )
-                parts.append(f"- {section}: {', '.join(section_params)}")
-            return "\n".join(parts)
-        else:
-            # 详细格式
-            parts = []
-            for full_key, (short_name, unit) in param_mapping.items():
-                value = scheme.get(full_key)
-                if value is not None:
-                    parts.append(f"- {short_name}: {_safe_fmt(value, '.4f')}{unit}")
-            return "\n".join(parts)
+            sections = []
+            for span in (0, 1):
+                prefix = f"span={span}."
+                values = [
+                    f"{name.removeprefix(prefix)}={_safe_fmt(scheme[name], '.4f')}"
+                    for name in BLADE_22D_PARAM_NAMES
+                    if name.startswith(prefix) and name in scheme
+                ]
+                sections.append(f"- Span {span}: {', '.join(values)}")
+            return "\n".join(sections)
+
+        return "\n".join(
+            f"- {spec.name}: {_safe_fmt(scheme[spec.name], '.6g')} {spec.unit}"
+            for spec in BLADE_22D_PARAMETER_SPECS
+            if spec.name in scheme
+        )
 
     def _format_param_diff_from_csv(
         self, params_v1: List[float], params_latest: List[float]
     ) -> str:
         """
-        比较两个版本的21维参数列表，返回差异摘要
+        比较两个版本的22维参数列表，返回差异摘要
 
         Args:
-            params_v1: v1版本的21维参数列表
-            params_latest: 最新版本的21维参数列表
+            params_v1: v1版本的22维参数列表
+            params_latest: 最新版本的22维参数列表
 
         Returns:
             格式化的参数差异字符串
         """
-        # 21维参数的标准顺序和简称
         param_names = [
-            ("叶根β₁", "°"),
-            ("叶根β₂", "°"),
-            ("叶根C", "m"),
-            ("叶根T", "%"),
-            ("叶根TP", ""),
-            ("叶根RS", "m"),
-            ("叶根RB", "m"),
-            ("叶中β₁", "°"),
-            ("叶中β₂", "°"),
-            ("叶中C", "m"),
-            ("叶中T", "%"),
-            ("叶中TP", ""),
-            ("叶中RS", "m"),
-            ("叶中RB", "m"),
-            ("叶顶β₁", "°"),
-            ("叶顶β₂", "°"),
-            ("叶顶C", "m"),
-            ("叶顶T", "%"),
-            ("叶顶TP", ""),
-            ("叶顶RS", "m"),
-            ("叶顶RB", "m"),
+            (spec.name, spec.unit) for spec in BLADE_22D_PARAMETER_SPECS
         ]
 
-        if len(params_v1) != 21 or len(params_latest) != 21:
+        if len(params_v1) != 22 or len(params_latest) != 22:
             return "（参数维度不匹配，无法比较）"
 
         changed = []
-        for i in range(21):
+        for i in range(22):
             v1_val = params_v1[i]
             latest_val = params_latest[i]
             if abs(v1_val - latest_val) > 1e-6:  # 有变化
@@ -1217,13 +1146,13 @@ class ConversationMemory(VersioningMixin):
         return f"共 {len(changed)} 个参数发生变化:\n" + "\n".join(changed)
 
     def get_scheme_params(self, scheme_index: int) -> Optional[Dict[str, Any]]:
-        """获取指定方案的完整21维参数
+        """获取指定方案的完整22维参数
 
         Args:
             scheme_index: 方案编号（1-indexed）
 
         Returns:
-            方案的21维参数字典，如果不存在返回None
+            方案的22维参数字典，如果不存在返回None
         """
         schemes = self.current_state.get("design_schemes", [])
         if schemes and 0 < scheme_index <= len(schemes):
@@ -1234,162 +1163,94 @@ class ConversationMemory(VersioningMixin):
     def update_scheme_params(
         self, scheme_index: int, param_updates: Dict[str, float]
     ) -> Dict[str, Any]:
-        """更新指定方案的参数
+        """Validate and update one in-memory centrifugal parameter mapping."""
 
-        Args:
-            scheme_index: 方案编号（1-indexed）
-            param_updates: 要更新的参数字典 {参数名: 新值}
-
-        Returns:
-            更新结果：{"success": bool, "message": str, "updated_params": list}
-        """
         schemes = self.current_state.get("design_schemes", [])
-
         if not schemes:
             return {"success": False, "message": "当前没有设计方案", "updated_params": []}
-
-        if not (0 < scheme_index <= len(schemes)):
+        if not 0 < scheme_index <= len(schemes):
             return {
                 "success": False,
                 "message": f"方案{scheme_index}不存在，当前共有{len(schemes)}个方案",
                 "updated_params": [],
             }
 
-        # 获取方案
-        scheme = schemes[scheme_index - 1]
-        updated_params = []
-        invalid_params = []
-
-        # 参数名称映射（支持多种输入格式）
-        param_aliases = self._get_param_aliases()
-
+        original = schemes[scheme_index - 1]
+        if not isinstance(original, dict):
+            return {"success": False, "message": "方案参数格式无效", "updated_params": []}
+        candidate = dict(original)
+        aliases = self._get_param_aliases()
+        updated_params: list[dict[str, Any]] = []
+        invalid_params: list[str] = []
         for param_name, new_value in param_updates.items():
-            # 尝试匹配参数名
-            matched_key = self._match_param_name(param_name, scheme, param_aliases)
+            matched_key = self._match_param_name(param_name, candidate, aliases)
+            if matched_key is None:
+                invalid_params.append(str(param_name))
+                continue
+            try:
+                normalized = float(new_value)
+            except (TypeError, ValueError):
+                invalid_params.append(str(param_name))
+                continue
+            old_value = candidate[matched_key]
+            candidate[matched_key] = normalized
+            updated_params.append(
+                {
+                    "param": matched_key,
+                    "old_value": old_value,
+                    "new_value": normalized,
+                }
+            )
 
-            if matched_key:
-                old_value = scheme.get(matched_key)
-                scheme[matched_key] = new_value
-                updated_params.append(
-                    {"param": matched_key, "old_value": old_value, "new_value": new_value}
-                )
-            else:
-                invalid_params.append(param_name)
-
-        if updated_params:
-            # 更新成功
-            schemes[scheme_index - 1] = scheme
-            self.current_state["design_schemes"] = schemes
-
-            result_msg = f"方案{scheme_index}参数更新成功：\n"
-            for update in updated_params:
-                result_msg += f"- {update['param']}: {_safe_fmt(update['old_value'], '.4f')} → {_safe_fmt(update['new_value'], '.4f')}\n"
-
-            if invalid_params:
-                result_msg += f"\n⚠️ 以下参数无法识别：{', '.join(invalid_params)}"
-
-            return {"success": True, "message": result_msg, "updated_params": updated_params}
-        else:
+        if not updated_params:
             return {
                 "success": False,
                 "message": f"未能识别任何有效参数：{', '.join(invalid_params)}",
                 "updated_params": [],
             }
+        try:
+            values = validate_params_22d(candidate)
+        except (TypeError, ValueError) as exc:
+            return {
+                "success": False,
+                "message": f"22维离心参数校验失败：{exc}",
+                "updated_params": [],
+            }
+        normalized_candidate = dict(zip(BLADE_22D_PARAM_NAMES, values, strict=True))
+        schemes[scheme_index - 1] = normalized_candidate
+        self.current_state["design_schemes"] = schemes
+
+        result_msg = f"方案{scheme_index}参数更新成功：\n"
+        for update in updated_params:
+            result_msg += (
+                f"- {update['param']}: "
+                f"{_safe_fmt(update['old_value'], '.6g')} -> "
+                f"{_safe_fmt(update['new_value'], '.6g')}\n"
+            )
+        if invalid_params:
+            result_msg += f"\n未识别参数：{', '.join(invalid_params)}"
+        return {
+            "success": True,
+            "message": result_msg,
+            "updated_params": updated_params,
+        }
 
     def _get_param_aliases(self) -> Dict[str, List[str]]:
-        """获取参数名称的别名映射"""
+        """Return exact and compact aliases for the centrifugal contract."""
+
         return {
-            "root_Angle_in（叶根进口金属角[°]）": [
-                "叶根进口角",
-                "叶根进口金属角",
-                "叶根前缘角",
-                "叶根β₁",
-                "root_angle_in",
-                "进口角叶根",
-                "root_β1",
-            ],
-            "root_Angle_out（叶根出口金属角[°]）": [
-                "叶根出口角",
-                "叶根出口金属角",
-                "叶根尾缘角",
-                "叶根β₂",
-                "root_angle_out",
-                "出口角叶根",
-                "root_β2",
-            ],
-            "root_Chord（叶根弦长[m]）": ["叶根弦长", "叶根C", "root_chord", "弦长叶根"],
-            "root_THmax_CH（叶根最大相对厚度[%]）": [
-                "叶根厚度",
-                "叶根最大厚度",
-                "叶根T",
-                "root_thmax",
-            ],
-            "root_THmaxP（叶根最大相对厚度位置[-]）": ["叶根厚度位置", "叶根TP", "root_thmaxp"],
-            "root_SWA（叶根掠[m]）": ["叶根swa", "叶根掠", "叶根RS", "root_swa", "root_rs"],
-            "root_BOWA（叶根弯[m]）": ["叶根弯", "叶根RB", "root_bowa", "root_rb"],
-            "mid_Angle_in（叶中进口金属角[°]）": [
-                "叶中进口角",
-                "叶中进口金属角",
-                "叶中前缘角",
-                "叶中β₁",
-                "mid_angle_in",
-                "进口角叶中",
-                "mid_β1",
-            ],
-            "mid_Angle_out（叶中出口金属角[°]）": [
-                "叶中出口角",
-                "叶中出口金属角",
-                "叶中尾缘角",
-                "叶中β₂",
-                "mid_angle_out",
-                "出口角叶中",
-                "mid_β2",
-            ],
-            "mid_Chord（叶中弦长[m]）": ["叶中弦长", "叶中C", "mid_chord", "弦长叶中"],
-            "mid_THmax_CH（叶中最大相对厚度[%]）": [
-                "叶中厚度",
-                "叶中最大厚度",
-                "叶中T",
-                "mid_thmax",
-            ],
-            "mid_THmaxP（叶中最大相对厚度位置[-]）": ["叶中厚度位置", "叶中TP", "mid_thmaxp"],
-            "mid_SWA（叶中掠[m]）": ["叶中swa", "叶中掠", "叶中RS", "mid_swa", "mid_rs"],
-            "mid_BOWA（叶中弯[m]）": ["叶中弯", "叶中RB", "mid_bowa", "mid_rb"],
-            "tip_Angle_in（叶顶进口金属角[°]）": [
-                "叶顶进口角",
-                "叶顶进口金属角",
-                "叶顶前缘角",
-                "叶顶β₁",
-                "tip_angle_in",
-                "进口角叶顶",
-                "tip_β1",
-            ],
-            "tip_Angle_out（叶顶出口金属角[°]）": [
-                "叶顶出口角",
-                "叶顶出口金属角",
-                "叶顶尾缘角",
-                "叶顶β₂",
-                "tip_angle_out",
-                "出口角叶顶",
-                "tip_β2",
-            ],
-            "tip_Chord（叶顶弦长[m]）": ["叶顶弦长", "叶顶C", "tip_chord", "弦长叶顶"],
-            "tip_THmax_CH（叶顶最大相对厚度[%]）": [
-                "叶顶厚度",
-                "叶顶最大厚度",
-                "叶顶T",
-                "tip_thmax",
-            ],
-            "tip_THmaxP（叶顶最大相对厚度位置[-]）": ["叶顶厚度位置", "叶顶TP", "tip_thmaxp"],
-            "tip_SWA（叶顶掠[m]）": ["叶顶swa", "叶顶掠", "叶顶RS", "tip_swa", "tip_rs"],
-            "tip_BOWA（叶顶弯[m]）": ["叶顶弯", "叶顶RB", "tip_bowa", "tip_rb"],
+            name: [
+                name,
+                name.replace("span=0.", "S0.").replace("span=1.", "S1."),
+            ]
+            for name in BLADE_22D_PARAM_NAMES
         }
 
     def _match_param_name(
         self, input_name: str, scheme: Dict, aliases: Dict[str, List[str]]
     ) -> Optional[str]:
         """匹配参数名称"""
-        input_lower = input_name.lower().replace(" ", "").replace("_", "")
+        input_lower = str(input_name).casefold().replace(" ", "")
 
         # 直接匹配
         if input_name in scheme:
@@ -1399,11 +1260,8 @@ class ConversationMemory(VersioningMixin):
         for full_key, alias_list in aliases.items():
             if full_key in scheme:
                 for alias in alias_list:
-                    if alias.lower().replace(" ", "").replace("_", "") == input_lower:
+                    if alias.casefold().replace(" ", "") == input_lower:
                         return full_key
-                # 检查部分匹配
-                if input_lower in full_key.lower().replace(" ", "").replace("_", ""):
-                    return full_key
 
         return None
 
@@ -1438,13 +1296,20 @@ class ConversationMemory(VersioningMixin):
             "visualization_info": None,
             "design_tasks": {},
             "active_task_id": None,
+            "component_id": "compressor",
+            "component_workspaces": {},
+            "full_access_mode": False,
             "scheme_versions": {},
             "simulation_config": {
-                "cfd": {"outlet_pressure": 6000.0},
+                "cfd": {
+                    "outlet_pressure": 1.8010919,
+                    "partitions": 20,
+                    "max_iterations": 605,
+                },
                 "structural": {
-                    "rotation_speed": 22080,
-                    "density": 7850,
-                    "youngs_modulus": 2.1e11,
+                    "rotation_speed": 61000,
+                    "density": 4500,
+                    "youngs_modulus": 1.11e11,
                     "poisson_ratio": 0.3,
                 },
                 "characteristic": deepcopy(CHARACTERISTIC_CONFIG_DEFAULTS),

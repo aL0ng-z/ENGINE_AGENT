@@ -5,28 +5,133 @@ LangGraph 多智能体配置
 定义多智能体系统的状态、Agent类型和通信协议
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import TypedDict, Literal, Optional, Dict, List, Any, Annotated
+import math
+from typing import TypedDict, Literal, Optional, Dict, List, Any, Annotated, NamedTuple
 from langgraph.graph.message import add_messages
 from langchain_core.messages import BaseMessage
+
+
+PLANNING_MODES = frozenset({"deep", "fast"})
+DEFAULT_PLANNING_MODE = "deep"
+
+
+def normalize_planning_mode(value: object) -> str:
+    """Return the canonical session-wide planning strategy."""
+
+    normalized = str(value or DEFAULT_PLANNING_MODE).strip().lower()
+    if normalized not in PLANNING_MODES:
+        raise ValueError("planning_mode must be deep or fast")
+    return normalized
 
 # ==================== 状态定义 ====================
 
 CHARACTERISTIC_CONFIG_DEFAULTS: Dict[str, Any] = {
     "mode": "line",
     "speed_fractions": [1.0],
-    "design_speed_rpm": 22080.0,
+    "design_speed_rpm": 61000.0,
     # None 表示会话尚未显式覆盖；执行时再从已发布 CFD 工况恢复。
     "initial_back_pressure": None,
-    "pressure_step": 1000,
-    "min_choke_pressure": -10000,
-    "max_stall_pressure": 20000,
+    "pressure_step": 5000,
+    "min_choke_pressure": 100000,
+    "max_stall_pressure": 250000,
     "max_iterations": 50,
-    "binary_search_tolerance": 100,
+    "binary_search_tolerance": 500,
     "generate_plots": True,
 }
+
+
+class AgentBladeParameterSpec(NamedTuple):
+    """Agent-facing projection of one centrifugal design parameter."""
+
+    name: str
+    unit: str
+    minimum: float
+    maximum: float
+    default: float
+
+
+# Agents cannot import the engineering layer backwards.  Keep this prompt and
+# session projection locked to the canonical engineering contract by
+# tests/unit/test_blade_domain.py; numerical tools continue to use only
+# engineering/compressor/contracts/blade.py.
+_BLADE_22D_AGENT_ROWS = (
+    ("span=0.angle_in_metal", "source-model-unit", -45.46852861, -41.14116511, -43.305170519006666),
+    ("span=0.angle_out_metal", "source-model-unit", -58.92363467, -53.31606646, -56.120985574306665),
+    ("span=0.stack_offset_y", "source-model-unit", -0.05722133, -0.05177716, -0.054498970279999996),
+    ("span=0.thickness.max_thickness", "source-model-unit", 1.15313064, 1.27447852, 1.2138000417466668),
+    ("span=0.thickness.max_thick_pos", "source-model-unit", 0.29376174, 0.32465806, 0.30920211799333336),
+    ("span=0.thickness.rcir_LE", "source-model-unit", 0.31545229, 0.34863911, 0.33203809358666664),
+    ("span=0.thickness.rcir_TE", "source-model-unit", 0.69798422, 0.77136803, 0.73467070166),
+    ("span=0.camber.coefficient[1]", "source-model-unit", -2.31154752, -2.09151689, -2.201547565966667),
+    ("span=0.camber.coefficient[2]", "source-model-unit", -0.85444136, -0.77310702, -0.81377129526),
+    ("span=0.camber.coefficient[3]", "source-model-unit", 0.17186113, 0.18993427, 0.1808970168333333),
+    ("span=0.camber.coefficient[4]", "source-model-unit", 0.30732011, 0.33964365, 0.32347517950666665),
+    ("span=1.angle_in_metal", "source-model-unit", -68.31924527, -61.8158985, -65.06682037266),
+    ("span=1.angle_out_metal", "source-model-unit", -56.67443227, -51.28343256, -53.97904279168001),
+    ("span=1.stack_offset_y", "source-model-unit", -0.13945589, -0.12618636, -0.13281908437333334),
+    ("span=1.thickness.max_thickness", "source-model-unit", 0.59150485, 0.65372939, 0.6225998457733333),
+    ("span=1.thickness.max_thick_pos", "source-model-unit", 0.45912756, 0.50742901, 0.48328888032),
+    ("span=1.thickness.rcir_LE", "source-model-unit", 0.13856407, 0.15313628, 0.14584893863999998),
+    ("span=1.thickness.rcir_TE", "source-model-unit", 0.38803016, 0.42883063, 0.4084311347533333),
+    ("span=1.camber.coefficient[1]", "source-model-unit", 0.13031697, 0.14402803, 0.13717298515999998),
+    ("span=1.camber.coefficient[2]", "source-model-unit", -0.90198698, -0.81612056, -0.8590680190933332),
+    ("span=1.camber.coefficient[3]", "source-model-unit", 5.0402522, 5.57021436, 5.3052267974000005),
+    ("span=1.camber.coefficient[4]", "source-model-unit", -0.01544546, -0.01397477, -0.01471000162),
+)
+
+BLADE_22D_PARAMETER_SPECS = tuple(
+    AgentBladeParameterSpec(name, unit, minimum, maximum, default)
+    for name, unit, minimum, maximum, default in _BLADE_22D_AGENT_ROWS
+)
+BLADE_22D_PARAM_NAMES = tuple(spec.name for spec in BLADE_22D_PARAMETER_SPECS)
+
+
+def validate_agent_params_22d(
+    values: Sequence[float] | Mapping[str, float] | Iterable[float],
+    *,
+    strict: bool = True,
+) -> list[float]:
+    """Validate the agent/session projection without importing engineering."""
+
+    if isinstance(values, Mapping):
+        missing = [name for name in BLADE_22D_PARAM_NAMES if name not in values]
+        extras = sorted(set(values) - set(BLADE_22D_PARAM_NAMES))
+        if missing or extras:
+            raise ValueError(
+                f"invalid centrifugal parameter keys; missing={missing}, extras={extras}"
+            )
+        ordered = [values[name] for name in BLADE_22D_PARAM_NAMES]
+    else:
+        ordered = list(values)
+    if len(ordered) != 22:
+        raise ValueError(
+            f"centrifugal parameter vector must contain 22 values, got {len(ordered)}"
+        )
+
+    normalized: list[float] = []
+    for index, (raw_value, spec) in enumerate(
+        zip(ordered, BLADE_22D_PARAMETER_SPECS, strict=True), start=1
+    ):
+        if isinstance(raw_value, bool):
+            raise ValueError(f"parameter {index} {spec.name} must be numeric, got bool")
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"parameter {index} {spec.name} must be numeric, got {raw_value!r}"
+            ) from exc
+        if not math.isfinite(value):
+            raise ValueError(f"parameter {index} {spec.name} must be finite, got {value}")
+        if strict and not spec.minimum <= value <= spec.maximum:
+            raise ValueError(
+                f"parameter {index} {spec.name}={value} is outside "
+                f"[{spec.minimum}, {spec.maximum}] {spec.unit}"
+            )
+        normalized.append(value)
+    return normalized
 
 
 class MultiAgentState(TypedDict, total=False):
@@ -45,6 +150,14 @@ class MultiAgentState(TypedDict, total=False):
     # 工程对象；当前工作流缺省为 compressor，未来对象可复用共享状态。
     component_id: str
     component_state: Optional[Dict[str, Any]]
+    # 一个浏览器会话共用一段对话；这里分别保存四个右侧工程工作区。
+    component_workspaces: Dict[str, Dict[str, Any]]
+    workspace_component_id: str
+    _component_requirement_query: bool
+    _unified_chat_query: bool
+    _forced_component_action: str
+    _suppress_component_plan: bool
+    _organize_structured_answer: bool
     session_id: str
     turn_id: str
     execution_id: str
@@ -56,6 +169,8 @@ class MultiAgentState(TypedDict, total=False):
 
     # 语言设置（国际化）
     language: str  # 'zh' 或 'en'，用于控制输出语言
+    planning_mode: Literal["deep", "fast"]  # 会话级任务规划策略
+    full_access_mode: bool  # 自动批准压气机、涡轮和燃烧室的工程求解启动
 
     # 用户交互控制（反问功能）
     waiting_for_user: bool  # 是否等待用户输入
@@ -74,9 +189,9 @@ class MultiAgentState(TypedDict, total=False):
     intent: Literal[
         "design", "evaluate", "visualize", "optimize", "simulate", "chat", "unknown"
     ]  # 新增simulate
-    performance_targets: Optional[Dict[str, float]]  # {flow_rate, efficiency, pressure_ratio}
-    design_params: Optional[Dict[str, Any]]  # 21维设计参数
-    partial_blade_params: Optional[Dict[str, float]]  # 用户逐步提供的21维参数（累积）
+    performance_targets: Optional[Dict[str, float]]  # {MassOut, IsEff2, PressRatio}
+    design_params: Optional[Dict[str, Any]]  # 22维设计参数
+    partial_blade_params: Optional[Dict[str, float]]  # 用户逐步提供的22维参数（累积）
     active_design_ref: Optional[Dict[str, Any]]  # 当前活动 task/scheme/version 制品引用
     selected_scheme_indices: List[int]  # 最近一次明确选择的方案
     performance_by_scheme: Dict[str, Dict[str, float]]  # 最近评估结果（字符串化真实方案编号）
@@ -85,6 +200,8 @@ class MultiAgentState(TypedDict, total=False):
     evaluation_results: Optional[Dict[str, Any]]
     visualization_path: Optional[str]
     visualization_json_path: Optional[str]  # 3D数据JSON路径（用于前端Three.js交互）
+    geometry_provenance: Optional[Dict[str, Any]]
+    geometry_readiness: Optional[Dict[str, Any]]
 
     # 优化相关
     optimization_history: List[Dict[str, Any]]
@@ -122,6 +239,9 @@ class MultiAgentState(TypedDict, total=False):
 
     # ==================== 新增：多任务中间结果累积 ====================
     accumulated_results: Optional[List[Dict[str, Any]]]  # 累积的中间结果列表
+    # 单轮多阶段任务的用户可见阶段结果。Web 在工作流结束后将其写入会话，
+    # 使实时 SSE 卡片在刷新/恢复会话后仍能逐阶段显示。
+    _component_intermediate_results: List[Dict[str, Any]]
 
     # ==================== 新增：优化智能体专用字段 ====================
     optimization_config: Optional[Dict[str, Any]]  # 优化配置（目标、约束等）
@@ -165,6 +285,7 @@ class MultiAgentState(TypedDict, total=False):
     _selected_schemes: List[int]
     _optimization_schemes: List[int]
     _visualization_all_schemes: List[Dict[str, Any]]
+    _component_requirement_query: bool
     _pending_material_config: Dict[str, Any]
     simulation_scheme_indices: List[int]
     simulation_analysis_types: List[str]
@@ -350,6 +471,7 @@ def push_agent_status(from_agent: str, to_agent: str, action: str, state: dict =
             "from_agent": from_agent,
             "to_agent": to_agent,
             "action": action,
+            "component_id": state.get("component_id") if state else None,
             "task_queue": task_queue,
             "current_task_index": current_task_index,
             "task_subtypes": task_subtypes,
@@ -444,9 +566,10 @@ AGENT_CONFIGS = {
 # ==================== 默认值 ====================
 
 DEFAULT_PERFORMANCE_TARGETS = {
-    "flow_rate": 14.5,  # kg/s（范围：12.5-16.5）
-    "efficiency": 0.86,  # 0-1（范围：0.83-0.89）
-    "pressure_ratio": 1.52,  # >1（范围：1.35-1.7）
+    # 原始离心压气机设计点；直接来自原型性能结果，不是训练集均值。
+    "MassOut": 0.879786372184753,  # kg/s
+    "IsEff2": 0.754687190055847,  # 0-1
+    "PressRatio": 4.68271732330322,
 }
 
 MAX_ITERATIONS = 5  # 最大优化迭代次数

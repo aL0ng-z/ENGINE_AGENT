@@ -1,5 +1,6 @@
 """Compressor optimization expert."""
 
+from copy import deepcopy
 from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -12,7 +13,9 @@ from .design_state import (
 from .prompts import get_lang_from_state, get_msg
 from ..shared import callbacks
 from .planning import (
-    BLADE_21D_PARAMS,
+    BLADE_22D_PARAMS,
+    BLADE_22D_PARAMS_ORDER,
+    _is_optimization_configuration_fragment,
     _extract_version_info,
     _handle_next_task,
     clear_followup_state,
@@ -26,6 +29,7 @@ from .planning import (
     normalize_optimization_algorithms,
     parse_optimization_algorithms,
     store_task_result,
+    task_base_type,
     track_llm_call,
 )
 from ..session import get_memory
@@ -43,16 +47,16 @@ def _generate_optimization_result_notes(
     根据优化结果动态生成 i18n 友好的结果说明
 
     Args:
-        improvement: 优化改进数据 {"flow": {"before": x, "after": y, "percent": z}, ...}
-        primary_objective: 主要优化目标 ("flow", "efficiency", "pressure_ratio")
+        improvement: 优化改进数据 {"MassOut": {"before": x, "after": y, "percent": z}, ...}
+        primary_objective: 主要优化目标 ("MassOut", "IsEff2", "PressRatio")
         lang: 语言代码 ("zh" 或 "en")
 
     Returns:
         结果说明字符串
     """
     metric_names = {
-        "zh": {"flow": "流量", "efficiency": "效率", "pressure_ratio": "压比"},
-        "en": {"flow": "Flow Rate", "efficiency": "Efficiency", "pressure_ratio": "Pressure Ratio"},
+        "zh": {"MassOut": "流量", "IsEff2": "效率", "PressRatio": "压比"},
+        "en": {"MassOut": "Flow Rate", "IsEff2": "IsEff2", "PressRatio": "Pressure Ratio"},
     }
     names = metric_names.get(lang, metric_names["zh"])
 
@@ -84,7 +88,7 @@ def _generate_optimization_result_notes(
 
     # 其他指标的变化
     other_changes = []
-    for metric in ["flow", "efficiency", "pressure_ratio"]:
+    for metric in ["MassOut", "IsEff2", "PressRatio"]:
         if metric != primary_objective and metric in improvement:
             imp = improvement[metric]
             metric_name = names.get(metric, metric)
@@ -211,11 +215,11 @@ def normalize_optimization_semantics(
     source_text: str,
     performance_targets: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
-    """Apply deterministic semantics for explicit efficiency optimization.
+    """Apply deterministic semantics for explicit IsEff2 optimization.
 
-    A design efficiency baseline is not an optimization stopping threshold. The
+    A design IsEff2 baseline is not an optimization stopping threshold. The
     conventional phrase “在满足流量、压比设计目标的条件下优化效率” means
-    maximizing efficiency under hard equality constraints for flow and pressure
+    maximizing IsEff2 under hard equality constraints for MassOut and pressure
     ratio, using their configured tolerances.
     """
 
@@ -223,6 +227,23 @@ def normalize_optimization_semantics(
     text = source_text or ""
     lowered = text.lower()
     targets = performance_targets if isinstance(performance_targets, dict) else {}
+
+    align_with_overall_target = bool(
+        re.search(
+            r"(?:与|和|按|匹配|对齐|达到|逼近)?总体(?:给(?:出)?的?)?.{0,12}(?:目标|性能).{0,12}(?:一致|匹配|对齐|达到|逼近)|"
+            r"(?:目标|性能).{0,12}(?:与|和|按|匹配|对齐|达到|逼近)总体(?:给(?:出)?的?)?.{0,12}(?:一致|匹配|对齐|达到|逼近)",
+            lowered,
+            re.IGNORECASE,
+        )
+    )
+    if align_with_overall_target:
+        for metric in ("MassOut", "PressRatio", "IsEff2"):
+            value = targets.get(metric)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                value = float(value)
+                if math.isfinite(value):
+                    normalized[f"{metric}_target"] = "equal"
+                    normalized[f"{metric}_value"] = value
 
     requested_algorithms = parse_optimization_algorithms(text)
     if requested_algorithms:
@@ -242,15 +263,15 @@ def normalize_optimization_semantics(
 
     efficiency_optimization = bool(
         re.search(
-            r"(?:优化|提高|提升|改善|最大化|maximi[sz]e|improve)[^，。,.]{0,16}(?:效率|efficiency)|"
-            r"(?:效率|efficiency)[^，。,.]{0,16}(?:优化|提高|提升|改善|最大化|maximi[sz]e|improve)",
+            r"(?:优化|提高|提升|改善|最大化|maximi[sz]e|improve)[^，。,.]{0,16}(?:效率|IsEff2)|"
+            r"(?:效率|IsEff2)[^，。,.]{0,16}(?:优化|提高|提升|改善|最大化|maximi[sz]e|improve)",
             lowered,
             re.IGNORECASE,
         )
     )
     explicit_efficiency_equal = bool(
         re.search(
-            r"(?:效率|efficiency)\s*(?:保持|等于|达到|设为|目标为|equal(?:\s+to)?)\s*[:：]?\s*\d",
+            r"(?:效率|IsEff2)\s*(?:保持|等于|达到|设为|目标为|equal(?:\s+to)?)\s*[:：]?\s*\d",
             lowered,
             re.IGNORECASE,
         )
@@ -259,42 +280,392 @@ def normalize_optimization_semantics(
         token in lowered
         for token in ("条件下", "前提下", "subject to", "while meeting", "provided that")
     )
-    mentions_flow = any(token in lowered for token in ("流量", "flow"))
+    mentions_flow = any(token in lowered for token in ("流量", "MassOut"))
     mentions_pressure_ratio = any(token in lowered for token in ("压比", "pressure ratio"))
     hard_efficiency_optimization = (
         efficiency_optimization and constrained_phrase and mentions_flow and mentions_pressure_ratio
     )
 
     if efficiency_optimization and not explicit_efficiency_equal:
-        normalized["efficiency_target"] = "maximize"
-        normalized.pop("efficiency_value", None)
+        normalized["IsEff2_target"] = "maximize"
+        normalized.pop("IsEff2_value", None)
 
     if hard_efficiency_optimization:
-        flow_value = normalized.get("flow_value")
-        if not isinstance(flow_value, (int, float)):
-            flow_value = _metric_value_from_text(text, r"流量|flow(?:\s*rate)?")
-        if not isinstance(flow_value, (int, float)):
-            flow_value = targets.get("flow_rate")
+        MassOut_value = normalized.get("MassOut_value")
+        if not isinstance(MassOut_value, (int, float)):
+            MassOut_value = _metric_value_from_text(text, r"流量|MassOut(?:\s*rate)?")
+        if not isinstance(MassOut_value, (int, float)):
+            MassOut_value = targets.get("MassOut")
 
-        pressure_ratio_value = normalized.get("pressure_ratio_value")
-        if not isinstance(pressure_ratio_value, (int, float)):
-            pressure_ratio_value = _metric_value_from_text(text, r"压比|pressure\s*ratio")
-        if not isinstance(pressure_ratio_value, (int, float)):
-            pressure_ratio_value = targets.get("pressure_ratio")
+        PressRatio_value = normalized.get("PressRatio_value")
+        if not isinstance(PressRatio_value, (int, float)):
+            PressRatio_value = _metric_value_from_text(text, r"压比|pressure\s*ratio")
+        if not isinstance(PressRatio_value, (int, float)):
+            PressRatio_value = targets.get("PressRatio")
 
-        normalized["efficiency_target"] = "maximize"
-        normalized.pop("efficiency_value", None)
-        normalized["flow_target"] = "equal"
-        normalized["pressure_ratio_target"] = "equal"
+        normalized["IsEff2_target"] = "maximize"
+        normalized.pop("IsEff2_value", None)
+        normalized["MassOut_target"] = "equal"
+        normalized["PressRatio_target"] = "equal"
         normalized["constraint_mode"] = "hard"
-        if isinstance(flow_value, (int, float)) and math.isfinite(float(flow_value)):
-            normalized["flow_value"] = float(flow_value)
-        if isinstance(pressure_ratio_value, (int, float)) and math.isfinite(
-            float(pressure_ratio_value)
+        if isinstance(MassOut_value, (int, float)) and math.isfinite(float(MassOut_value)):
+            normalized["MassOut_value"] = float(MassOut_value)
+        if isinstance(PressRatio_value, (int, float)) and math.isfinite(
+            float(PressRatio_value)
         ):
-            normalized["pressure_ratio_value"] = float(pressure_ratio_value)
+            normalized["PressRatio_value"] = float(PressRatio_value)
 
     return normalized
+
+
+def _optimization_performance_targets(state: MultiAgentState) -> Dict[str, float]:
+    """Resolve the native target triplet available to the current compressor turn."""
+
+    component_state = state.get("component_state")
+    component_state = component_state if isinstance(component_state, dict) else {}
+    for source in (
+        component_state.get("overall_design_requirements"),
+        state.get("performance_targets"),
+        component_state.get("target"),
+    ):
+        if not isinstance(source, dict):
+            continue
+        resolved: Dict[str, float] = {}
+        for metric in ("MassOut", "PressRatio", "IsEff2"):
+            value = source.get(metric)
+            if (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(float(value))
+            ):
+                resolved[metric] = float(value)
+        if len(resolved) == 3:
+            return resolved
+    return {}
+
+
+def _current_optimization_scheme(
+    state: MultiAgentState,
+    available_count: int,
+) -> int:
+    """Return one current scheme when the current request did not select schemes."""
+
+    component_state = state.get("component_state")
+    component_state = component_state if isinstance(component_state, dict) else {}
+    candidates = (
+        component_state.get("selected_scheme_index"),
+        (state.get("selected_scheme_indices") or [None])[0]
+        if len(state.get("selected_scheme_indices") or []) == 1
+        else None,
+        1,
+    )
+    for value in candidates:
+        if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= available_count:
+            return value
+    return 1
+
+
+def _has_explicit_optimization_scheme_scope(text: str) -> bool:
+    """Whether the user explicitly selected one, several, or all schemes."""
+
+    return bool(
+        re.search(
+            r"(?:方案|scheme)\s*#?\s*[一二两三四五六七八九十\d]+|"
+            r"第\s*[一二两三四五六七八九十\d]+\s*个|"
+            r"(?:所有|全部|每个|各个)(?:的)?方案|"
+            r"(?:前|后)\s*[一二两三四五六七八九十\d]+\s*个|最后一个",
+            str(text or ""),
+            re.IGNORECASE,
+        )
+    )
+
+
+def _finite_design_values(values: Any) -> list[float] | None:
+    if not isinstance(values, (list, tuple)) or len(values) != len(
+        BLADE_22D_PARAMS_ORDER
+    ):
+        return None
+    try:
+        normalized = [float(value) for value in values]
+    except (TypeError, ValueError):
+        return None
+    return normalized if all(math.isfinite(value) for value in normalized) else None
+
+
+def _existing_design_bundle(state: MultiAgentState) -> dict[str, Any] | None:
+    """Project native and integrated compressor state into the optimizer contract."""
+
+    current = state.get("design_params")
+    stored = (state.get("task_results") or {}).get("design")
+    component_state = state.get("component_state")
+    component_state = component_state if isinstance(component_state, dict) else {}
+
+    for source in (current, stored):
+        if isinstance(source, dict) and isinstance(source.get("designs"), list):
+            if source["designs"]:
+                return dict(source)
+
+    raw_candidates = component_state.get("candidates")
+    candidates = raw_candidates if isinstance(raw_candidates, list) else []
+    designs: list[dict[str, Any]] = []
+    for fallback_rank, candidate in enumerate(candidates, start=1):
+        if not isinstance(candidate, dict):
+            continue
+        values = _finite_design_values(candidate.get("params_22d"))
+        params_by_name = candidate.get("params_by_name")
+        if values is None and isinstance(params_by_name, dict):
+            try:
+                values = _finite_design_values(
+                    [params_by_name[name] for name in BLADE_22D_PARAMS_ORDER]
+                )
+            except KeyError:
+                values = None
+        if values is None:
+            continue
+        normalized = dict(candidate)
+        normalized["rank"] = int(
+            candidate.get("rank") or candidate.get("scheme_index") or fallback_rank
+        )
+        normalized["params_22d"] = values
+        normalized["params_by_name"] = dict(
+            zip(BLADE_22D_PARAMS_ORDER, values, strict=True)
+        )
+        designs.append(normalized)
+
+    if not designs and isinstance(current, dict):
+        try:
+            values = _finite_design_values(
+                [current[name] for name in BLADE_22D_PARAMS_ORDER]
+            )
+        except KeyError:
+            values = None
+        if values is not None:
+            designs = [
+                {
+                    "rank": 1,
+                    "params_22d": values,
+                    "params_by_name": dict(
+                        zip(BLADE_22D_PARAMS_ORDER, values, strict=True)
+                    ),
+                }
+            ]
+
+    if not designs:
+        return None
+    designs.sort(key=lambda item: int(item.get("rank") or 1))
+    active_ref = state.get("active_design_ref")
+    active_ref = active_ref if isinstance(active_ref, dict) else {}
+    task_id = component_state.get("design_task_id") or active_ref.get(
+        "design_task_id"
+    )
+    bundle: dict[str, Any] = {
+        "parameter_contract": "centrifugal-22d-v1",
+        "designs": designs,
+        "scheme_count": len(designs),
+    }
+    if isinstance(task_id, str) and task_id:
+        bundle["task_id"] = task_id
+    if active_ref:
+        bundle["design_ref"] = dict(active_ref)
+    return bundle
+
+
+def _project_selected_optimization_to_component_state(
+    state: MultiAgentState,
+    *,
+    task_id: str,
+    scheme_idx: int,
+    version: int,
+    optimized_design: Any,
+    optimized_performance: Any,
+) -> None:
+    """Keep the unified compressor workspace on the selected optimized version."""
+
+    values = _finite_design_values(optimized_design)
+    if values is None:
+        return
+    performance = (
+        dict(optimized_performance)
+        if isinstance(optimized_performance, dict)
+        else {}
+    )
+    params_by_name = dict(zip(BLADE_22D_PARAMS_ORDER, values, strict=True))
+    component_state = state.get("component_state")
+    if not isinstance(component_state, dict):
+        return
+
+    candidates = component_state.get("candidates")
+    if isinstance(candidates, list):
+        for fallback_rank, candidate in enumerate(candidates, start=1):
+            if not isinstance(candidate, dict):
+                continue
+            candidate_rank = int(
+                candidate.get("rank")
+                or candidate.get("scheme_index")
+                or fallback_rank
+            )
+            candidate["selected"] = candidate_rank == scheme_idx
+            if candidate_rank != scheme_idx:
+                continue
+            candidate.update(
+                {
+                    "params_22d": list(values),
+                    "params_by_name": dict(params_by_name),
+                    "predicted_performance": dict(performance),
+                    "source": "optimization",
+                    "design_version": version,
+                }
+            )
+
+    component_state.update(
+        {
+            "design_task_id": task_id,
+            "selected_scheme_index": scheme_idx,
+            "design_version": version,
+            "params_22d": list(values),
+            "design_params": dict(params_by_name),
+            "predicted_performance": dict(performance),
+            "performance": dict(performance),
+        }
+    )
+    # Geometry and solver results belong to the previously selected immutable
+    # version.  They remain available in run history but must not be presented
+    # as results of the newly selected optimization output.
+    for stale_key in (
+        "geometry_provenance",
+        "geometry_readiness",
+        "visualization_path",
+        "visualization_json_path",
+        "json_path",
+        "cfd_performance",
+        "simulation_run_id",
+        "structural_result",
+        "structural_run_id",
+    ):
+        component_state.pop(stale_key, None)
+    state.setdefault("performance_by_scheme", {})[str(scheme_idx)] = dict(
+        performance
+    )
+
+
+def _prune_redundant_optimization_config_tasks(state: MultiAgentState) -> None:
+    """Repair an active plan where a generations setting became optimize_2."""
+
+    queue = list(state.get("task_queue") or [])
+    contexts = state.get("task_contexts")
+    contexts = contexts if isinstance(contexts, dict) else {}
+    substantive = [
+        task_id
+        for task_id in queue
+        if task_base_type(task_id) == "optimize"
+        and not _is_optimization_configuration_fragment(contexts.get(task_id, ""))
+    ]
+    if not substantive:
+        return
+    redundant = {
+        task_id
+        for task_id in queue
+        if task_base_type(task_id) == "optimize"
+        and _is_optimization_configuration_fragment(contexts.get(task_id, ""))
+    }
+    if not redundant:
+        return
+    state["task_queue"] = [task_id for task_id in queue if task_id not in redundant]
+    for field in (
+        "task_contexts",
+        "task_subtypes",
+        "task_conditions",
+        "task_parameters",
+    ):
+        values = state.get(field)
+        if isinstance(values, dict):
+            for task_id in redundant:
+                values.pop(task_id, None)
+    state["task_mode"] = "sequential" if len(state["task_queue"]) > 1 else "single"
+
+
+def _synchronize_managed_scheme_versions(
+    memory: Any,
+    task_id: str,
+    scheme_idx: int,
+    param_keys: list[str],
+    *,
+    fallback_v1_params: list[float] | None = None,
+) -> int:
+    """Reconcile immutable design artifacts with conversation version memory.
+
+    Whole-engine component design persists canonical v1 artifacts before the
+    compressor LangGraph memory sees the design.  A version write can also
+    succeed immediately before a request is interrupted.  Register those
+    already-published consecutive versions before choosing an optimization
+    source or allocating the next immutable slot.
+    """
+
+    get_version_info = getattr(memory, "get_scheme_version_info", None)
+    if not callable(get_version_info):
+        # Lightweight memories used by older integrations already own their
+        # version sequence and do not expose the reconciliation contract.
+        return int(memory.get_current_scheme_version(task_id, scheme_idx))
+
+    version_info = get_version_info(task_id, scheme_idx)
+    if isinstance(version_info, dict):
+        probe_version = int(version_info.get("current_version") or 0) + 1
+    else:
+        probe_version = 1
+
+    while True:
+        try:
+            reference = invoke_component_operation(
+                "compressor",
+                "describe_design_version",
+                task_id,
+                scheme_idx,
+                probe_version,
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            break
+
+        artifact_id = reference.get("artifact_id") if isinstance(reference, dict) else None
+        if not isinstance(artifact_id, str):
+            break
+
+        values: list[float] | None = None
+        try:
+            values = _finite_design_values(
+                read_design_params(task_id, scheme_idx, probe_version)
+            )
+        except (OSError, RuntimeError, TypeError, ValueError):
+            if probe_version == 1:
+                values = _finite_design_values(fallback_v1_params)
+
+        params = (
+            dict(zip(param_keys, values, strict=True)) if values is not None else None
+        )
+        recorded = memory.record_scheme_version(
+            task_id,
+            scheme_idx,
+            probe_version,
+            artifact_id,
+            (
+                "登记整机流程已保存的设计基线"
+                if probe_version == 1
+                else "恢复已写入但尚未登记的优化版本"
+            ),
+            source="design" if probe_version == 1 else "optimization_recovery",
+            params=params,
+            source_version=probe_version - 1 if probe_version > 1 else None,
+            selected=False,
+        )
+        if recorded != probe_version:
+            raise RuntimeError(
+                f"受管理版本同步不一致：Artifact v{probe_version}，记忆v{recorded}"
+            )
+        probe_version += 1
+
+    current = get_version_info(task_id, scheme_idx)
+    if isinstance(current, dict):
+        return int(current.get("current_version") or 1)
+    return int(memory.get_current_scheme_version(task_id, scheme_idx))
 
 
 def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
@@ -324,6 +695,8 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
         use_existing = state.get("use_existing_result")
         intent_type = state.get("intent_type", "")
 
+        _prune_redundant_optimization_config_tasks(state)
+
         # ==================== 【增强】获取优化任务专属的参数子句 ====================
         # 使用智能函数获取当前任务的上下文（支持多个同类型任务）
         optimize_context = get_current_task_context(state, "optimize")
@@ -337,12 +710,13 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
             print(
                 f"[OptimizationExpert] 【反问回答】使用当前用户输入: {user_input[:50] if user_input else '(空)'}..."
             )
-        elif optimize_context:
+        elif optimize_context and len(state.get("task_queue") or []) > 1:
             # 多任务模式：使用分离后的优化任务子句
             input_for_extraction = optimize_context
             print(f"[OptimizationExpert] 【任务分离】使用优化专属子句: {optimize_context[:60]}...")
         else:
-            # 单任务模式：使用原始输入
+            # 单任务模式使用完整原始输入，避免句号分隔的算法、种群和
+            # 迭代设置在规划阶段被截断。
             original_input = state.get("original_user_input")
             input_for_extraction = original_input if original_input else user_input
             print(
@@ -373,21 +747,21 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
   - all：运行五种pymoo算法和LLM Opt对比
 
 **优化目标**（每个指标可独立设置）：
-- flow_target：流量目标类型（maximize/minimize/equal）
-- flow_value：流量目标值（当target=equal时使用）
-- efficiency_target：效率目标类型（maximize/minimize/equal）
-- efficiency_value：效率目标值（当target=equal时使用，用小数如0.9）
-- pressure_ratio_target：压比目标类型（maximize/minimize/equal）
-- pressure_ratio_value：压比目标值（当target=equal时使用）
+- MassOut_target：流量目标类型（maximize/minimize/equal）
+- MassOut_value：流量目标值（当target=equal时使用）
+- IsEff2_target：效率目标类型（maximize/minimize/equal）
+- IsEff2_value：效率目标值（当target=equal时使用，用小数如0.9）
+- PressRatio_target：压比目标类型（maximize/minimize/equal）
+- PressRatio_value：压比目标值（当target=equal时使用）
 
 **其他参数**：
 - max_generations：迭代次数（默认50）
 - population_size：种群大小（默认10）
 - constraint_mode：约束模式（soft/hard），默认soft
 - tolerance：同时设置三个指标容差
-- flow_tolerance/efficiency_tolerance/pressure_ratio_tolerance：分别设置相对容差，默认均为0.02（2%）
+- MassOut_tolerance/IsEff2_tolerance/PressRatio_tolerance：分别设置相对容差，默认均为0.02（2%）
 - penalty_weight：同时设置三个软约束权重
-- flow_penalty_weight/efficiency_penalty_weight/pressure_ratio_penalty_weight：分别设置权重，默认均为0.01
+- MassOut_penalty_weight/IsEff2_penalty_weight/PressRatio_penalty_weight：分别设置权重，默认均为0.01
 
 用户说："{input_for_extraction}"
 
@@ -401,40 +775,40 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
 - "对比所有算法" → algorithm: "all"
 - "使用硬约束" → constraint_mode: "hard"
 - "容差设为0.01" → tolerance: 0.01
-- "最大化效率" → efficiency_target: "maximize"
-- "最小化流量" → flow_target: "minimize"
-- "效率达到0.9" → efficiency_target: "equal", efficiency_value: 0.9
-- "流量保持15" → flow_target: "equal", flow_value: 15
+- "最大化效率" → IsEff2_target: "maximize"
+- "最小化流量" → MassOut_target: "minimize"
+- "效率达到0.9" → IsEff2_target: "equal", IsEff2_value: 0.9
+- "流量保持15" → MassOut_target: "equal", MassOut_value: 15
 - "迭代30次" → max_generations: 30
 - "种群大小20" → population_size: 20
-- "在满足流量、压比设计目标的条件下优化效率" → efficiency_target: "maximize"，
-  flow_target/pressure_ratio_target: "equal"，constraint_mode: "hard"；
-  设计阶段的效率基准值不是 efficiency_value，也不是停止优化阈值
-- "用PSO在流量15、压比1.5硬约束下优化效率" → algorithm: "pso"，
-  flow_value: 15，pressure_ratio_value: 1.5，efficiency_target: "maximize"
+- "在满足流量、压比设计目标的条件下优化效率" → IsEff2_target: "maximize"，
+  MassOut_target/PressRatio_target: "equal"，constraint_mode: "hard"；
+  设计阶段的效率基准值不是 IsEff2_value，也不是停止优化阈值
+- "用PSO在 MassOut=0.83、PressRatio=4.67 硬约束下优化 IsEff2" → algorithm: "pso"，
+  MassOut_value: 0.83，PressRatio_value: 4.67，IsEff2_target: "maximize"
 
 没提到的设为null。如果只说"优化效率"而没指定类型，默认为maximize。
 
 返回JSON：
 {{
     "algorithm": "ga/de/pso/es/isres/llm/all"或null,
-    "flow_target": "maximize/minimize/equal"或null,
-    "flow_value": 数值或null,
-    "efficiency_target": "maximize/minimize/equal"或null,
-    "efficiency_value": 数值或null,
-    "pressure_ratio_target": "maximize/minimize/equal"或null,
-    "pressure_ratio_value": 数值或null,
+    "MassOut_target": "maximize/minimize/equal"或null,
+    "MassOut_value": 数值或null,
+    "IsEff2_target": "maximize/minimize/equal"或null,
+    "IsEff2_value": 数值或null,
+    "PressRatio_target": "maximize/minimize/equal"或null,
+    "PressRatio_value": 数值或null,
     "max_generations": 整数或null,
     "population_size": 整数或null,
     "constraint_mode": "soft/hard"或null,
     "tolerance": 数值或null,
-    "flow_tolerance": 数值或null,
-    "efficiency_tolerance": 数值或null,
-    "pressure_ratio_tolerance": 数值或null,
+    "MassOut_tolerance": 数值或null,
+    "IsEff2_tolerance": 数值或null,
+    "PressRatio_tolerance": 数值或null,
     "penalty_weight": 数值或null,
-    "flow_penalty_weight": 数值或null,
-    "efficiency_penalty_weight": 数值或null,
-    "pressure_ratio_penalty_weight": 数值或null
+    "MassOut_penalty_weight": 数值或null,
+    "IsEff2_penalty_weight": 数值或null,
+    "PressRatio_penalty_weight": 数值或null
 }}"""
 
             try:
@@ -452,13 +826,13 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 if extracted:
                     # 后处理：效率值自动转换（如果>1，可能是百分比形式）
                     if (
-                        extracted.get("efficiency_value") is not None
-                        and extracted["efficiency_value"] > 1
+                        extracted.get("IsEff2_value") is not None
+                        and extracted["IsEff2_value"] > 1
                     ):
-                        original_value = extracted["efficiency_value"]
-                        extracted["efficiency_value"] = extracted["efficiency_value"] / 100
+                        original_value = extracted["IsEff2_value"]
+                        extracted["IsEff2_value"] = extracted["IsEff2_value"] / 100
                         print(
-                            f"[OptimizationExpert] 效率目标值自动转换: {original_value} → {extracted['efficiency_value']}"
+                            f"[OptimizationExpert] 效率目标值自动转换: {original_value} → {extracted['IsEff2_value']}"
                         )
 
                     print(f"[OptimizationExpert] 本次提取到参数: {extracted}")
@@ -486,59 +860,65 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                                 f"优化算法 '{extracted['algorithm']}' 无效，只能是 ga/de/pso/es/isres/llm/all"
                             )
 
-                    # 验证 flow 目标
-                    if extracted.get("flow_target"):
-                        if extracted["flow_target"] in valid_targets:
-                            valid_params["flow_target"] = extracted["flow_target"]
+                    # 验证 MassOut 目标
+                    if extracted.get("MassOut_target"):
+                        if extracted["MassOut_target"] in valid_targets:
+                            valid_params["MassOut_target"] = extracted["MassOut_target"]
                         else:
-                            invalid_params.append(f"流量目标类型 '{extracted['flow_target']}' 无效")
+                            invalid_params.append(f"流量目标类型 '{extracted['MassOut_target']}' 无效")
 
-                    if extracted.get("flow_value") is not None:
-                        fv = extracted["flow_value"]
-                        if 12.5 <= fv <= 16.5:
-                            valid_params["flow_value"] = fv
-                            if "flow_target" not in valid_params:
-                                valid_params["flow_target"] = "equal"
-                        else:
-                            invalid_params.append(f"流量目标值 {fv} 超出合理范围（12.5-16.5 kg/s）")
-
-                    # 验证 efficiency 目标
-                    if extracted.get("efficiency_target"):
-                        if extracted["efficiency_target"] in valid_targets:
-                            valid_params["efficiency_target"] = extracted["efficiency_target"]
+                    if extracted.get("MassOut_value") is not None:
+                        fv = extracted["MassOut_value"]
+                        if 0.7501 <= fv <= 0.8857:
+                            valid_params["MassOut_value"] = fv
+                            if "MassOut_target" not in valid_params:
+                                valid_params["MassOut_target"] = "equal"
                         else:
                             invalid_params.append(
-                                f"效率目标类型 '{extracted['efficiency_target']}' 无效"
+                                f"流量目标值 {fv} 超出离心模型范围（0.7501-0.8857 kg/s）"
                             )
 
-                    if extracted.get("efficiency_value") is not None:
-                        ev = extracted["efficiency_value"]
-                        if 0.83 <= ev <= 0.89:
-                            valid_params["efficiency_value"] = ev
-                            if "efficiency_target" not in valid_params:
-                                valid_params["efficiency_target"] = "equal"
+                    # 验证 IsEff2 目标
+                    if extracted.get("IsEff2_target"):
+                        if extracted["IsEff2_target"] in valid_targets:
+                            valid_params["IsEff2_target"] = extracted["IsEff2_target"]
                         else:
-                            invalid_params.append(f"效率目标值 {ev} 超出合理范围（0.83-0.89）")
+                            invalid_params.append(
+                                f"效率目标类型 '{extracted['IsEff2_target']}' 无效"
+                            )
 
-                    # 验证 pressure_ratio 目标
-                    if extracted.get("pressure_ratio_target"):
-                        if extracted["pressure_ratio_target"] in valid_targets:
-                            valid_params["pressure_ratio_target"] = extracted[
-                                "pressure_ratio_target"
+                    if extracted.get("IsEff2_value") is not None:
+                        ev = extracted["IsEff2_value"]
+                        if 0.7334 <= ev <= 0.7698:
+                            valid_params["IsEff2_value"] = ev
+                            if "IsEff2_target" not in valid_params:
+                                valid_params["IsEff2_target"] = "equal"
+                        else:
+                            invalid_params.append(
+                                f"效率目标值 {ev} 超出离心模型范围（0.7334-0.7698）"
+                            )
+
+                    # 验证 PressRatio 目标
+                    if extracted.get("PressRatio_target"):
+                        if extracted["PressRatio_target"] in valid_targets:
+                            valid_params["PressRatio_target"] = extracted[
+                                "PressRatio_target"
                             ]
                         else:
                             invalid_params.append(
-                                f"压比目标类型 '{extracted['pressure_ratio_target']}' 无效"
+                                f"压比目标类型 '{extracted['PressRatio_target']}' 无效"
                             )
 
-                    if extracted.get("pressure_ratio_value") is not None:
-                        pv = extracted["pressure_ratio_value"]
-                        if 1.35 <= pv <= 1.7:
-                            valid_params["pressure_ratio_value"] = pv
-                            if "pressure_ratio_target" not in valid_params:
-                                valid_params["pressure_ratio_target"] = "equal"
+                    if extracted.get("PressRatio_value") is not None:
+                        pv = extracted["PressRatio_value"]
+                        if 4.6437 <= pv <= 4.6875:
+                            valid_params["PressRatio_value"] = pv
+                            if "PressRatio_target" not in valid_params:
+                                valid_params["PressRatio_target"] = "equal"
                         else:
-                            invalid_params.append(f"压比目标值 {pv} 超出合理范围（1.35-1.7）")
+                            invalid_params.append(
+                                f"压比目标值 {pv} 超出离心模型范围（4.6437-4.6875）"
+                            )
 
                     # 验证 max_generations
                     if extracted.get("max_generations") is not None:
@@ -564,9 +944,9 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                             invalid_params.append("约束模式只能是 soft 或 hard")
 
                     tolerance_keys = (
-                        "flow_tolerance",
-                        "efficiency_tolerance",
-                        "pressure_ratio_tolerance",
+                        "MassOut_tolerance",
+                        "IsEff2_tolerance",
+                        "PressRatio_tolerance",
                     )
                     generic_tolerance = extracted.get("tolerance")
                     if generic_tolerance is not None:
@@ -589,9 +969,9 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                             invalid_params.append(f"{key} 必须是大于0的有限数")
 
                     penalty_keys = (
-                        "flow_penalty_weight",
-                        "efficiency_penalty_weight",
-                        "pressure_ratio_penalty_weight",
+                        "MassOut_penalty_weight",
+                        "IsEff2_penalty_weight",
+                        "PressRatio_penalty_weight",
                     )
                     generic_penalty = extracted.get("penalty_weight")
                     if generic_penalty is not None:
@@ -632,21 +1012,21 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                             error_msg += f"\n\n✅ **已接受的参数：**\n"
                             param_names = {
                                 "algorithm": "优化算法",
-                                "flow_target": "流量目标类型",
-                                "flow_value": "流量目标值",
-                                "efficiency_target": "效率目标类型",
-                                "efficiency_value": "效率目标值",
-                                "pressure_ratio_target": "压比目标类型",
-                                "pressure_ratio_value": "压比目标值",
+                                "MassOut_target": "流量目标类型",
+                                "MassOut_value": "流量目标值",
+                                "IsEff2_target": "效率目标类型",
+                                "IsEff2_value": "效率目标值",
+                                "PressRatio_target": "压比目标类型",
+                                "PressRatio_value": "压比目标值",
                                 "max_generations": "迭代次数",
                                 "population_size": "种群大小",
                                 "constraint_mode": "约束模式",
-                                "flow_tolerance": "流量容差",
-                                "efficiency_tolerance": "效率容差",
-                                "pressure_ratio_tolerance": "压比容差",
-                                "flow_penalty_weight": "流量惩罚权重",
-                                "efficiency_penalty_weight": "效率惩罚权重",
-                                "pressure_ratio_penalty_weight": "压比惩罚权重",
+                                "MassOut_tolerance": "流量容差",
+                                "IsEff2_tolerance": "效率容差",
+                                "PressRatio_tolerance": "压比容差",
+                                "MassOut_penalty_weight": "流量惩罚权重",
+                                "IsEff2_penalty_weight": "效率惩罚权重",
+                                "PressRatio_penalty_weight": "压比惩罚权重",
                             }
                             algorithm_display = {
                                 "ga": "遗传算法(GA)",
@@ -706,7 +1086,7 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
         state["optimization_config"] = normalize_optimization_semantics(
             state["optimization_config"],
             "\n".join(semantic_parts),
-            state.get("performance_targets", {}),
+            _optimization_performance_targets(state),
         )
         if task_algorithms:
             # The planner has already isolated algorithms for this task instance.
@@ -733,15 +1113,29 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
             state["design_params"] = stored_design
             print(f"[OptimizationExpert] 从task_results加载设计结果")
 
+        # The unified whole-engine/component workflow stores all candidates in
+        # component_state and projects only the selected flat 22D mapping to
+        # design_params.  Normalize both layouts before deciding that no design
+        # exists, so optimization reuses the user's actual saved schemes.
+        integrated_bundle = _existing_design_bundle(state)
+        if integrated_bundle is not None:
+            design_params = integrated_bundle
+            state["design_params"] = integrated_bundle
+            state.setdefault("task_results", {})["design"] = integrated_bundle
+            print(
+                "[OptimizationExpert] 已识别会话中的已有设计方案: "
+                f"{len(integrated_bundle['designs'])} 个"
+            )
+
         # 检查是否有设计结果
-        if not design_params or "第1个设计结果" not in design_params:
+        if not design_params or not design_params.get("designs"):
             print(f"[OptimizationExpert] 缺少设计结果，询问用户")
 
-            question = """❓ **优化需要已有的叶片设计方案。**
+            question = """❓ **优化需要已有的离心压气机设计方案。**
 
 您可以：
-1. 先执行叶片设计，例如：「设计一个流量15、效率0.85、压比1.5的叶片」
-2. 或者提供完整的21维设计参数
+1. 先执行设计，例如：「设计一个 MassOut=0.83、IsEff2=0.754、PressRatio=4.67 的离心压气机」
+2. 或者提供完整的22维设计参数
 
 优化将在获得设计方案后自动进行。"""
 
@@ -773,19 +1167,22 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
         )
         if superlative_scheme is not None:
             selected_schemes = [superlative_scheme]
-        else:
+        elif _has_explicit_optimization_scheme_scope(scheme_extraction_input):
             selected_schemes = extract_task_specific_schemes(
                 user_input=scheme_extraction_input,
                 task_type="optimize",  # 指定当前任务类型
                 available_count=available_count,
                 llm=llm,
             )
+        else:
+            selected_schemes = []
         if not selected_schemes:
-            selected_schemes = list(state.get("selected_scheme_indices") or [])
-            if selected_schemes:
-                print("[OptimizationExpert] 承接最近活动方案: " f"{selected_schemes}")
+            current_scheme = _current_optimization_scheme(state, available_count)
+            selected_schemes = [current_scheme]
+            print(f"[OptimizationExpert] 使用当前工作区方案: {current_scheme}")
 
-        # 如果有多个方案但用户未指定，询问
+        # 只有显式方案表达无法识别时才需要反问；普通“优化压气机”直接采用
+        # 当前工作区方案，避免继承上一轮批量任务的历史选择。
         if not selected_schemes:
             if available_count > 1:
                 # 检查是否已经在等待用户选择方案（用于显示不同提示）
@@ -827,29 +1224,16 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
             or memory.get_active_task_id()
         )
 
-        param_keys = [
-            "root_Angle_in（叶根进口金属角[°]）",
-            "root_Angle_out（叶根出口金属角[°]）",
-            "root_Chord（叶根弦长[m]）",
-            "root_THmax_CH（叶根最大相对厚度[%]）",
-            "root_THmaxP（叶根最大相对厚度位置[-]）",
-            "root_SWA（叶根掠[m]）",
-            "root_BOWA（叶根弯[m]）",
-            "mid_Angle_in（叶中进口金属角[°]）",
-            "mid_Angle_out（叶中出口金属角[°]）",
-            "mid_Chord（叶中弦长[m]）",
-            "mid_THmax_CH（叶中最大相对厚度[%]）",
-            "mid_THmaxP（叶中最大相对厚度位置[-]）",
-            "mid_SWA（叶中掠[m]）",
-            "mid_BOWA（叶中弯[m]）",
-            "tip_Angle_in（叶顶进口金属角[°]）",
-            "tip_Angle_out（叶顶出口金属角[°]）",
-            "tip_Chord（叶顶弦长[m]）",
-            "tip_THmax_CH（叶顶最大相对厚度[%]）",
-            "tip_THmaxP（叶顶最大相对厚度位置[-]）",
-            "tip_SWA（叶顶掠[m]）",
-            "tip_BOWA（叶顶弯[m]）",
-        ]
+        if task_id and task_id not in memory.current_state.get("design_tasks", {}):
+            memory.register_design_task(
+                task_id=task_id,
+                targets=_optimization_performance_targets(state),
+                scheme_count=available_count,
+                design_ref=design_params.get("design_ref") or active_ref,
+                source="integrated_component_design",
+            )
+
+        param_keys = list(BLADE_22D_PARAMS_ORDER)
 
         # ==================== 【修改】验证方案并支持版本化参数读取 ====================
         valid_schemes = []
@@ -866,12 +1250,27 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 else None
             )
 
+            native_designs = list(design_params.get("designs") or [])
+            native_params = (
+                _finite_design_values(native_designs[scheme_idx - 1].get("params_22d"))
+                if 1 <= scheme_idx <= len(native_designs)
+                and isinstance(native_designs[scheme_idx - 1], dict)
+                else None
+            )
+            if task_id:
+                _synchronize_managed_scheme_versions(
+                    memory,
+                    task_id,
+                    scheme_idx,
+                    param_keys,
+                    fallback_v1_params=native_params,
+                )
             selected_version = specified_version or (
                 memory.get_current_scheme_version(task_id, scheme_idx) if task_id else 1
             )
             if task_id:
                 try:
-                    params_21d = read_design_params(
+                    params_22d = read_design_params(
                         task_id,
                         scheme_idx,
                         selected_version,
@@ -881,8 +1280,8 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                     )
                     valid_schemes.append(scheme_idx)
                     scheme_version_map[scheme_idx] = selected_version
-                    # 将21维参数转换为字典格式
-                    scheme_params_override[scheme_idx] = dict(zip(param_keys, params_21d))
+                    # 将22维参数转换为字典格式
+                    scheme_params_override[scheme_idx] = dict(zip(param_keys, params_22d))
                     print(
                         f"[OptimizationExpert] 方案{scheme_idx}: 使用版本 v{selected_version} 的参数"
                     )
@@ -891,18 +1290,31 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                     print(
                         f"[OptimizationExpert] 方案{scheme_idx}: 版本 v{selected_version} 参数读取失败: {exc}"
                     )
-                    continue
+                    if native_params is not None:
+                        valid_schemes.append(scheme_idx)
+                        scheme_version_map[scheme_idx] = selected_version
+                        scheme_params_override[scheme_idx] = dict(
+                            zip(param_keys, native_params, strict=True)
+                        )
+                        print(
+                            f"[OptimizationExpert] 方案{scheme_idx}: "
+                            "改用会话中保存的完整22维参数"
+                        )
+                        continue
 
-            # 无设计身份的兼容状态只能使用内存参数，不执行文件操作。
-            scheme_design = design_params.get(f"第{scheme_idx}个设计结果", {})
-            if scheme_design:
+            if native_params is not None:
                 valid_schemes.append(scheme_idx)
-                current_version = (
-                    memory.get_current_scheme_version(task_id, scheme_idx) if task_id else 1
+                scheme_version_map[scheme_idx] = selected_version
+                scheme_params_override[scheme_idx] = dict(
+                    zip(param_keys, native_params, strict=True)
                 )
-                scheme_version_map[scheme_idx] = current_version
-            else:
-                print(f"[OptimizationExpert] 警告：未找到方案{scheme_idx}的设计数据，跳过")
+                print(
+                    f"[OptimizationExpert] 方案{scheme_idx}: "
+                    "使用会话中保存的完整22维参数"
+                )
+                continue
+
+            print(f"[OptimizationExpert] 方案{scheme_idx}缺少可验证的设计任务身份，跳过")
 
         if not valid_schemes:
             state["error_message"] = "未找到任何有效的设计方案"
@@ -921,19 +1333,19 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
         # 只有当用户完全没指定任何优化目标时，才默认最大化效率。
         _has_explicit_target = any(
             opt_config.get(k) in ["maximize", "minimize"]
-            for k in ["flow_target", "efficiency_target", "pressure_ratio_target"]
+            for k in ["MassOut_target", "IsEff2_target", "PressRatio_target"]
         )
         _default_eff = "equal" if _has_explicit_target else "maximize"
 
-        flow_target = opt_config.get("flow_target", "equal")
-        flow_value = opt_config.get("flow_value")  # None 表示使用初始值
-        efficiency_target = opt_config.get("efficiency_target", _default_eff)
-        efficiency_value = opt_config.get("efficiency_value")
-        pressure_ratio_target = opt_config.get("pressure_ratio_target", "equal")
-        pressure_ratio_value = opt_config.get("pressure_ratio_value")
+        MassOut_target = opt_config.get("MassOut_target", "equal")
+        MassOut_value = opt_config.get("MassOut_value")  # None 表示使用初始值
+        IsEff2_target = opt_config.get("IsEff2_target", _default_eff)
+        IsEff2_value = opt_config.get("IsEff2_value")
+        PressRatio_target = opt_config.get("PressRatio_target", "equal")
+        PressRatio_value = opt_config.get("PressRatio_value")
 
         print(
-            f"[OptimizationExpert] 优化目标: flow={flow_target}, efficiency={efficiency_target}, pr={pressure_ratio_target} (显式指定={_has_explicit_target})"
+            f"[OptimizationExpert] 优化目标: MassOut={MassOut_target}, IsEff2={IsEff2_target}, pr={PressRatio_target} (显式指定={_has_explicit_target})"
         )
 
         max_generations = opt_config.get("max_generations") or 50  # 默认50次
@@ -950,19 +1362,19 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
             algorithm if algorithm == "all" and not opt_config.get("algorithms") else algorithms[0]
         )
         constraint_mode = opt_config.get("constraint_mode", "soft")
-        flow_tolerance = float(opt_config.get("flow_tolerance", 0.02))
-        efficiency_tolerance = float(opt_config.get("efficiency_tolerance", 0.02))
-        pressure_ratio_tolerance = float(opt_config.get("pressure_ratio_tolerance", 0.02))
-        flow_penalty_weight = float(opt_config.get("flow_penalty_weight", 0.01))
-        efficiency_penalty_weight = float(opt_config.get("efficiency_penalty_weight", 0.01))
-        pressure_ratio_penalty_weight = float(opt_config.get("pressure_ratio_penalty_weight", 0.01))
+        MassOut_tolerance = float(opt_config.get("MassOut_tolerance", 0.02))
+        IsEff2_tolerance = float(opt_config.get("IsEff2_tolerance", 0.02))
+        PressRatio_tolerance = float(opt_config.get("PressRatio_tolerance", 0.02))
+        MassOut_penalty_weight = float(opt_config.get("MassOut_penalty_weight", 0.01))
+        IsEff2_penalty_weight = float(opt_config.get("IsEff2_penalty_weight", 0.01))
+        PressRatio_penalty_weight = float(opt_config.get("PressRatio_penalty_weight", 0.01))
 
         # 确定主目标（用于显示）
-        primary_objective = "efficiency"  # 默认
+        primary_objective = "IsEff2"  # 默认
         for metric, target in [
-            ("efficiency", efficiency_target),
-            ("flow", flow_target),
-            ("pressure_ratio", pressure_ratio_target),
+            ("IsEff2", IsEff2_target),
+            ("MassOut", MassOut_target),
+            ("PressRatio", PressRatio_target),
         ]:
             if target in ["maximize", "minimize"]:
                 primary_objective = metric
@@ -991,22 +1403,22 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
 
         print(f"[OptimizationExpert] 优化配置:")
         print(
-            f"   流量: {target_display.get(flow_target, flow_target)}"
-            + (f" → {flow_value}" if flow_value else "")
+            f"   流量: {target_display.get(MassOut_target, MassOut_target)}"
+            + (f" → {MassOut_value}" if MassOut_value else "")
         )
         print(
-            f"   效率: {target_display.get(efficiency_target, efficiency_target)}"
-            + (f" → {efficiency_value}" if efficiency_value else "")
+            f"   效率: {target_display.get(IsEff2_target, IsEff2_target)}"
+            + (f" → {IsEff2_value}" if IsEff2_value else "")
         )
         print(
-            f"   压比: {target_display.get(pressure_ratio_target, pressure_ratio_target)}"
-            + (f" → {pressure_ratio_value}" if pressure_ratio_value else "")
+            f"   压比: {target_display.get(PressRatio_target, PressRatio_target)}"
+            + (f" → {PressRatio_value}" if PressRatio_value else "")
         )
         print(f"[OptimizationExpert] 优化算法: {algorithm_display}")
         print(f"[OptimizationExpert] 迭代次数: {max_generations}, 种群大小: {population_size}")
         print(
             f"[OptimizationExpert] 约束模式: {constraint_mode}, "
-            f"容差(flow/eff/pr)={flow_tolerance}/{efficiency_tolerance}/{pressure_ratio_tolerance}"
+            f"容差(MassOut/eff/pr)={MassOut_tolerance}/{IsEff2_tolerance}/{PressRatio_tolerance}"
         )
         print(f"[OptimizationExpert] 待优化方案数: {len(valid_schemes)}")
 
@@ -1047,22 +1459,25 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 scheme_design = scheme_params_override[scheme_idx]
                 version_str = f" v{scheme_version_map.get(scheme_idx, 1)}"
                 print(f"[OptimizationExpert] 使用版本化参数: 方案{scheme_idx}{version_str}")
-                # 从版本化参数中提取21维设计参数
-                design_21d = [scheme_design.get(key) for key in param_keys]
+                # 从版本化参数中提取22维设计参数
+                design_22d = [scheme_design.get(key) for key in param_keys]
             else:
                 # 使用 design_params 中的最新参数
-                scheme_design = design_params.get(f"第{scheme_idx}个设计结果", {})
-                design_21d = [scheme_design.get(key) for key in param_keys]
+                native_designs = list(design_params.get("designs") or [])
+                if 1 <= scheme_idx <= len(native_designs):
+                    design_22d = list(native_designs[scheme_idx - 1].get("params_22d") or [])
+                else:
+                    design_22d = []
 
-            if any(
+            if len(design_22d) != 22 or any(
                 not isinstance(value, (int, float)) or not math.isfinite(float(value))
-                for value in design_21d
+                for value in design_22d
             ):
                 all_optimization_results.append(
                     {
                         "scheme_idx": scheme_idx,
                         "success": False,
-                        "error": "方案缺少完整、有限的21维参数",
+                        "error": "方案缺少完整、有限的22维参数",
                     }
                 )
                 continue
@@ -1072,7 +1487,7 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
             eval_result = invoke_registered_tool(
                 "compressor",
                 "blade_performance_evaluation_tool",
-                {"design_params": [design_21d]},
+                {"params_22d": [design_22d]},
                 state=state,
             )
 
@@ -1083,51 +1498,47 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 )
                 continue
 
-            first_eval = eval_result.get("第1个设计性能结果", {})
-            initial_performance = {
-                "flow": first_eval.get("mass flow rate（预测流量[kg/s]）", 15.0),
-                "efficiency": first_eval.get("isentropic efficiency（预测等熵效率[-]）", 0.85),
-                "pressure_ratio": first_eval.get("total pressure ratio（预测总压比[-]）", 1.5),
-            }
+            first_eval = (eval_result.get("predictions") or [{}])[0]
+            initial_performance = dict(first_eval.get("performance") or {})
 
             print(
-                f"[OptimizationExpert] 方案{scheme_idx}初始性能: 流量={initial_performance['flow']:.3f}, 效率={initial_performance['efficiency']:.4f}, 压比={initial_performance['pressure_ratio']:.3f}"
+                f"[OptimizationExpert] 方案{scheme_idx}初始性能: 流量={initial_performance['MassOut']:.3f}, 效率={initial_performance['IsEff2']:.4f}, 压比={initial_performance['PressRatio']:.3f}"
             )
 
             # 构建新格式优化配置
             # 对于 "equal" 目标但未指定值的情况，使用初始性能值
             optimization_config = {
-                "flow_target": flow_target,
-                "flow_value": (
-                    flow_value
-                    if flow_value is not None
-                    else (initial_performance["flow"] if flow_target == "equal" else None)
+                "MassOut_target": MassOut_target,
+                "MassOut_value": (
+                    MassOut_value
+                    if MassOut_value is not None
+                    else (initial_performance["MassOut"] if MassOut_target == "equal" else None)
                 ),
-                "efficiency_target": efficiency_target,
-                "efficiency_value": (
-                    efficiency_value
-                    if efficiency_value is not None
+                "IsEff2_target": IsEff2_target,
+                "IsEff2_value": (
+                    IsEff2_value
+                    if IsEff2_value is not None
                     else (
-                        initial_performance["efficiency"] if efficiency_target == "equal" else None
+                        initial_performance["IsEff2"] if IsEff2_target == "equal" else None
                     )
                 ),
-                "pressure_ratio_target": pressure_ratio_target,
-                "pressure_ratio_value": (
-                    pressure_ratio_value
-                    if pressure_ratio_value is not None
+                "PressRatio_target": PressRatio_target,
+                "PressRatio_value": (
+                    PressRatio_value
+                    if PressRatio_value is not None
                     else (
-                        initial_performance["pressure_ratio"]
-                        if pressure_ratio_target == "equal"
+                        initial_performance["PressRatio"]
+                        if PressRatio_target == "equal"
                         else None
                     )
                 ),
                 "constraint_mode": constraint_mode,
-                "flow_tolerance": flow_tolerance,
-                "efficiency_tolerance": efficiency_tolerance,
-                "pressure_ratio_tolerance": pressure_ratio_tolerance,
-                "flow_penalty_weight": flow_penalty_weight,
-                "efficiency_penalty_weight": efficiency_penalty_weight,
-                "pressure_ratio_penalty_weight": pressure_ratio_penalty_weight,
+                "MassOut_tolerance": MassOut_tolerance,
+                "IsEff2_tolerance": IsEff2_tolerance,
+                "PressRatio_tolerance": PressRatio_tolerance,
+                "MassOut_penalty_weight": MassOut_penalty_weight,
+                "IsEff2_penalty_weight": IsEff2_penalty_weight,
+                "PressRatio_penalty_weight": PressRatio_penalty_weight,
             }
 
             # 生成任务ID（用于文件命名，使用可读时间戳格式）
@@ -1142,13 +1553,16 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 "compressor",
                 "blade_optimization_tool",
                 {
-                    "initial_design": design_21d,
+                    "params_22d": design_22d,
                     "initial_performance": initial_performance,
                     "optimization_config": optimization_config,
                     "max_generations": max_generations,
                     "population_size": population_size,
                     "algorithm": algorithm,
                     "algorithms": algorithms,
+                    "design_task_id": task_id,
+                    "scheme_index": scheme_idx,
+                    "design_version": scheme_version_map.get(scheme_idx, 1),
                     "task_id": task_id_for_file,
                 },
                 state=state,
@@ -1192,11 +1606,11 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 if not adoptable:
                     enriched_results.append(diagnostic)
                     continue
-                if not task_id or len(optimized_design_for_save) != 21 or next_version is None:
+                if not task_id or len(optimized_design_for_save) != 22 or next_version is None:
                     diagnostic.update(
                         status="error",
                         success=False,
-                        error="优化结果缺少 task_id 或完整21维参数，未更新方案版本",
+                        error="优化结果缺少 task_id 或完整22维参数，未更新方案版本",
                     )
                     enriched_results.append(diagnostic)
                     continue
@@ -1447,15 +1861,15 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 "equal": {"zh": "保持", "en": "Maintain"},
             }
             metric_names_i18n = {
-                "flow": {"zh": "流量", "en": "Flow"},
-                "efficiency": {"zh": "效率", "en": "Efficiency"},
-                "pressure_ratio": {"zh": "压比", "en": "Pressure Ratio"},
+                "MassOut": {"zh": "流量", "en": "Flow"},
+                "PressRatio": {"zh": "总压比", "en": "Total Pressure Ratio"},
+                "IsEff2": {"zh": "等熵效率", "en": "Isentropic Efficiency"},
             }
 
             for metric, target, value in [
-                ("flow", flow_target, flow_value),
-                ("efficiency", efficiency_target, efficiency_value),
-                ("pressure_ratio", pressure_ratio_target, pressure_ratio_value),
+                ("MassOut", MassOut_target, MassOut_value),
+                ("PressRatio", PressRatio_target, PressRatio_value),
+                ("IsEff2", IsEff2_target, IsEff2_value),
             ]:
                 metric_name = metric_names_i18n[metric].get(lang, metric)
                 target_name = target_display_i18n.get(target, {}).get(lang, target)
@@ -1479,21 +1893,25 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
             scheme_msg += "| --- | --- | --- | --- |\n"
 
             # 指标名称映射
-            metric_names_zh = {"flow": "流量", "efficiency": "效率", "pressure_ratio": "压比"}
+            metric_names_zh = {
+                "MassOut": "流量",
+                "PressRatio": "总压比",
+                "IsEff2": "等熵效率",
+            }
             metric_names_en = {
-                "flow": "Flow Rate",
-                "efficiency": "Efficiency",
-                "pressure_ratio": "Pressure Ratio",
+                "MassOut": "Flow Rate",
+                "PressRatio": "Total Pressure Ratio",
+                "IsEff2": "Isentropic Efficiency",
             }
             metric_names = metric_names_en if lang == "en" else metric_names_zh
 
-            for metric in ["flow", "efficiency", "pressure_ratio"]:
+            for metric in ["MassOut", "PressRatio", "IsEff2"]:
                 if metric in improvement:
                     imp = improvement[metric]
                     metric_name = metric_names.get(metric, metric)
                     scheme_msg += f"| {metric_name} | {imp['before']:.4f} | {imp['after']:.4f} | {imp['percent']:+.2f}% |\n"
 
-            if optimized_design and len(optimized_design) == 21:
+            if optimized_design and len(optimized_design) == 22:
                 scheme_msg += "\n" + get_msg("opt_new_params", lang) + "\n"
                 scheme_msg += f"`{[round(v, 4) for v in optimized_design]}`\n"
 
@@ -1508,9 +1926,12 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
 
                 # 构建算法对比表格
                 if lang == "en":
-                    scheme_msg += "| Algorithm | Reward | Flow | Efficiency | Pressure Ratio |\n"
+                    scheme_msg += (
+                        "| Algorithm | Reward | Mass Flow | Total Pressure Ratio | "
+                        "Isentropic Efficiency |\n"
+                    )
                 else:
-                    scheme_msg += "| 算法 | 奖励值 | 流量 | 效率 | 压比 |\n"
+                    scheme_msg += "| 算法 | 奖励值 | 流量 | 总压比 | 等熵效率 |\n"
                 scheme_msg += "| --- | --- | --- | --- | --- |\n"
 
                 # 硬约束按可行性/违反量优先；软约束按奖励值排序。
@@ -1531,15 +1952,18 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                     algo_name = algo_result.get("algorithm", "unknown").upper()
                     reward = algo_result.get("reward", 0)
                     perf = algo_result.get("optimized_performance", {})
-                    flow = perf.get("flow", 0)
-                    efficiency = perf.get("efficiency", 0)
-                    pr = perf.get("pressure_ratio", 0)
+                    MassOut = perf.get("MassOut", 0)
+                    IsEff2 = perf.get("IsEff2", 0)
+                    pr = perf.get("PressRatio", 0)
 
                     # 标记最佳算法
                     if algo_result == sorted_results[0]:
                         algo_name = f"**{algo_name}** 🏆"
 
-                    scheme_msg += f"| {algo_name} | {reward:.2f} | {flow:.3f} | {efficiency:.4f} | {pr:.3f} |\n"
+                    scheme_msg += (
+                        f"| {algo_name} | {reward:.2f} | {MassOut:.3f} | "
+                        f"{pr:.3f} | {IsEff2:.4f} |\n"
+                    )
 
                 # 显示最佳算法
                 best_algo = sorted_results[0]
@@ -1605,6 +2029,16 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 memory.current_state["selected_optimization_output"] = dict(
                     selected_optimization_output
                 )
+            _project_selected_optimization_to_component_state(
+                state,
+                task_id=task_id,
+                scheme_idx=global_scheme_idx,
+                version=global_version,
+                optimized_design=global_candidate.get("optimized_design"),
+                optimized_performance=global_candidate.get(
+                    "optimized_performance"
+                ),
+            )
 
             if task_result_callback:
                 try:
@@ -1684,44 +2118,53 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                             scheme_index=opt_result.get("scheme_idx", 1),
                             optimization_config={
                                 "primary_objective": primary_objective,
-                                "flow_target": flow_target,
-                                "flow_value": flow_value,
-                                "efficiency_target": efficiency_target,
-                                "efficiency_value": efficiency_value,
-                                "pressure_ratio_target": pressure_ratio_target,
-                                "pressure_ratio_value": pressure_ratio_value,
+                                "MassOut_target": MassOut_target,
+                                "MassOut_value": MassOut_value,
+                                "IsEff2_target": IsEff2_target,
+                                "IsEff2_value": IsEff2_value,
+                                "PressRatio_target": PressRatio_target,
+                                "PressRatio_value": PressRatio_value,
                                 "algorithm": algorithm,
                                 "algorithms": algorithms,
                                 "iterations": max_generations,
                                 "population_size": population_size,
                                 "constraint_mode": constraint_mode,
-                                "flow_tolerance": flow_tolerance,
-                                "efficiency_tolerance": efficiency_tolerance,
-                                "pressure_ratio_tolerance": pressure_ratio_tolerance,
+                                "MassOut_tolerance": MassOut_tolerance,
+                                "IsEff2_tolerance": IsEff2_tolerance,
+                                "PressRatio_tolerance": PressRatio_tolerance,
                             },
                             optimization_result=opt_result,
                             turn_id=state.get("turn_id"),
                         )
 
-                # 【关键逻辑】优化后的结果直接更新到 design_params 中对应的方案位置
-                # 每个方案位置只保留一个最新结果（优化后的覆盖优化前的）
+                # 优化结果使用唯一的 centrifugal-22d-v1 合同回写内存状态。
                 for opt_result in all_optimization_results:
                     if opt_result.get("success", False):
                         scheme_idx = opt_result.get("scheme_idx", 1)
                         optimized_design = opt_result.get("optimized_design", [])
-                        if optimized_design and len(optimized_design) == 21:
-                            # 构建优化后的方案数据
+                        if optimized_design and len(optimized_design) == 22:
                             optimized_design_dict = {
                                 key: val for key, val in zip(param_keys, optimized_design)
                             }
-
-                            # 直接更新 design_params 中对应方案的位置
-                            if state.get("design_params"):
-                                key_name = f"第{scheme_idx}个设计结果"
-                                # 保留原有的其他方案，只更新被优化的方案
-                                state["design_params"][key_name] = optimized_design_dict
-                                # 添加元数据标记这是优化后的结果
-                                state["design_params"][f"_方案{scheme_idx}_meta"] = {
+                            design_state = state.get("design_params")
+                            if isinstance(design_state, dict):
+                                designs = design_state.setdefault("designs", [])
+                                if 1 <= scheme_idx <= len(designs):
+                                    design = designs[scheme_idx - 1]
+                                    design.update(
+                                        {
+                                            "rank": scheme_idx,
+                                            "params_22d": list(optimized_design),
+                                            "params_by_name": optimized_design_dict,
+                                            "predicted_performance": dict(
+                                                opt_result.get("optimized_performance") or {}
+                                            ),
+                                            "source": "optimization",
+                                        }
+                                    )
+                                design_state.setdefault("optimization_metadata", {})[
+                                    str(scheme_idx)
+                                ] = {
                                     "source": "optimization",
                                     "original_performance": opt_result.get(
                                         "initial_performance", {}
@@ -1731,24 +2174,33 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
                                     ),
                                     "optimization_config": {
                                         "objective": primary_objective,
-                                        "flow_target": flow_target,
-                                        "efficiency_target": efficiency_target,
-                                        "pressure_ratio_target": pressure_ratio_target,
+                                        "MassOut_target": MassOut_target,
+                                        "IsEff2_target": IsEff2_target,
+                                        "PressRatio_target": PressRatio_target,
                                         "algorithm": algorithm,
                                         "algorithms": algorithms,
                                         "iterations": max_generations,
                                         "population_size": population_size,
                                         "constraint_mode": constraint_mode,
-                                        "flow_tolerance": flow_tolerance,
-                                        "efficiency_tolerance": efficiency_tolerance,
-                                        "pressure_ratio_tolerance": pressure_ratio_tolerance,
+                                        "MassOut_tolerance": MassOut_tolerance,
+                                        "IsEff2_tolerance": IsEff2_tolerance,
+                                        "PressRatio_tolerance": PressRatio_tolerance,
                                     },
                                 }
                                 print(
-                                    f"[OptimizationExpert] ✅ 已更新 design_params 中的方案{scheme_idx}"
+                                    f"[OptimizationExpert] ✅ 已回写 22D 离心方案 {scheme_idx}"
                                 )
 
-                                # CSV 与版本记录已在成功结果入队前完成；此处只更新内存 state。
+                # ConversationMemory owns the immutable version index used by the
+                # compressor solution table.  Mirror it into the active component
+                # workspace so switching to another component does not erase the
+                # optimized version rows on the next refresh.
+                state["design_tasks"] = deepcopy(
+                    memory.current_state.get("design_tasks", {})
+                )
+                state["scheme_versions"] = deepcopy(
+                    memory.current_state.get("scheme_versions", {})
+                )
 
                 # 更新 task_results
                 if "task_results" not in state or state["task_results"] is None:
@@ -1766,43 +2218,19 @@ def optimization_expert_node(state: MultiAgentState) -> MultiAgentState:
         # 构建最终响应消息
         lang = get_lang_from_state(state)
 
-        # 完整结果已通过 SSE (optimization_scheme_complete) 实时推送到前端，
-        # HTTP 响应只需返回简短完成提示，避免前端重复显示同一内容。
-        if task_result_callback and all_response_msgs:
-            # SSE 已推送详细结果，HTTP 只返回简短提示
-            if success_count == len(valid_schemes):
-                response_msg = (
-                    get_msg(
-                        "opt_completed_scheme",
-                        lang,
-                        scheme_idx=valid_schemes[0],
-                        current=1,
-                        total=1,
-                    ).split("\n")[0]
-                    if len(valid_schemes) == 1
-                    else get_msg("opt_completed_batch", lang)
-                    + " "
-                    + get_msg("opt_summary", lang, n=len(valid_schemes), m=success_count)
-                )
-            else:
-                response_msg = get_msg("opt_summary", lang, n=len(valid_schemes), m=success_count)
-                if failed_results:
-                    response_msg += "\n" + "\n".join(
-                        f"- {'Scheme' if lang == 'en' else '方案'} {r.get('scheme_idx', '?')}: {r.get('error', 'Unknown error')}"
-                        for r in failed_results
-                    )
+        # SSE 事件负责实时进度和工作区刷新；最终响应必须保留完整结果，
+        # 否则单任务结束或会话恢复后只会剩下一句“优化完成”。
+        if len(valid_schemes) == 1:
+            opt_failed_msg = (
+                get_msg("opt_failed", lang, error="") if lang == "en" else "❌ 优化失败"
+            )
+            response_msg = all_response_msgs[0] if all_response_msgs else opt_failed_msg
         else:
-            # 没有 SSE 回调（极少数情况），使用完整消息
-            if len(valid_schemes) == 1:
-                opt_failed_msg = (
-                    get_msg("opt_failed", lang, error="") if lang == "en" else "❌ 优化失败"
-                )
-                response_msg = all_response_msgs[0] if all_response_msgs else opt_failed_msg
-            else:
-                response_msg = get_msg("opt_completed_batch", lang) + "\n\n"
-                response_msg += (
-                    get_msg("opt_summary", lang, n=len(valid_schemes), m=success_count) + "\n\n"
-                )
+            response_msg = get_msg("opt_completed_batch", lang) + "\n\n"
+            response_msg += (
+                get_msg("opt_summary", lang, n=len(valid_schemes), m=success_count) + "\n\n"
+            )
+            if all_response_msgs:
                 response_msg += "---\n\n"
                 response_msg += "\n\n---\n\n".join(all_response_msgs)
 

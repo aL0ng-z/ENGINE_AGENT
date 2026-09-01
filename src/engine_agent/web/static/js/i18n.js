@@ -22,20 +22,108 @@ const I18N = {
     translations: {
         // ==================== 页面标题和状态 ====================
         "page_title": {
-            "zh": "压气机设计多智能体系统",
-            "en": "Compressor Design Multi-Agent System"
+            "zh": "航空发动机目标驱动生成式设计平台",
+            "en": "Aircraft Engine Target-Driven Generative Design Platform"
         },
         "status_active": {
             "zh": "多智能体协作中",
             "en": "Multi-Agent Collaboration Active"
         },
+        "planning_mode_label": {
+            "zh": "规划模式",
+            "en": "Planning mode"
+        },
+        "planning_mode_deep": {
+            "zh": "深度思考",
+            "en": "Deep thinking"
+        },
+        "planning_mode_fast": {
+            "zh": "快速模式",
+            "en": "Fast mode"
+        },
+        "planning_mode_deep_title": {
+            "zh": "统一智能规划，适合复杂、模糊和多步骤任务",
+            "en": "Unified intelligent planning for complex, ambiguous and multi-step tasks"
+        },
+        "planning_mode_fast_title": {
+            "zh": "确定性本地规划，适合明确的常见任务",
+            "en": "Deterministic local planning for clear, common tasks"
+        },
+        "planning_mode_deep_hint": {
+            "zh": "统一智能规划，适合复杂和多步骤任务",
+            "en": "Unified intelligent planning for complex and multi-step tasks"
+        },
+        "planning_mode_fast_hint": {
+            "zh": "本地规则规划，适合明确的常见任务",
+            "en": "Local rule planning for clear, common tasks"
+        },
+        "full_access_mode": {
+            "zh": "完全访问",
+            "en": "Full access"
+        },
+        "full_access_mode_off_title": {
+            "zh": "开启后，本会话的压气机、涡轮和燃烧室求解将按已规划边界自动启动",
+            "en": "Enable automatic solver launch for this session once component boundaries are ready"
+        },
+        "full_access_mode_on_title": {
+            "zh": "已开启：本会话的工程求解将自动启动；点击恢复逐次确认",
+            "en": "Enabled: engineering solvers start automatically in this session; click to restore confirmations"
+        },
         "welcome": {
-            "zh": "👋 欢迎使用",
-            "en": "👋 Welcome"
+            "zh": "👋 从航空发动机整机设计开始",
+            "en": "👋 Start with the Complete Aircraft Engine"
         },
         "welcome_desc": {
-            "zh": "我拥有一个<strong>任务规划智能体</strong>和<strong>六个专家智能体</strong>为您服务，可以帮助您完成压气机叶片的设计、评估、优化和仿真任务。",
-            "en": "I have a <strong>task planning agent</strong> and <strong>six Expert Agents</strong> at your service for compressor blade design, evaluation, optimization and simulation."
+            "zh": "先定义总体飞行工况和推力目标；总体方案完成后，系统自动形成压气机、燃烧室和涡轮的设计目标及进出口条件。",
+            "en": "Define the overall flight condition and thrust target first. The resulting overall scheme supplies design targets and inlet/outlet interfaces to the compressor, combustor and turbine."
+        },
+        "welcome_kicker": {
+            "zh": "目标驱动整机协同设计",
+            "en": "Target-Driven Whole-Engine Co-Design"
+        },
+        "welcome_recommended": {
+            "zh": "推荐起点",
+            "en": "Start here"
+        },
+        "welcome_flow_label": {
+            "zh": "推荐流程：",
+            "en": "Recommended flow:"
+        },
+        "welcome_flow_desc": {
+            "zh": "先完成总体设计，再按总体派生的目标和边界开展三个部件设计。",
+            "en": "Complete the overall design first, then design each component from the derived targets and interfaces."
+        },
+        "welcome_overall_title": {
+            "zh": "总体设计",
+            "en": "Overall Design"
+        },
+        "welcome_overall_desc": {
+            "zh": "航空发动机总体生成式设计、性能计算及协同优化",
+            "en": "Generative overall aero-engine design, performance calculation and collaborative optimization"
+        },
+        "welcome_compressor_title": {
+            "zh": "压气机设计",
+            "en": "Compressor Design"
+        },
+        "welcome_compressor_desc": {
+            "zh": "离心压气机生成式设计、建模、仿真及优化",
+            "en": "Generative centrifugal-compressor design, modeling, simulation and optimization"
+        },
+        "welcome_combustion_title": {
+            "zh": "燃烧室设计",
+            "en": "Combustor Design"
+        },
+        "welcome_combustion_desc": {
+            "zh": "燃烧室生成式设计、建模、仿真及优化",
+            "en": "Generative combustor design, modeling, simulation and optimization"
+        },
+        "welcome_turbine_title": {
+            "zh": "涡轮设计",
+            "en": "Turbine Design"
+        },
+        "welcome_turbine_desc": {
+            "zh": "涡轮生成式设计、建模、仿真及优化",
+            "en": "Generative turbine design, modeling, simulation and optimization"
         },
 
         // ==================== Agent名称 ====================
@@ -106,16 +194,16 @@ const I18N = {
         
         // ==================== 示例提示 ====================
         "hint_design": {
-            "zh": "💡 帮我设计一个流量15kg/s、效率0.85的叶片",
-            "en": "💡 Design a blade with flow rate 15kg/s and efficiency 0.85"
+            "zh": "💡 输入飞行工况、燃料牌号 RP3、目标推力和压气机进口实际流量，生成总体方案",
+            "en": "💡 Enter the flight condition, RP3 fuel, target thrust and actual compressor inlet flow to generate overall schemes"
         },
         "hint_evaluate": {
-            "zh": "📊 对当前设计进行性能评估",
-            "en": "📊 Evaluate performance of current design"
+            "zh": "📊 查看总体方案及派生的部件设计需求与进出口条件",
+            "en": "📊 Review the overall scheme and its derived component targets and interfaces"
         },
         "hint_visualize": {
-            "zh": "🎨 可视化展示叶片几何结构",
-            "en": "🎨 Visualize blade geometry"
+            "zh": "🎨 进入压气机、燃烧室或涡轮工作区开展部件设计",
+            "en": "🎨 Open the compressor, combustor or turbine workspace for component design"
         },
         "config_hint": {
             "zh": "请先在右侧配置API设置，然后开始提问。",
@@ -168,6 +256,34 @@ const I18N = {
         "config_logs": {
             "zh": "配置与日志",
             "en": "Configuration & Logs"
+        },
+        "click_to_expand": {
+            "zh": "点击展开",
+            "en": "Click to expand"
+        },
+        "click_to_collapse": {
+            "zh": "点击折叠",
+            "en": "Click to collapse"
+        },
+        "chief_agent": {
+            "zh": "总师智能体",
+            "en": "Chief Engineer Agent"
+        },
+        "overall_agent": {
+            "zh": "总体智能体",
+            "en": "Overall Agent"
+        },
+        "compressor_agent": {
+            "zh": "压气机智能体",
+            "en": "Compressor Agent"
+        },
+        "combustion_agent": {
+            "zh": "燃烧室智能体",
+            "en": "Combustor Agent"
+        },
+        "turbine_agent": {
+            "zh": "涡轮智能体",
+            "en": "Turbine Agent"
         },
         "api_config": {
             "zh": "API 配置",

@@ -85,7 +85,7 @@ def test_agent_workflow_uses_split_experts_without_legacy_monolith():
         for node in ast.parse(workflow, filename=str(workflow_path)).body
         if isinstance(node, ast.ImportFrom) and node.level == 1
     }
-    assert relative_imports == {"compressor", "shared", "state"}
+    assert relative_imports == {"compressor", "component_expert", "shared", "state"}
 
     compressor_names = {
         "coordinator",

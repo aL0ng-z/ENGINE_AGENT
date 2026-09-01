@@ -115,6 +115,33 @@ def _performance_projection(
         return {}
 
 
+def _analysis_type_for_run(kind: str, metadata: Mapping[str, Any]) -> str:
+    explicit = str(metadata.get("analysis_type") or "").strip().lower()
+    if explicit in {"cfd", "structural", "characteristic"}:
+        return explicit
+    if kind.endswith("_structural") or kind == "structural":
+        return "structural"
+    if kind.endswith("_characteristic") or kind == "characteristic":
+        return "characteristic"
+    if kind.endswith("_simulation") or kind == "cfd":
+        return "cfd"
+    return explicit or kind
+
+
+def _is_presentation_artifact(
+    artifact: Mapping[str, Any],
+    analysis_type: str,
+) -> bool:
+    if not artifact.get("is_directory"):
+        return False
+    kind = str(artifact.get("kind") or "")
+    if kind == analysis_type:
+        return True
+    # Turbine structural runs published before the generic viewer kind was
+    # normalized use this component-qualified logical-directory kind.
+    return analysis_type == "structural" and kind.endswith("_structural_results")
+
+
 def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, Any]]:
     """Project persisted run/events/artifacts into refresh-safe UI cards."""
 
@@ -124,7 +151,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
         metadata = run.get("metadata")
         metadata = dict(metadata) if isinstance(metadata, Mapping) else {}
         kind = str(run.get("kind") or "")
-        analysis_type = str(metadata.get("analysis_type") or kind)
+        analysis_type = _analysis_type_for_run(kind, metadata)
         if analysis_type not in {"cfd", "structural", "characteristic"}:
             continue
         run_id = str(run["run_id"])
@@ -134,8 +161,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
             (
                 item
                 for item in reversed(artifacts)
-                if item.get("is_directory")
-                and item.get("kind") == analysis_type
+                if _is_presentation_artifact(item, analysis_type)
                 and item.get("status") in _VISIBLE_ARTIFACT_STATUSES
             ),
             None,
@@ -198,6 +224,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
         projected.append(
             {
                 "run_id": run_id,
+                "component_id": str(metadata.get("component_id") or "compressor"),
                 "monitor_id": monitor_id,
                 "analysis_type": analysis_type,
                 "scheme_index": int(run.get("scheme_index") or 1),

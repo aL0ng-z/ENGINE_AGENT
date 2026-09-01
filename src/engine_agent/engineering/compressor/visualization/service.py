@@ -1,33 +1,27 @@
+"""Complete centrifugal-compressor geometry visualization services."""
+
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime
 import os
-from pathlib import Path
-from typing import Any, Protocol
 import uuid
-
-import numpy as np
-
-from engine_agent.tooling.contracts import ExecutionCancelled
-from ..matplotlib_policy import matplotlib_serialized
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 import matplotlib.pyplot as plt
+import numpy as np
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
+from engine_agent.tooling.contracts import ExecutionCancelled
+
+from ..geometry.assembly import (
+    iter_instanced_triangles,
+    parse_centrifugal_assembly,
+    parse_centrifugal_diagnostics,
+)
+from ..matplotlib_policy import matplotlib_serialized
 from .artifacts import VisualizationArtifactWriter
-
-# 设置中文字体（按优先级尝试多个字体）
-plt.rcParams["font.sans-serif"] = [
-    "Arial Unicode MS",  # macOS
-    "PingFang SC",  # macOS
-    "Heiti SC",  # macOS
-    "Microsoft YaHei",  # Windows
-    "SimHei",  # Windows/Linux
-    "DejaVu Sans",  # 通用备选
-    "sans-serif",  # 最终备选
-]
-plt.rcParams["axes.unicode_minus"] = False
 
 
 class RuntimeProtocol(Protocol):
@@ -45,11 +39,7 @@ class ExecutionContextProtocol(Protocol):
     def check_cancelled(self) -> None: ...
 
     def publish_artifact(
-        self,
-        source: Path,
-        *,
-        category: str,
-        name: str | None = None,
+        self, source: Path, *, category: str, name: str | None = None
     ) -> str: ...
 
 
@@ -59,37 +49,31 @@ ProgressReporter = Callable[[dict[str, Any]], None]
 def _publish_visualization_artifacts(
     context: ExecutionContextProtocol | None,
     writer: VisualizationArtifactWriter,
-    *public_paths: str,
+    *paths: str,
 ) -> tuple[str, ...]:
-    """Return manifest URLs for writer outputs when an execution is bound."""
-
     if context is None:
-        return tuple(public_paths)
-    image_dir = getattr(writer, "image_dir", None)
-    if image_dir is None:
-        return tuple("" for _path in public_paths)
-    root = Path(image_dir)
-    published: list[str] = []
-    for public_path in public_paths:
-        source = root / Path(public_path).name
-        if source.is_file():
-            published.append(context.publish_artifact(source, category="images"))
-        else:
-            published.append("")
+        return tuple(paths)
+    root = getattr(writer, "image_dir", None)
+    if root is None:
+        return tuple("" for _ in paths)
+    published = []
+    for value in paths:
+        source = Path(root) / Path(value).name
+        published.append(
+            context.publish_artifact(source, category="images") if source.is_file() else ""
+        )
     return tuple(published)
 
 
-def _report_visualization_progress(
+def _report(
     stage: str,
     progress: float,
-    message: str = "",
+    message: str,
     *,
     context: ExecutionContextProtocol | None,
     reporter: ProgressReporter | None,
     **extra: Any,
 ) -> None:
-    """Report through invocation-scoped dependencies only."""
-
     event = {"stage": stage, "progress": progress, "message": message, **extra}
     if context is not None:
         context.report(**event)
@@ -97,297 +81,350 @@ def _report_visualization_progress(
         reporter(event)
 
 
+def _binding(runtime: RuntimeProtocol, context: Any):
+    # Managed engineering operations already pass a compressor context and have
+    # the runtime ContextVar bound.  Direct ToolSpec calls pass the generic one.
+    return nullcontext(context) if hasattr(context, "execution") else runtime.bind(context)
+
+
 @matplotlib_serialized
-def visualize_blade(
-    # —— 叶根（Hub）参数 ——
-    root_Angle_in: float = 57,
-    root_Angle_out: float = -33,
-    root_Chord: float = 0.17,
-    root_THmax_CH: float = 15.73,
-    root_THmaxP: float = 0.76,
-    root_SWA: float = 0.01,
-    root_BOWA: float = 0.01,
-    # —— 叶中（Mid-span）参数 ——
-    mid_Angle_in: float = 55,
-    mid_Angle_out: float = 25,
-    mid_Chord: float = 0.2,
-    mid_THmax_CH: float = 6.7,
-    mid_THmaxP: float = 0.6,
-    mid_SWA: float = 0.02,
-    mid_BOWA: float = 0.01,
-    # —— 叶尖（Tip）参数 ——
-    tip_Angle_in: float = 68,
-    tip_Angle_out: float = 61,
-    tip_Chord: float = 0.13,
-    tip_THmax_CH: float = 6.3,
-    tip_THmaxP: float = 0.6,
-    tip_SWA: float = -0.01,
-    # —— 控制参数 ——
-    send_sse: bool = True,  # 是否发送 SSE 事件到前端（优化任务内部调用时设为 False）
-    tip_BOWA: float = 0.02,
-    blade_height: float = 0.5,
-    span_samples: int = 25,
-    chord_samples: int = 80,
-    save_image: bool = True,
+def _render_section_meridional(
+    geomturbo_path: str,
     *,
-    runtime: RuntimeProtocol | None = None,
-    context: ExecutionContextProtocol | None = None,
-    reporter: ProgressReporter | None = None,
-    artifact_writer: VisualizationArtifactWriter | None = None,
-) -> dict:
-    """
-    根据 21 个叶片参数可视化完整三维叶片
-
-    参数说明：
-    21个参数分为3组（叶根/叶中/叶尖），每组7个参数：
-    - Angle_in/out: 进出口金属角（度）
-    - Chord: 弦长（米）
-    - THmax_CH: 最大相对厚度（%）
-    - THmaxP: 最大厚度位置（0-1）
-    - SWA: 掠量（米）
-    - BOWA: 弯量（米）
-
-    返回值：
-    包含图像路径和描述信息的字典
-    """
-
-    span_nodes = np.array([0.0, 0.5, 1.0])
-    span_grid = np.linspace(0, 1, span_samples)
-    chord_grid = np.linspace(0, 1, chord_samples)
-
-    def interp_span(root_v, mid_v, tip_v):
-        return np.interp(span_grid, span_nodes, [root_v, mid_v, tip_v])
-
-    angle_in = np.deg2rad(interp_span(root_Angle_in, mid_Angle_in, tip_Angle_in))
-    angle_out = np.deg2rad(interp_span(root_Angle_out, mid_Angle_out, tip_Angle_out))
-    chord = interp_span(root_Chord, mid_Chord, tip_Chord)
-    thmax_ch = interp_span(root_THmax_CH, mid_THmax_CH, tip_THmax_CH) / 100.0
-    thmax_p = interp_span(root_THmaxP, mid_THmaxP, tip_THmaxP)
-    swa = interp_span(root_SWA, mid_SWA, tip_SWA)
-    bowa = interp_span(root_BOWA, mid_BOWA, tip_BOWA)
-
-    XU = np.zeros((span_samples, chord_samples))
-    YU = np.zeros_like(XU)
-    ZU = np.zeros_like(XU)
-    XL = np.zeros_like(XU)
-    YL = np.zeros_like(XU)
-    ZL = np.zeros_like(XU)
-
-    for i, s in enumerate(span_grid):
-        c = chord[i]
-        x_norm = chord_grid
-        x = x_norm * c
-
-        theta = angle_in[i] + (angle_out[i] - angle_in[i]) * x_norm
-        dx = x[1] - x[0]
-        y_c = np.zeros_like(x)
-        y_c[1:] = np.cumsum(np.tan(theta[1:]) * dx)
-
-        t_max = c * thmax_ch[i]
-        peak = thmax_p[i]
-        th = t_max * np.exp(-(((x_norm - peak) / 0.18) ** 2))
-
-        dy_dx = np.gradient(y_c, dx)
-        normal = np.arctan(dy_dx) + np.pi / 2.0
-
-        x_u = x + th * np.cos(normal) + swa[i] * s
-        y_u = y_c + th * np.sin(normal) + bowa[i] * s
-        x_l = x - th * np.cos(normal) + swa[i] * s
-        y_l = y_c - th * np.sin(normal) + bowa[i] * s
-        z = np.full_like(x, s * blade_height)
-
-        XU[i], YU[i], ZU[i] = x_u, y_u, z
-        XL[i], YL[i], ZL[i] = x_l, y_l, z
-
-    fig = plt.figure(figsize=(10, 8))
-    ax = fig.add_subplot(111, projection="3d")
-
-    ax.plot_surface(XU, YU, ZU, color="steelblue", alpha=0.65, linewidth=0, antialiased=True)
-    ax.plot_surface(XL, YL, ZL, color="lightgreen", alpha=0.55, linewidth=0, antialiased=True)
-
-    ax.set_xlabel("X (m)")
-    ax.set_ylabel("Y (m)")
-    ax.set_zlabel("Z (m)")
-    ax.set_title("3D Compressor Blade")
-
-    max_range = (
-        np.array([XU.max() - XU.min(), YU.max() - YU.min(), ZU.max() - ZU.min()]).max() / 2.0
-    )
-    mid_x = (XU.max() + XU.min()) * 0.5
-    mid_y = (YU.max() + YU.min()) * 0.5
-    mid_z = (ZU.max() + ZU.min()) * 0.5
-    ax.set_xlim(mid_x - max_range, mid_x + max_range)
-    ax.set_ylim(mid_y - max_range, mid_y + max_range)
-    ax.set_zlim(mid_z - max_range, mid_z + max_range)
-
-    plt.tight_layout()
-
-    # 保存图像
-    if save_image:
-        # 将 3D 曲面数据转换为 JSON 格式（降采样以减小文件大小）
-        # 对数据进行适当采样，保持模型清晰度同时减小数据量
-        step = max(1, span_samples // 20)  # 展向采样
-        chord_step = max(1, chord_samples // 40)  # 弦向采样
-
-        blade_3d_data = {
-            "upper_surface": {
-                "x": XU[::step, ::chord_step].tolist(),
-                "y": YU[::step, ::chord_step].tolist(),
-                "z": ZU[::step, ::chord_step].tolist(),
-            },
-            "lower_surface": {
-                "x": XL[::step, ::chord_step].tolist(),
-                "y": YL[::step, ::chord_step].tolist(),
-                "z": ZL[::step, ::chord_step].tolist(),
-            },
-            "metadata": {
-                "blade_height": blade_height,
-                "span_samples": len(range(0, span_samples, step)),
-                "chord_samples": len(range(0, chord_samples, chord_step)),
-                "parameters": {
-                    "root": {
-                        "Angle_in": root_Angle_in,
-                        "Angle_out": root_Angle_out,
-                        "Chord": root_Chord,
-                        "THmax_CH": root_THmax_CH,
-                        "THmaxP": root_THmaxP,
-                        "SWA": root_SWA,
-                        "BOWA": root_BOWA,
-                    },
-                    "mid": {
-                        "Angle_in": mid_Angle_in,
-                        "Angle_out": mid_Angle_out,
-                        "Chord": mid_Chord,
-                        "THmax_CH": mid_THmax_CH,
-                        "THmaxP": mid_THmaxP,
-                        "SWA": mid_SWA,
-                        "BOWA": mid_BOWA,
-                    },
-                    "tip": {
-                        "Angle_in": tip_Angle_in,
-                        "Angle_out": tip_Angle_out,
-                        "Chord": tip_Chord,
-                        "THmax_CH": tip_THmax_CH,
-                        "THmaxP": tip_THmaxP,
-                        "SWA": tip_SWA,
-                        "BOWA": tip_BOWA,
-                    },
-                },
-            },
-        }
-
-        contextual_writer = (
-            context.metadata.get("visualization_artifact_writer")
-            if context is not None
-            else None
-        )
-        writer = artifact_writer or contextual_writer or (
-            runtime.visualization_artifact_writer if runtime is not None else None
-        )
-        if writer is None:
-            plt.close(fig)
-            raise RuntimeError(
-                "visualization requires an explicit compressor runtime or artifact writer"
-            )
-        image_path, json_path = writer(
-            fig,
-            blade_3d_data,
-            filename_prefix="blade3d",
-        )
-        plt.close(fig)
-        image_ref, json_ref = _publish_visualization_artifacts(
-            context, writer, image_path, json_path
-        )
-        print(f"[可视化] 叶片绘制完毕: {image_path.rsplit('/', 1)[-1]}")
-
-        # 通过 SSE 发送可视化图片到前端图库（仅当 send_sse=True 时）
-        # 优化任务内部调用时设为 False，避免干扰优化图片的展示
-        if send_sse:
-            # 先发送 visualization_start 清空前端图库
-            _report_visualization_progress(
-                "visualization_start",
-                0,
-                "开始可视化",
-                context=context,
-                reporter=reporter,
-            )
-            # 再发送 visualization_image 添加图片
-            _report_visualization_progress(
-                "visualization_image",
-                100,
-                "可视化完成",
-                image_path=image_ref,
-                json_path=json_ref,
-                label="可视化结果",
-                context=context,
-                reporter=reporter,
-            )
-
-        return {
-            "image_path": image_ref,
-            "json_path": json_ref,
-            "description": "压气机叶片3D几何形状，包含叶根、叶中和叶尖截面",
-            "status": "success",
-        }
-    else:
-        return {
-            "status": "success",
-            "message": "Blade visualization rendered (not saved)",
-        }
-
-
-_VISUALIZATION_ARGUMENTS = {
-    "rotate_copy": True,
-    "axis": "X",
-    "num_blades": 16,
-    "show_hub": True,
-    "show_shroud": True,
-    "smooth_sections": 10,
-    "smooth_points": 30,
-    "blade_alpha": 0.8,
-    "hub_alpha": 1.0,
-    "shroud_alpha": 0.15,
-}
-
-
-def _visualize_dat(
-    dat_path: str,
-    *,
-    send_sse: bool,
     runtime: RuntimeProtocol,
     context: ExecutionContextProtocol | None,
 ) -> dict[str, Any]:
-    from ..geometry.plot import visualize_blade_from_dat
+    """Render real blade sections and the complete meridional flowpath together."""
 
-    def render() -> dict[str, Any]:
-        return visualize_blade_from_dat(
-            file_path=dat_path,
-            **_VISUALIZATION_ARGUMENTS,
-            send_sse=send_sse,
+    diagnostics = parse_centrifugal_diagnostics(geomturbo_path)
+    contextual_writer = (
+        context.metadata.get("visualization_artifact_writer")
+        if context is not None
+        else None
+    )
+    writer = contextual_writer or runtime.visualization_artifact_writer
+    colors = ("#2563EB", "#16A34A", "#DC2626")
+    row_colors = {
+        "imp_main": "#4C78A8",
+        "imp_spl": "#72B7B2",
+        "diff_rad": "#F58518",
+        "diff_ax": "#E45756",
+    }
+    with plt.rc_context(
+        {
+            "font.sans-serif": ["Microsoft YaHei", "SimHei", "DejaVu Sans"],
+            "axes.unicode_minus": False,
+        }
+    ):
+        figure = plt.figure(figsize=(18, 10), facecolor="white")
+        grid = figure.add_gridspec(2, 3, height_ratios=(1.0, 1.08))
+        section_axes = (
+            figure.add_subplot(grid[0, 0]),
+            figure.add_subplot(grid[0, 1]),
+            figure.add_subplot(grid[0, 2]),
+            figure.add_subplot(grid[1, 0]),
         )
+        meridional_axis = figure.add_subplot(grid[1, 1:])
+        for axis, row in zip(section_axes, diagnostics["rows"], strict=True):
+            for color, section in zip(colors, row["sections"], strict=False):
+                profile = np.asarray(section["profile"], dtype=float)
+                axis.plot(
+                    profile[:, 0],
+                    profile[:, 1],
+                    color=color,
+                    linewidth=1.8,
+                    label=section["label"],
+                )
+            axis.set_title(
+                f"{row['label']}（叶根 / 叶尖）",
+                fontsize=12,
+            )
+            axis.set_xlabel(row["axis_labels"][0])
+            axis.set_ylabel(row["axis_labels"][1])
+            axis.set_aspect("equal", adjustable="datalim")
+            axis.grid(True, alpha=0.22)
+            axis.legend(loc="best", fontsize=9)
+            axis.text(
+                0.02,
+                0.02,
+                (
+                    "闭合真实叶型：径向—周向平面"
+                    if row["projection"] == "radial-tangential"
+                    else "闭合真实叶型：参考流线 m–t 展开"
+                ),
+                transform=axis.transAxes,
+                fontsize=8,
+                color="#4B5563",
+            )
+
+        meridional = diagnostics["meridional"]
+        hub = np.asarray(meridional["hub"], dtype=float)
+        shroud = np.asarray(meridional["shroud"], dtype=float)
+        meridional_axis.plot(
+            hub[:, 0], hub[:, 1], color="#111827", linewidth=2.2, label="轮毂"
+        )
+        meridional_axis.plot(
+            shroud[:, 0],
+            shroud[:, 1],
+            color="#6B7280",
+            linewidth=2.2,
+            label="机匣",
+        )
+        for row in diagnostics["rows"]:
+            envelope = np.asarray(row["meridional_envelope"], dtype=float)
+            if len(envelope) < 3:
+                continue
+            color = row_colors[row["id"]]
+            closed = np.vstack((envelope, envelope[0]))
+            meridional_axis.fill(
+                envelope[:, 0],
+                envelope[:, 1],
+                color=color,
+                alpha=0.20,
+                label=row["label"],
+            )
+            meridional_axis.plot(
+                closed[:, 0], closed[:, 1], color=color, linewidth=1.0
+            )
+        meridional_axis.set_title("完整离心压气机子午面", fontsize=13)
+        meridional_axis.set_xlabel("轴向 Z / mm")
+        meridional_axis.set_ylabel("半径 R / mm")
+        meridional_axis.set_aspect("equal", adjustable="datalim")
+        meridional_axis.grid(True, alpha=0.22)
+        meridional_axis.legend(loc="best", fontsize=9, ncol=2)
+        figure.suptitle(
+            "离心压气机二维叶型截面与子午面（叶根 / 叶尖）",
+            fontsize=17,
+            y=0.99,
+        )
+        figure.tight_layout(rect=(0.0, 0.0, 1.0, 0.965))
+        try:
+            image_path, _diagnostic_json_path = writer(
+                figure,
+                diagnostics,
+                filename_prefix="centrifugal_2d_sections_meridional",
+            )
+            diagnostic_json = Path(_diagnostic_json_path)
+            if diagnostic_json.is_file():
+                diagnostic_json.unlink()
+        finally:
+            plt.close(figure)
+    (image_ref,) = _publish_visualization_artifacts(
+        context, writer, image_path
+    )
+    return {
+        "status": "success",
+        "message": "离心压气机真实二维截面与完整子午面已生成",
+        "image_path": image_ref,
+        "schema_version": diagnostics["schema_version"],
+        "section_counts": {
+            row["id"]: len(row["sections"]) for row in diagnostics["rows"]
+        },
+        "geomturbo_section_counts": {
+            row["id"]: row["source_section_count"] for row in diagnostics["rows"]
+        },
+        "displayed_sections": {
+            row["id"]: [section["label"] for section in row["sections"]]
+            for row in diagnostics["rows"]
+        },
+    }
+
+
+def _ordered_geometry_views(
+    diagnostics: Mapping[str, Any],
+    assembly: Mapping[str, Any],
+    *,
+    scheme_label: str,
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "view": "section_meridional_2d",
+            "label": f"{scheme_label}：二维叶型截面与子午面",
+            "image_path": diagnostics.get("image_path", ""),
+            "json_path": "",
+        },
+        {
+            "view": "full_annulus_3d",
+            "label": f"{scheme_label}：完整离心压气机三维造型",
+            "image_path": assembly.get("image_path", ""),
+            "json_path": assembly.get("json_path", ""),
+        },
+    ]
+
+
+@matplotlib_serialized
+def _render_assembly(
+    geomturbo_path: str,
+    *,
+    runtime: RuntimeProtocol,
+    context: ExecutionContextProtocol | None,
+) -> dict[str, Any]:
+    assembly = parse_centrifugal_assembly(geomturbo_path)
+    contextual_writer = (
+        context.metadata.get("visualization_artifact_writer")
+        if context is not None
+        else None
+    )
+    writer = contextual_writer or runtime.visualization_artifact_writer
+    figure = plt.figure(figsize=(12, 10), facecolor="white")
+    axes = figure.add_subplot(111, projection="3d")
+    components = sorted(
+        assembly["components"],
+        key=lambda item: 0 if item["kind"] == "flowpath" else 1,
+    )
+    for component in components:
+        # Keep coherent surfaces in the static overview.  Sampling isolated
+        # triangles creates false spike-like geometry at full-annulus scale.
+        triangles = list(iter_instanced_triangles(component))
+        material = component["material"]
+        static_opacity = {
+            "hub": 0.30,
+            "shroud": 0.08,
+        }.get(component["id"], float(material["opacity"]))
+        collection = Poly3DCollection(
+            triangles,
+            facecolor=material["color"],
+            edgecolor="#111827" if material["wireframe"] else "none",
+            linewidth=0.08,
+            alpha=static_opacity,
+        )
+        axes.add_collection3d(collection)
+    lower = np.asarray(assembly["bounds"]["min"], dtype=float)
+    upper = np.asarray(assembly["bounds"]["max"], dtype=float)
+    center = (lower + upper) / 2
+    radius = max(float(np.max(upper - lower)) / 2, 1.0)
+    axes.set_xlim(center[0] - radius, center[0] + radius)
+    axes.set_ylim(center[1] - radius, center[1] + radius)
+    axes.set_zlim(center[2] - radius, center[2] + radius)
+    axes.set_box_aspect((1, 1, 1))
+    axes.view_init(elev=28, azim=-48)
+    axes.set_axis_off()
+    axes.set_title("Complete Centrifugal Compressor — Full Annulus", fontsize=16, pad=16)
+    figure.tight_layout()
+    image_path, json_path = writer(
+        figure,
+        assembly,
+        filename_prefix="centrifugal_assembly",
+    )
+    plt.close(figure)
+    image_ref, json_ref = _publish_visualization_artifacts(
+        context, writer, image_path, json_path
+    )
+    return {
+        "status": "success",
+        "message": "完整离心压气机全周几何可视化生成成功",
+        "image_path": image_ref,
+        "json_path": json_ref,
+        "geomturbo_path": geomturbo_path,
+        "schema_version": assembly["schema_version"],
+        "components": assembly["component_order"],
+        "instance_counts": {
+            component["id"]: component["periodicity"]
+            for component in assembly["components"]
+        },
+        "description": "叶轮主/分流叶片、径向扩压器、轴向扩压器及完整轮毂/机匣流道",
+    }
+
+
+def visualize_from_params(
+    params_22d: list[float],
+    scheme_name: str = "custom",
+    *,
+    send_sse: bool = True,
+    runtime: RuntimeProtocol,
+    context: Any = None,
+    reporter: ProgressReporter | None = None,
+) -> dict[str, Any]:
+    from ..geometry.step import generate_geometry_from_params
 
     if context is None:
-        return render()
-    execution = getattr(context, "execution", context)
-    with runtime.bind(execution):
-        return render()
+        raise RuntimeError("visualization requires an execution context")
+    with _binding(runtime, context) as bound:
+        bound.check_cancelled()
+        _report(
+            "visualization_start",
+            0,
+            "开始生成完整离心压气机几何",
+            context=bound,
+            reporter=reporter,
+        )
+        generated = generate_geometry_from_params(params_22d, scheme_name)
+        if generated.get("status") != "success":
+            return {
+                "status": "error",
+                "error": generated.get("message", "离心几何生成失败"),
+                "image_path": "",
+                "json_path": "",
+            }
+        bound.check_cancelled()
+        diagnostics = _render_section_meridional(
+            generated["geomturbo_file"], runtime=runtime, context=bound
+        )
+        if send_sse:
+            _report(
+                "visualization_image",
+                50,
+                diagnostics["message"],
+                context=bound,
+                reporter=reporter,
+                image_path=diagnostics["image_path"],
+                json_path="",
+                label="二维叶型截面与完整子午面",
+            )
+        bound.check_cancelled()
+        rendered = _render_assembly(
+            generated["geomturbo_file"], runtime=runtime, context=bound
+        )
+        rendered["diagnostic_image_path"] = diagnostics["image_path"]
+        rendered["diagnostic_summary"] = diagnostics
+        rendered["views"] = _ordered_geometry_views(
+            diagnostics, rendered, scheme_label=scheme_name
+        )
+        if send_sse:
+            _report(
+                "visualization_image",
+                100,
+                rendered["message"],
+                context=bound,
+                reporter=reporter,
+                image_path=rendered["image_path"],
+                json_path=rendered["json_path"],
+                label="完整离心压气机",
+            )
+        return rendered
 
 
-def visualize_schemes_versioned(
+def visualize_blade(
+    params_22d: list[float],
+    *,
+    send_sse: bool = True,
+    runtime: RuntimeProtocol,
+    context: Any = None,
+    reporter: ProgressReporter | None = None,
+) -> dict[str, Any]:
+    """Stable tool entry; its semantics are now the complete compressor."""
+
+    return visualize_from_params(
+        params_22d,
+        send_sse=send_sse,
+        runtime=runtime,
+        context=context,
+        reporter=reporter,
+    )
+
+
+def _visualize_schemes_versioned_bound(
     task_id: str,
     scheme_indices: Sequence[int],
     scheme_versions: Mapping[int, int],
     *,
     runtime: RuntimeProtocol,
-    context: ExecutionContextProtocol | None = None,
+    context: ExecutionContextProtocol,
     resolved_csv_paths: Mapping[int, str | os.PathLike[str]] | None = None,
     generation_id: str | None = None,
 ) -> dict[str, Any]:
-    """Materialize and render explicitly versioned compressor schemes."""
-
     from ..geometry.step import generate_geometry_for_schemes
 
-    normalized_indices = [int(value) for value in scheme_indices]
     generation = generation_id or f"viz_generation_{uuid.uuid4().hex}"
     result: dict[str, Any] = {
         "status": "success",
@@ -397,146 +434,131 @@ def visualize_schemes_versioned(
         "generation_id": generation,
         "progress_events_emitted": True,
     }
-    total_schemes = len(normalized_indices)
-    _report_visualization_progress(
+    schemes = [int(value) for value in scheme_indices]
+    _report(
         "visualization_start",
         0,
-        "开始生成可视化",
+        "开始生成完整离心压气机可视化",
         context=context,
         reporter=None,
         generation_id=generation,
-        current_scheme=0,
-        total_schemes=total_schemes,
+        total_schemes=len(schemes),
     )
-
-    def report_completed(position: int, scheme_index: int) -> None:
-        _report_visualization_progress(
-            "visualization_progress",
-            round(100 * position / max(total_schemes, 1), 1),
-            f"可视化生成进度 {position}/{total_schemes}",
-            context=context,
-            reporter=None,
-            generation_id=generation,
-            current_scheme=position,
-            total_schemes=total_schemes,
-            scheme_index=scheme_index,
-        )
-
-    task_timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    for position, scheme_index in enumerate(normalized_indices, start=1):
-        if context is not None:
-            context.check_cancelled()
-        version = scheme_versions.get(scheme_index, 1)
-        csv_path = (resolved_csv_paths or {}).get(scheme_index)
+    for position, scheme in enumerate(schemes, start=1):
+        context.check_cancelled()
+        version = int(scheme_versions.get(scheme, 1))
+        csv_path = (resolved_csv_paths or {}).get(scheme)
         if csv_path is None:
             csv_path = runtime.paths.versioned.find_existing_versioned_csv_path(
-                task_id,
-                scheme_index,
-                version,
+                task_id, scheme, version
             )
         if not csv_path:
-            result["visualizations"][scheme_index] = {"error": "CSV文件不存在"}
-            report_completed(position, scheme_index)
+            result["visualizations"][scheme] = {"error": "离心 22D 设计 CSV 不存在"}
             continue
-        geometry = generate_geometry_for_schemes(
-            csv_path,
-            [scheme_index],
-            task_timestamp,
+        generated = generate_geometry_for_schemes(
+            os.fspath(csv_path),
+            [scheme],
+            datetime.datetime.now().strftime("%Y%m%d_%H%M%S"),
             task_id=task_id,
             version=version,
-            runtime=runtime,
-            context=context,
         )
-        result["warnings"].extend(geometry.get("warnings", []))
-        if geometry.get("status") == "error":
-            result["visualizations"][scheme_index] = {
-                "error": geometry.get("message", "几何生成失败")
+        geomturbo = generated.get("geomturbo_files", {}).get(scheme)
+        if not geomturbo:
+            result["visualizations"][scheme] = {
+                "error": generated.get("message", "完整离心几何生成失败")
             }
-            report_completed(position, scheme_index)
             continue
-        dat_path = geometry.get("dat_files", {}).get(scheme_index)
-        if not dat_path or not os.path.exists(dat_path):
-            result["visualizations"][scheme_index] = {"error": "DAT文件生成失败"}
-            report_completed(position, scheme_index)
-            continue
-        try:
-            rendered = _visualize_dat(
-                dat_path,
-                send_sse=False,
-                runtime=runtime,
-                context=context,
-            )
-            if rendered.get("status") == "success":
-                visualization = {
-                    "image_path": rendered.get("image_path", ""),
-                    "json_path": rendered.get("json_path", ""),
-                    "dat_path": dat_path,
-                    "version": version,
-                }
-                result["visualizations"][scheme_index] = visualization
-                _report_visualization_progress(
-                    "visualization_image",
-                    round(100 * position / max(total_schemes, 1), 1),
-                    f"方案{scheme_index}可视化已生成",
-                    context=context,
-                    reporter=None,
-                    image_path=visualization["image_path"],
-                    json_path=visualization["json_path"],
-                    label=f"方案{scheme_index}",
-                    scheme_index=scheme_index,
-                    version=version,
-                    generation_id=generation,
-                )
-            else:
-                result["visualizations"][scheme_index] = {
-                    "error": rendered.get("error", "未知错误")
-                }
-        except ExecutionCancelled:
-            raise
-        except Exception as exc:
-            result["visualizations"][scheme_index] = {"error": str(exc)}
-        report_completed(position, scheme_index)
-
-    success_count = sum("image_path" in item for item in result["visualizations"].values())
+        diagnostics = _render_section_meridional(
+            geomturbo, runtime=runtime, context=context
+        )
+        section_progress = round(
+            100 * (position - 0.5) / max(len(schemes), 1), 1
+        )
+        _report(
+            "visualization_image",
+            section_progress,
+            f"方案 {scheme} 二维叶型截面与子午面已生成",
+            context=context,
+            reporter=None,
+            image_path=diagnostics["image_path"],
+            json_path="",
+            label=f"方案{scheme}：二维叶型截面与子午面",
+            scheme_index=scheme,
+            version=version,
+            generation_id=generation,
+        )
+        context.check_cancelled()
+        rendered = _render_assembly(geomturbo, runtime=runtime, context=context)
+        rendered["version"] = version
+        rendered["diagnostic_image_path"] = diagnostics["image_path"]
+        rendered["diagnostic_summary"] = diagnostics
+        rendered["views"] = _ordered_geometry_views(
+            diagnostics, rendered, scheme_label=f"方案{scheme}"
+        )
+        result["visualizations"][scheme] = rendered
+        progress = round(100 * position / max(len(schemes), 1), 1)
+        _report(
+            "visualization_image",
+            progress,
+            f"方案 {scheme} 完整离心压气机可视化已生成",
+            context=context,
+            reporter=None,
+            image_path=rendered["image_path"],
+            json_path=rendered["json_path"],
+            label=f"方案{scheme}：完整离心压气机",
+            scheme_index=scheme,
+            version=version,
+            generation_id=generation,
+        )
+        _report(
+            "visualization_progress",
+            progress,
+            f"complete centrifugal assembly {position}/{len(schemes)}",
+            context=context,
+            reporter=None,
+            current_scheme=position,
+            total_schemes=len(schemes),
+            scheme_index=scheme,
+            version=version,
+            generation_id=generation,
+        )
+    success_count = sum(
+        item.get("status") == "success" for item in result["visualizations"].values()
+    )
     if success_count == 0:
         result["status"] = "error"
-        result["message"] = "所有方案可视化失败"
-    elif success_count < len(normalized_indices):
-        result["message"] = f"部分成功: {success_count}/{len(normalized_indices)} 个方案"
+        result["message"] = "所有完整离心压气机可视化均失败"
+    elif success_count < len(schemes):
+        result["status"] = "partial"
+        result["message"] = f"部分成功: {success_count}/{len(schemes)}"
     else:
-        result["message"] = f"全部成功: {success_count} 个方案"
+        result["message"] = f"全部成功: {success_count} 个完整离心压气机方案"
     return result
 
 
-def _render_generated_scheme(
-    item: tuple[int, str],
+def visualize_schemes_versioned(
+    task_id: str,
+    scheme_indices: Sequence[int],
+    scheme_versions: Mapping[int, int],
     *,
     runtime: RuntimeProtocol,
-    context: ExecutionContextProtocol | None,
-) -> tuple[int, dict[str, Any] | None, str | None]:
-    scheme_index, dat_path = item
-    try:
-        rendered = _visualize_dat(
-            dat_path,
-            send_sse=False,
+    context: ExecutionContextProtocol,
+    resolved_csv_paths: Mapping[int, str | os.PathLike[str]] | None = None,
+    generation_id: str | None = None,
+) -> dict[str, Any]:
+    """Render versioned designs with a request-scoped compressor runtime."""
+
+    with _binding(runtime, context) as bound:
+        bound.check_cancelled()
+        return _visualize_schemes_versioned_bound(
+            task_id,
+            scheme_indices,
+            scheme_versions,
             runtime=runtime,
-            context=context,
+            context=bound,
+            resolved_csv_paths=resolved_csv_paths,
+            generation_id=generation_id,
         )
-        if rendered.get("status") == "success":
-            return (
-                scheme_index,
-                {
-                    "image_path": rendered.get("image_path", ""),
-                    "json_path": rendered.get("json_path", ""),
-                    "dat_path": dat_path,
-                },
-                None,
-            )
-        return scheme_index, None, rendered.get("error", "未知错误")
-    except ExecutionCancelled:
-        raise
-    except Exception as exc:
-        return scheme_index, None, str(exc)
 
 
 def visualize_schemes_from_csv(
@@ -545,109 +567,42 @@ def visualize_schemes_from_csv(
     task_timestamp: str | None = None,
     *,
     runtime: RuntimeProtocol,
-    context: ExecutionContextProtocol | None = None,
+    context: ExecutionContextProtocol,
 ) -> dict[str, Any]:
-    """Generate DAT files from a CSV and render the selected schemes."""
-
     from ..geometry.step import generate_geometry_for_schemes
 
-    result: dict[str, Any] = {
-        "status": "success",
-        "visualizations": {},
-        "message": "",
-        "warnings": [],
-    }
-    timestamp = task_timestamp or datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    geometry = generate_geometry_for_schemes(
-        csv_path,
-        list(scheme_indices),
-        timestamp,
-        runtime=runtime,
-        context=context,
-    )
-    result["warnings"].extend(geometry.get("warnings", []))
-    if geometry.get("status") == "error":
-        result["status"] = "error"
-        result["message"] = f"几何生成失败: {geometry.get('message', '')}"
-        return result
-    dat_files = geometry.get("dat_files", {})
-    if len(dat_files) == 1:
-        outcomes = [
-            _render_generated_scheme(
-                next(iter(dat_files.items())),
-                runtime=runtime,
-                context=context,
-            )
-        ]
-    else:
-        with ThreadPoolExecutor(max_workers=min(4, len(dat_files))) as executor:
-            futures = [
-                executor.submit(
-                    _render_generated_scheme,
-                    item,
-                    runtime=runtime,
-                    context=context,
-                )
-                for item in dat_files.items()
-            ]
-            outcomes = [future.result() for future in as_completed(futures)]
-    for scheme_index, rendered, _error in outcomes:
-        if rendered:
-            result["visualizations"][scheme_index] = rendered
-    if result["visualizations"]:
-        result["message"] = f"成功可视化 {len(result['visualizations'])} 个方案"
-    else:
-        result["status"] = "error"
-        result["message"] = "未能生成任何可视化"
-    return result
-
-
-def visualize_from_params(
-    params_21d: Sequence[float],
-    scheme_name: str = "custom",
-    *,
-    runtime: RuntimeProtocol,
-    context: ExecutionContextProtocol | None = None,
-) -> dict[str, Any]:
-    """Materialize and render one blade directly from its 21 parameters."""
-
-    from ..geometry.step import generate_geometry_from_params
-
-    result: dict[str, Any] = {
-        "status": "success",
-        "image_path": "",
-        "json_path": "",
-        "message": "",
-        "warnings": [],
-    }
-    geometry = generate_geometry_from_params(
-        list(params_21d),
-        scheme_name,
-        runtime=runtime,
-        context=context,
-    )
-    result["warnings"].extend(geometry.get("warnings", []))
-    if geometry.get("status") == "error":
-        result["status"] = "error"
-        result["message"] = f"几何生成失败: {geometry.get('message', '')}"
-        return result
-    try:
-        rendered = _visualize_dat(
-            geometry["dat_file"],
-            send_sse=True,
-            runtime=runtime,
-            context=context,
+    with _binding(runtime, context) as bound:
+        bound.check_cancelled()
+        generated = generate_geometry_for_schemes(
+            csv_path,
+            scheme_indices,
+            task_timestamp or datetime.datetime.now().strftime("%Y%m%d_%H%M%S"),
         )
-        if rendered.get("status") == "success":
-            result["image_path"] = rendered.get("image_path", "")
-            result["json_path"] = rendered.get("json_path", "")
-            result["message"] = "自定义参数可视化成功"
-        else:
-            result["status"] = "error"
-            result["message"] = rendered.get("error", "可视化失败")
-    except ExecutionCancelled:
-        raise
-    except Exception as exc:
-        result["status"] = "error"
-        result["message"] = f"可视化异常: {exc}"
-    return result
+        result: dict[str, Any] = {
+            "status": generated["status"],
+            "visualizations": {},
+            "warnings": generated.get("warnings", []),
+            "message": generated.get("message", ""),
+        }
+        for scheme, geomturbo in generated.get("geomturbo_files", {}).items():
+            bound.check_cancelled()
+            diagnostics = _render_section_meridional(
+                geomturbo, runtime=runtime, context=bound
+            )
+            bound.check_cancelled()
+            rendered = _render_assembly(geomturbo, runtime=runtime, context=bound)
+            rendered["diagnostic_image_path"] = diagnostics["image_path"]
+            rendered["diagnostic_summary"] = diagnostics
+            rendered["views"] = _ordered_geometry_views(
+                diagnostics, rendered, scheme_label=f"方案{scheme}"
+            )
+            result["visualizations"][scheme] = rendered
+        return result
+
+
+__all__ = [
+    "visualize_blade",
+    "visualize_from_params",
+    "visualize_schemes_from_csv",
+    "visualize_schemes_versioned",
+]

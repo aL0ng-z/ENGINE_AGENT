@@ -37,7 +37,7 @@ class PointSolveRequest:
     post_executable: str
     partition: int
     angular_velocity: float | None = None
-    design_angular_velocity: float = 22080.0
+    design_angular_velocity: float = 61000.0
     solve_timeout: int | None = 7200
     post_timeout: int = 600
     stop_event: Any = None
@@ -57,7 +57,7 @@ class PointSolveTemplate:
     post_executable: str
     partition: int
     angular_velocity: float | None = None
-    design_angular_velocity: float = 22080.0
+    design_angular_velocity: float = 61000.0
     solve_timeout: int | None = 7200
     post_timeout: int = 600
     stop_event: Any = None

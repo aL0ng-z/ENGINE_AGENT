@@ -27,11 +27,16 @@ dependencies = [
     "pandas==2.0.3",
     "pymoo==0.6.1.6",
     "scipy==1.11.1",
+    "shapely==2.1.2",
+    "gmsh==4.15.2",
+    "CoolProp==8.0.0",
+    "openpyxl==3.1.5",
     # Preserve compatibility with the existing serialized model checkpoints.
     "torch==2.5.1",
     "torchsummary==1.5.1",
     "einops==0.8.1",
     "matplotlib==3.7.2",
+    "Pillow==11.3.0",
     "pydantic==2.12.5",
     "typing-extensions==4.15.0",
 ]
@@ -63,6 +68,7 @@ namespaces = false
 [tool.setuptools.package-data]
 "engine_agent.web" = ["templates/*.html", "static/**/*"]
 "engine_agent.viewer" = ["templates/*.html", "static/**/*"]
+"engine_agent.engineering.compressor.contracts" = ["*.csv"]
 
 [tool.black]
 line-length = 100
@@ -76,7 +82,7 @@ markers = [
     "unit: isolated tests that do not call external services or engineering executables",
     "integration: tests that exercise multiple local project components",
     "static: tests that do not call external engineering executables",
-    "external_geometry: calls Aerofoil_Con20190510.exe",
+    "external_geometry: calls blade3d_cen.exe",
     "external_numeca: calls NUMECA/AutoGrid",
     "external_cfx_pre: calls CFX-Pre",
     "external_cfx_solve: calls CFX Solver",

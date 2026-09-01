@@ -1,10 +1,10 @@
-"""Stable tool contract for fast compressor blade visualization."""
+"""Stable tool contract for complete centrifugal-compressor visualization."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from engine_agent.tooling.contracts import (
     ExecutionCancelled,
@@ -16,68 +16,23 @@ from engine_agent.tooling.contracts import (
 
 from .service import visualize_blade
 
-DESCRIPTION = """根据 21 维参数生成压气机叶片 3D 可视化。
-
-**功能说明**：
-- 使用 Tools/blade_visualization.py 的参数化曲面生成器
-- 输出 PNG 和供 Three.js 使用的 JSON
-
-参数说明：
-21个参数分为3组（叶根/叶中/叶尖），每组7个参数
-当使用用户输入参数时，会先通过几何生成模块生成DAT文件
-
-返回值：
-包含图像路径和描述信息的字典"""
+DESCRIPTION = """根据正式 params_22d 生成完整离心压气机 geomTurbo，并输出全周装配
+PNG 与 centrifugal-assembly-v1 交互 JSON。范围包括叶轮主/分流叶片、径向/轴向扩压器、
+轮毂和半透明机匣；当前几何不包含蜗壳。"""
 
 
 class BladeVisualizationInput(BaseModel):
-    """根据 21 维参数生成压气机叶片 3D 可视化。
+    model_config = ConfigDict(title="blade_visualization_tool", extra="forbid")
 
-    **功能说明**：
-    - 使用 Tools/blade_visualization.py 的参数化曲面生成器
-    - 输出 PNG 和供 Three.js 使用的 JSON
-
-    参数说明：
-    21个参数分为3组（叶根/叶中/叶尖），每组7个参数
-    当使用用户输入参数时，会先通过几何生成模块生成DAT文件
-
-    返回值：
-    包含图像路径和描述信息的字典
-    """
-
-    model_config = ConfigDict(title="blade_visualization_tool")
-
-    root_Angle_in: float = 57
-    root_Angle_out: float = -33
-    root_Chord: float = 0.17
-    root_THmax_CH: float = 15.73
-    root_THmaxP: float = 0.76
-    root_SWA: float = 0.01
-    root_BOWA: float = 0.01
-    mid_Angle_in: float = 55
-    mid_Angle_out: float = 25
-    mid_Chord: float = 0.2
-    mid_THmax_CH: float = 6.7
-    mid_THmaxP: float = 0.6
-    mid_SWA: float = 0.02
-    mid_BOWA: float = 0.01
-    tip_Angle_in: float = 68
-    tip_Angle_out: float = 61
-    tip_Chord: float = 0.13
-    tip_THmax_CH: float = 6.3
-    tip_THmaxP: float = 0.6
-    tip_SWA: float = -0.01
-    tip_BOWA: float = 0.02
+    params_22d: list[float] = Field(min_length=22, max_length=22)
 
 
 def build_tool_spec(runtime: Any) -> ToolSpec:
-    """Build a visualization tool bound to one compressor runtime."""
-
     def handler(payload: BaseModel, context: ExecutionContext) -> TaskResult:
         values = BladeVisualizationInput.model_validate(payload)
         try:
             result = visualize_blade(
-                **values.model_dump(mode="python"),
+                values.params_22d,
                 send_sse=True,
                 runtime=runtime,
                 context=context,
@@ -91,14 +46,14 @@ def build_tool_spec(runtime: Any) -> ToolSpec:
         except ExecutionCancelled:
             raise
         except Exception as exc:
-            message = f"高级可视化失败: {exc}"
+            message = f"完整离心压气机可视化失败: {exc}"
             return TaskResult(
                 TaskStatus.ERROR,
                 message=message,
                 data={
                     "error": message,
                     "image_path": "",
-                    "description": "3D叶片高级可视化失败",
+                    "json_path": "",
                     "status": "failed",
                 },
             )

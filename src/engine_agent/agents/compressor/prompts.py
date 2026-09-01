@@ -10,6 +10,8 @@
 
 from typing import Dict, Any, Optional
 
+from ..state import BLADE_22D_PARAM_NAMES
+
 # ==================== 消息翻译表 ====================
 
 MESSAGES: Dict[str, Dict[str, str]] = {
@@ -58,8 +60,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
     # ==================== 配置/参数标签 ====================
     "design_config": {"zh": "**📋 设计配置：**", "en": "**📋 Design Configuration:**"},
     "target_flow_rate": {"zh": "目标流量", "en": "Target Flow Rate"},
-    "target_efficiency": {"zh": "目标效率", "en": "Target Efficiency"},
-    "target_pressure_ratio": {"zh": "目标压比", "en": "Target Pressure Ratio"},
+    "target_efficiency": {"zh": "目标等熵效率", "en": "Target Isentropic Efficiency"},
+    "target_pressure_ratio": {"zh": "目标总压比", "en": "Target Total Pressure Ratio"},
     "num_schemes": {"zh": "返回方案数", "en": "Number of Schemes"},
     "batch_size": {"zh": "批量大小", "en": "Batch Size"},
     "diffusion_steps": {"zh": "扩散步数", "en": "Diffusion Steps"},
@@ -71,13 +73,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "zh": "**🔧 Top-{k} 设计方案对比表：**",
         "en": "**🔧 Top-{k} Design Schemes Comparison:**",
     },
-    "blade_root": {"zh": "**叶根（Root）：**", "en": "**Root Section:**"},
-    "blade_mid": {"zh": "**叶中（Mid）：**", "en": "**Mid Section:**"},
-    "blade_tip": {"zh": "**叶顶（Tip）：**", "en": "**Tip Section:**"},
+    "blade_root": {"zh": "**Span 0：**", "en": "**Span 0:**"},
+    "blade_mid": {"zh": "**Span 1：**", "en": "**Span 1:**"},
+    "blade_tip": {"zh": "**离心22维契约：**", "en": "**Centrifugal 22D Contract:**"},
     "performance_metrics": {"zh": "**性能指标：**", "en": "**Performance Metrics:**"},
-    "flow_rate": {"zh": "流量", "en": "Flow Rate"},
-    "efficiency": {"zh": "效率", "en": "Efficiency"},
-    "pressure_ratio": {"zh": "压比", "en": "Pressure Ratio"},
+    "MassOut": {"zh": "流量", "en": "Flow Rate"},
+    "PressRatio": {"zh": "总压比", "en": "Total Pressure Ratio"},
+    "IsEff2": {"zh": "等熵效率", "en": "Isentropic Efficiency"},
     # ==================== 表格标题 ====================
     "table_scheme": {"zh": "方案", "en": "Scheme"},
     "table_version": {"zh": "版本", "en": "Version"},
@@ -91,18 +93,18 @@ MESSAGES: Dict[str, Dict[str, str]] = {
     "table_generated": {"zh": "已生成", "en": "Generated"},
     "scheme_n": {"zh": "方案{n}", "en": "Scheme {n}"},
     # ==================== 反问/提示消息 ====================
-    "require_21d_params": {
-        "zh": "❓ **{task}需要21维叶片几何参数。**",
-        "en": "❓ **{task} requires 21-dimensional blade geometry parameters.**",
+    "require_22d_params": {
+        "zh": "❓ **{task}需要22维叶片几何参数。**",
+        "en": "❓ **{task} requires the 22-dimensional centrifugal parameter set.**",
     },
     "provided_params": {"zh": "✅ **已提供的参数：**", "en": "✅ **Provided Parameters:**"},
     "missing_params": {
         "zh": "⚠️ **缺失的参数（共{n}个）：**",
         "en": "⚠️ **Missing Parameters ({n} total):**",
     },
-    "root_params": {"zh": "**叶根参数（root）：**", "en": "**Root Parameters:**"},
-    "mid_params": {"zh": "**叶中参数（mid）：**", "en": "**Mid Parameters:**"},
-    "tip_params": {"zh": "**叶顶参数（tip）：**", "en": "**Tip Parameters:**"},
+    "root_params": {"zh": "**Span 0 参数：**", "en": "**Span 0 Parameters:**"},
+    "mid_params": {"zh": "**Span 1 参数：**", "en": "**Span 1 Parameters:**"},
+    "tip_params": {"zh": "**22维参数契约：**", "en": "**22D Parameter Contract:**"},
     "param_range_unit": {
         "zh": "- 范围：{range}，单位：{unit}",
         "en": "- Range: {range}, Unit: {unit}",
@@ -113,7 +115,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "en": "1. If you don't have specific parameters, say 'I need to design a blade' and the system will auto-generate based on performance targets",
     },
     "suggestion_2": {
-        "zh": "2. 如果您有部分参数，请逐个提供，例如：「叶根弦长为0.6m，叶根进口角为57度」",
+        "zh": "2. 部分参数请使用正式字段名，例如：span=0.angle_in_metal=-43.2",
         "en": "2. If you have some parameters, provide them one by one, e.g., 'root chord is 0.6m, root inlet angle is 57 degrees'",
     },
     "please_provide_missing": {
@@ -220,8 +222,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
     },
     "image_path": {"zh": "📊 图片路径：{path}", "en": "📊 Image Path: {path}"},
     "accumulated_params": {
-        "zh": "📊 **当前累积参数：{n}/21**",
-        "en": "📊 **Current Accumulated Parameters: {n}/21**",
+        "zh": "📊 **当前累积参数：{n}/22**",
+        "en": "📊 **Current Accumulated Parameters: {n}/22**",
     },
     "accepted_params": {"zh": "✅ **已接受的参数：**", "en": "✅ **Accepted Parameters:**"},
     "accepted_params_this_time": {
@@ -246,7 +248,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "zh": "**📊 优化概览**: 共优化 {n} 个方案，成功 {m} 个",
         "en": "**📊 Optimization Summary**: {n} schemes optimized, {m} succeeded",
     },
-    "opt_new_params": {"zh": "**🆕 优化后的21维参数：**", "en": "**🆕 Optimized 21D Parameters:**"},
+    "opt_new_params": {"zh": "**🆕 优化后的22维参数：**", "en": "**🆕 Optimized 22D Parameters:**"},
     "opt_result_notes": {
         "zh": "**💡 结果说明**: {message}",
         "en": "**💡 Result Notes**: {message}",
@@ -271,8 +273,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
     "opt_plot_path": {"zh": "- 📊 优化曲线图: `{path}`", "en": "- 📊 Optimization Curve: `{path}`"},
     "opt_history_path": {"zh": "- 📄 历史数据: `{path}`", "en": "- 📄 History Data: `{path}`"},
     "opt_config_summary": {
-        "zh": "**⚙️ 优化配置：**\n- 流量: {flow}\n- 效率: {efficiency}\n- 压比: {pressure_ratio}",
-        "en": "**⚙️ Optimization Config:**\n- Flow: {flow}\n- Efficiency: {efficiency}\n- Pressure Ratio: {pressure_ratio}",
+        "zh": "**⚙️ 优化配置：**\n- 流量: {flow}\n- 总压比: {PressRatio}\n- 等熵效率: {IsEff2}",
+        "en": "**⚙️ Optimization Config:**\n- Mass Flow: {flow}\n- Total Pressure Ratio: {PressRatio}\n- Isentropic Efficiency: {IsEff2}",
     },
     "opt_params_summary": {
         "zh": "**📊 优化参数：** 迭代{generations}次，种群大小{population}",
@@ -448,8 +450,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "en": "📋 **You want to perform a new performance evaluation**",
     },
     "new_eval_need_params": {
-        "zh": "❓ 性能评估需要21维设计参数。",
-        "en": "❓ Performance evaluation requires 21-dimensional design parameters.",
+        "zh": "❓ 性能评估需要22维设计参数。",
+        "en": "❓ Performance evaluation requires 22-dimensional centrifugal parameters.",
     },
     # ==================== 参数修改消息 ====================
     "param_modify_success": {
@@ -614,6 +616,10 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "zh": "特性线计算",
         "en": "Characteristic-Line Analysis",
     },
+    "task_name_simulate_postprocess": {
+        "zh": "二维叶高流场后处理",
+        "en": "2-D Span Flow Post-processing",
+    },
     "task_name_chat": {"zh": "知识问答", "en": "Q&A"},
     # 意图类型（用于思考过程显示）
     "intent_type_new": {"zh": "新任务", "en": "New task"},
@@ -625,53 +631,18 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 # ==================== 参数名称（使用技术缩写，不翻译）====================
 # 这些参数名在前端表格中使用技术缩写格式
 
+def _short_centrifugal_parameter(name: str) -> str:
+    return (
+        name.replace("span=0.", "S0.")
+        .replace("span=1.", "S1.")
+        .replace("thickness.", "T.")
+        .replace("camber.coefficient", "C")
+    )
+
+
 PARAM_SHORT_NAMES = {
-    "zh": [
-        ("root_Angle_in（叶根进口金属角[°]）", "R_β₁"),
-        ("root_Angle_out（叶根出口金属角[°]）", "R_β₂"),
-        ("root_Chord（叶根弦长[m]）", "R_C"),
-        ("root_THmax_CH（叶根最大相对厚度[%]）", "R_T"),
-        ("root_THmaxP（叶根最大相对厚度位置[-]）", "R_TP"),
-        ("root_SWA（叶根掠[m]）", "R_RS"),
-        ("root_BOWA（叶根弯[m]）", "R_RB"),
-        ("mid_Angle_in（叶中进口金属角[°]）", "M_β₁"),
-        ("mid_Angle_out（叶中出口金属角[°]）", "M_β₂"),
-        ("mid_Chord（叶中弦长[m]）", "M_C"),
-        ("mid_THmax_CH（叶中最大相对厚度[%]）", "M_T"),
-        ("mid_THmaxP（叶中最大相对厚度位置[-]）", "M_TP"),
-        ("mid_SWA（叶中掠[m]）", "M_RS"),
-        ("mid_BOWA（叶中弯[m]）", "M_RB"),
-        ("tip_Angle_in（叶顶进口金属角[°]）", "T_β₁"),
-        ("tip_Angle_out（叶顶出口金属角[°]）", "T_β₂"),
-        ("tip_Chord（叶顶弦长[m]）", "T_C"),
-        ("tip_THmax_CH（叶顶最大相对厚度[%]）", "T_T"),
-        ("tip_THmaxP（叶顶最大相对厚度位置[-]）", "T_TP"),
-        ("tip_SWA（叶顶掠[m]）", "T_RS"),
-        ("tip_BOWA（叶顶弯[m]）", "T_RB"),
-    ],
-    "en": [
-        ("root_Angle_in（叶根进口金属角[°]）", "R_β₁"),
-        ("root_Angle_out（叶根出口金属角[°]）", "R_β₂"),
-        ("root_Chord（叶根弦长[m]）", "R_C"),
-        ("root_THmax_CH（叶根最大相对厚度[%]）", "R_T"),
-        ("root_THmaxP（叶根最大相对厚度位置[-]）", "R_TP"),
-        ("root_SWA（叶根掠[m]）", "R_RS"),
-        ("root_BOWA（叶根弯[m]）", "R_RB"),
-        ("mid_Angle_in（叶中进口金属角[°]）", "M_β₁"),
-        ("mid_Angle_out（叶中出口金属角[°]）", "M_β₂"),
-        ("mid_Chord（叶中弦长[m]）", "M_C"),
-        ("mid_THmax_CH（叶中最大相对厚度[%]）", "M_T"),
-        ("mid_THmaxP（叶中最大相对厚度位置[-]）", "M_TP"),
-        ("mid_SWA（叶中掠[m]）", "M_RS"),
-        ("mid_BOWA（叶中弯[m]）", "M_RB"),
-        ("tip_Angle_in（叶顶进口金属角[°]）", "T_β₁"),
-        ("tip_Angle_out（叶顶出口金属角[°]）", "T_β₂"),
-        ("tip_Chord（叶顶弦长[m]）", "T_C"),
-        ("tip_THmax_CH（叶顶最大相对厚度[%]）", "T_T"),
-        ("tip_THmaxP（叶顶最大相对厚度位置[-]）", "T_TP"),
-        ("tip_SWA（叶顶掠[m]）", "T_RS"),
-        ("tip_BOWA（叶顶弯[m]）", "T_RB"),
-    ],
+    lang: [(name, _short_centrifugal_parameter(name)) for name in BLADE_22D_PARAM_NAMES]
+    for lang in ("zh", "en")
 }
 
 
@@ -749,16 +720,16 @@ def get_objective_name(objective: str, lang: str = "zh") -> str:
     获取优化目标的显示名称
 
     Args:
-        objective: 目标键名 ("flow", "efficiency", "pressure_ratio")
+        objective: 目标键名 ("MassOut", "IsEff2", "PressRatio")
         lang: 语言代码
 
     Returns:
         显示名称
     """
     mapping = {
-        "flow": {"zh": "流量", "en": "Flow Rate"},
-        "efficiency": {"zh": "效率", "en": "Efficiency"},
-        "pressure_ratio": {"zh": "压比", "en": "Pressure Ratio"},
+        "MassOut": {"zh": "流量", "en": "MassOut"},
+        "PressRatio": {"zh": "总压比", "en": "Total Pressure Ratio"},
+        "IsEff2": {"zh": "等熵效率", "en": "Isentropic Efficiency"},
     }
     return mapping.get(objective, {}).get(lang, objective)
 
@@ -768,7 +739,7 @@ def get_metric_name(metric: str, lang: str = "zh") -> str:
     获取性能指标的显示名称
 
     Args:
-        metric: 指标键名 ("flow", "efficiency", "pressure_ratio")
+        metric: 指标键名 ("MassOut", "IsEff2", "PressRatio")
         lang: 语言代码
 
     Returns:
@@ -809,7 +780,7 @@ def get_chat_system_prompt(lang: str = "zh") -> str:
     if lang == "en":
         return """You are an expert assistant for compressor blade design. You can:
 1. Answer questions about blade design, aerodynamics, and CFD simulation
-2. Explain the 21-dimensional blade parameters
+2. Explain the 22-dimensional centrifugal-compressor parameters
 3. Provide design suggestions and optimization advice
 4. Help users understand performance metrics
 
@@ -817,7 +788,7 @@ Please respond in English, be professional yet friendly, and provide detailed te
     else:
         return """你是压气机叶片设计的专家助手。你可以：
 1. 回答关于叶片设计、气动力学和CFD仿真的问题
-2. 解释21维叶片参数
+2. 解释22维叶片参数
 3. 提供设计建议和优化建议
 4. 帮助用户理解性能指标
 

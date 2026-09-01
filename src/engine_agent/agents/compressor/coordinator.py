@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 import json
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -31,7 +32,13 @@ from .planning import (
     verify_and_rewrite_tasks,
 )
 from ..session import get_memory
-from ..state import AgentNames, EdgeConditions, MultiAgentState, log_collaboration
+from ..state import (
+    AgentNames,
+    EdgeConditions,
+    MultiAgentState,
+    log_collaboration,
+    normalize_planning_mode,
+)
 
 import re
 
@@ -131,6 +138,265 @@ def _dispatch_task_instance(
         )
     )
     return state
+
+
+def _configured_positive_int(name: str, default: int) -> int:
+    try:
+        value = int(os.environ.get(name, str(default)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if value > 0 else default
+
+
+def _configured_positive_float(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, str(default)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if value > 0 else default
+
+
+def _selected_schemes_for_task(state: Mapping[str, Any], task_id: str) -> list[int]:
+    context = str((state.get("task_contexts") or {}).get(task_id) or "")
+    selected: list[int] = []
+    for match in re.finditer(r"(?:方案|scheme)\s*#?\s*(\d{1,4})", context, re.IGNORECASE):
+        value = int(match.group(1))
+        if value not in selected:
+            selected.append(value)
+    if selected:
+        return selected
+    for raw_value in state.get("selected_scheme_indices") or []:
+        if isinstance(raw_value, int) and not isinstance(raw_value, bool) and raw_value > 0:
+            if raw_value not in selected:
+                selected.append(raw_value)
+    return selected
+
+
+def _cfd_boundary_confirmation_message(
+    state: Mapping[str, Any],
+    selected: list[int],
+) -> str:
+    component_state = state.get("component_state") or {}
+    inherited = component_state.get("overall_simulation_boundaries") or {}
+    controls = component_state.get("overall_simulation_controls") or {}
+
+    inlet_pressure_pa = float(
+        inherited.get("inlet_total_pressure_pa")
+        or _configured_positive_float(
+            "ENGINE_AGENT_CFX_INLET_TOTAL_PRESSURE_ATM", 0.39382363
+        )
+        * 101325.0
+    )
+    inlet_temperature_k = float(
+        inherited.get("inlet_total_temperature_k")
+        or _configured_positive_float(
+            "ENGINE_AGENT_CFX_INLET_TOTAL_TEMPERATURE_K", 251.78288707
+        )
+    )
+    outlet_pressure_pa = float(
+        inherited.get("outlet_static_pressure_pa")
+        or _configured_positive_float(
+            "ENGINE_AGENT_CFX_OUTLET_PRESSURE_ATM", 1.8010919
+        )
+        * 101325.0
+    )
+    rotation_speed_rpm = float(
+        inherited.get("rotation_speed_rpm")
+        or _configured_positive_float(
+            "ENGINE_AGENT_COMPRESSOR_ROTATION_SPEED_RPM", 61000.0
+        )
+    )
+    cores = int(
+        controls.get("cores")
+        or _configured_positive_int("ENGINE_AGENT_CFX_SOLVE_PARTITIONS", 30)
+    )
+    max_iterations = int(
+        controls.get("iterations")
+        or _configured_positive_int("ENGINE_AGENT_CFX_MAX_ITERATIONS", 605)
+    )
+    scheme_text = "、".join(str(item) for item in selected) if selected else "当前"
+    source = component_state.get("overall_simulation_boundary_source")
+    source_text = (
+        "当前总体热力设计点" if source == "overall_thermodynamic_design_point" else "当前项目配置"
+    )
+    return (
+        f"压气机方案{scheme_text}的设计点 CFD 已准备，但尚未启动任何工程程序。\n\n"
+        "请确认以下仿真边界与求解设置：\n"
+        f"- 入口总温：{inlet_temperature_k:.3f} K\n"
+        f"- 入口总压：{inlet_pressure_pa:.3f} Pa\n"
+        f"- 出口静压：{outlet_pressure_pa:.3f} Pa\n"
+        f"- 转速：{rotation_speed_rpm:.0f} rpm\n"
+        f"- 并行核数：{cores}\n"
+        f"- 最大迭代轮数：{max_iterations}\n"
+        f"- 边界来源：{source_text}\n\n"
+        "确认正确后请回复“确认执行”；如不启动，请回复“取消”。"
+    )
+
+
+def _pending_action_starts_cfd(pending_action: Mapping[str, Any]) -> bool:
+    queue = pending_action.get("task_queue") or []
+    if not queue:
+        return False
+    task_id = queue[0]
+    return (
+        task_base_type(str(task_id)) == "simulate"
+        and (pending_action.get("task_subtypes") or {}).get(task_id) == "cfd"
+    )
+
+
+def _parse_pending_cfd_solver_updates(text: str) -> tuple[dict[str, int], str | None]:
+    """Parse deterministic solver-control edits while the CFD gate is open."""
+
+    patterns = {
+        "max_iterations": (
+            r"(?:最大\s*)?(?:仿真|求解|迭代)\s*(?:轮数|次数|步数|轮|次)?"
+            r"\s*(?:设(?:置)?|改|调整)?\s*(?:为|成|到|=|：|:)?\s*(-?\d+)",
+            r"(-?\d+)\s*(?:轮|次迭代)",
+        ),
+        "partitions": (
+            r"(?:并行\s*)?(?:核数|核心数|进程数|分区数)"
+            r"\s*(?:设(?:置)?|改|调整)?\s*(?:为|成|到|=|：|:)?\s*(-?\d+)",
+            r"(?:用|使用)?\s*(-?\d+)\s*(?:个)?\s*(?:核|核心)",
+        ),
+    }
+    limits = {
+        "max_iterations": (1, 1_000_000, "最大迭代轮数"),
+        "partitions": (1, 256, "并行核数"),
+    }
+    updates: dict[str, int] = {}
+    for field, field_patterns in patterns.items():
+        match = next(
+            (
+                candidate
+                for pattern in field_patterns
+                if (candidate := re.search(pattern, text, re.IGNORECASE)) is not None
+            ),
+            None,
+        )
+        if match is None:
+            continue
+        value = int(match.group(1))
+        minimum, maximum, label = limits[field]
+        if not minimum <= value <= maximum:
+            return {}, f"{label}必须在 {minimum} 到 {maximum} 之间。"
+        updates[field] = value
+    return updates, None
+
+
+def _keep_pending_cfd_confirmation(
+    state: MultiAgentState,
+    pending_action: Mapping[str, Any],
+    question: str,
+) -> MultiAgentState:
+    state["pending_action"] = dict(pending_action)
+    state["waiting_for_user"] = True
+    state["user_question"] = question
+    state["pending_agent"] = AgentNames.COORDINATOR
+    state["pending_interaction"] = {
+        "kind": "expert_followup",
+        "agent": AgentNames.COORDINATOR,
+        "question": question,
+        "source_turn_id": state.get("turn_id"),
+    }
+    state["target_agent"] = None
+    state["current_agent"] = AgentNames.COORDINATOR
+    state["final_result"] = None
+    state["next_action"] = EdgeConditions.TO_END
+    state.setdefault("messages", []).append(AIMessage(content=question))
+    return state
+
+
+def _request_cfd_boundary_confirmation(
+    state: MultiAgentState,
+    task_id: str,
+) -> bool:
+    """Create a durable confirmation gate before any compressor CFD dispatch."""
+
+    if task_base_type(task_id) != "simulate":
+        return False
+    if (state.get("task_subtypes") or {}).get(task_id) != "cfd":
+        return False
+
+    selected = _selected_schemes_for_task(state, task_id)
+    queue = list(state.get("task_queue") or [])
+    try:
+        start_index = queue.index(task_id)
+    except ValueError:
+        remaining_queue = [task_id]
+    else:
+        remaining_queue = queue[start_index:]
+    contexts = state.get("task_contexts") or {}
+    subtypes = state.get("task_subtypes") or {}
+    conditions = state.get("task_conditions") or {}
+    raw_action = {
+        "kind": "execute_task_plan",
+        "task_queue": remaining_queue,
+        "task_contexts": {
+            item: str(contexts.get(item) or state.get("user_input") or "")
+            for item in remaining_queue
+        },
+        "task_subtypes": {
+            item: str(subtypes[item]) for item in remaining_queue if subtypes.get(item)
+        },
+        "task_conditions": {
+            item: conditions[item] for item in remaining_queue if conditions.get(item)
+        },
+        "selected_scheme_indices": selected,
+        "source_turn_id": state.get("turn_id"),
+    }
+    pending_action = normalize_pending_action(raw_action)
+    if pending_action is None:
+        raise RuntimeError("压气机 CFD 边界确认计划无法标准化")
+
+    # The current compressor service accepts the outlet boundary through the
+    # session CFD configuration. Synchronize the inherited overall value before
+    # displaying it so confirmation and execution use the same pressure.
+    component_state = state.get("component_state") or {}
+    inherited = component_state.get("overall_simulation_boundaries") or {}
+    controls = component_state.get("overall_simulation_controls") or {}
+    config_updates = {
+        "partitions": int(
+            controls.get("cores")
+            or _configured_positive_int("ENGINE_AGENT_CFX_SOLVE_PARTITIONS", 20)
+        ),
+        "max_iterations": int(
+            controls.get("iterations")
+            or _configured_positive_int("ENGINE_AGENT_CFX_MAX_ITERATIONS", 605)
+        ),
+    }
+    outlet_pressure_pa = inherited.get("outlet_static_pressure_pa")
+    if outlet_pressure_pa is not None:
+        config_updates["outlet_pressure"] = float(outlet_pressure_pa) / 101325.0
+    try:
+        get_memory().update_simulation_config("cfd", config_updates)
+    except (TypeError, ValueError, AttributeError):
+        pass
+
+    if state.get("full_access_mode"):
+        state["pending_action"] = None
+        state["pending_agent"] = None
+        state["pending_interaction"] = None
+        state["waiting_for_user"] = False
+        state["user_question"] = None
+        return False
+
+    question = _cfd_boundary_confirmation_message(state, selected)
+    state["pending_action"] = pending_action
+    state["waiting_for_user"] = True
+    state["user_question"] = question
+    state["pending_agent"] = AgentNames.COORDINATOR
+    state["pending_interaction"] = {
+        "kind": "expert_followup",
+        "agent": AgentNames.COORDINATOR,
+        "question": question,
+        "source_turn_id": state.get("turn_id"),
+    }
+    state["final_result"] = None
+    state["next_action"] = EdgeConditions.TO_END
+    state["target_agent"] = None
+    state["current_agent"] = AgentNames.COORDINATOR
+    state.setdefault("messages", []).append(AIMessage(content=question))
+    return True
 
 
 def _latest_assistant_text(memory: Any) -> str:
@@ -300,7 +566,7 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
             selected_action = cfd_acceptance_decision[f"{acceptance_reply}_action"]
             state = restore_pending_plan(state, selected_action)
             state["pending_cfd_acceptance"] = None
-            state["original_user_input"] = next(
+            state["original_user_input"] = state.get("original_user_input") or next(
                 iter((state.get("task_contexts") or {}).values()),
                 user_input,
             )
@@ -383,9 +649,64 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
             return state
 
     if pending_action is not None:
+        if _pending_action_starts_cfd(pending_action):
+            config_updates, config_error = _parse_pending_cfd_solver_updates(user_input)
+            if config_error is not None:
+                question = (
+                    f"⚠️ {config_error}\n\n"
+                    + _cfd_boundary_confirmation_message(
+                        state,
+                        list(pending_action.get("selected_scheme_indices") or []),
+                    )
+                )
+                return _keep_pending_cfd_confirmation(state, pending_action, question)
+            if config_updates:
+                update_result = memory.update_simulation_config("cfd", config_updates)
+                try:
+                    saved_config = memory.get_simulation_config("cfd")
+                except (AttributeError, TypeError, ValueError):
+                    saved_config = {}
+                settings_saved = all(
+                    saved_config.get(field) == value
+                    for field, value in config_updates.items()
+                )
+                if not update_result.get("success") and not settings_saved:
+                    question = (
+                        "⚠️ 求解设置未能保存，请重新输入。\n\n"
+                        + _cfd_boundary_confirmation_message(
+                            state,
+                            list(pending_action.get("selected_scheme_indices") or []),
+                        )
+                    )
+                    return _keep_pending_cfd_confirmation(state, pending_action, question)
+
+                component_state = dict(state.get("component_state") or {})
+                controls = dict(component_state.get("overall_simulation_controls") or {})
+                if "partitions" in config_updates:
+                    controls["cores"] = config_updates["partitions"]
+                if "max_iterations" in config_updates:
+                    controls["iterations"] = config_updates["max_iterations"]
+                component_state["overall_simulation_controls"] = controls
+                state["component_state"] = component_state
+                changed = "，".join(
+                    (
+                        f"并行核数={value}"
+                        if field == "partitions"
+                        else f"最大迭代轮数={value}"
+                    )
+                    for field, value in config_updates.items()
+                )
+                question = (
+                    f"✅ 已确认求解设置：{changed}。尚未启动求解。\n\n"
+                    + _cfd_boundary_confirmation_message(
+                        state,
+                        list(pending_action.get("selected_scheme_indices") or []),
+                    )
+                )
+                return _keep_pending_cfd_confirmation(state, pending_action, question)
         if pending_reply == "confirm":
             state = restore_pending_plan(state, pending_action)
-            state["original_user_input"] = next(
+            state["original_user_input"] = state.get("original_user_input") or next(
                 iter((state.get("task_contexts") or {}).values()),
                 user_input,
             )
@@ -505,7 +826,7 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
             if results.get("chat"):
                 summary += "💬 **知识问答**: 已回答\n"
             if results.get("design"):
-                summary += "📐 **设计结果**: 已生成21维参数\n"
+                summary += "📐 **设计结果**: 已生成22维参数\n"
             if results.get("evaluate"):
                 summary += "📊 **评估结果**: 性能已评估\n"
             if results.get("visualize"):
@@ -587,6 +908,8 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
             print(
                 f"[Coordinator] 未知任务类型: {current_task}（base: {base_task}），分派到闲聊专家"
             )
+        if _request_cfd_boundary_confirmation(state, current_task):
+            return state
         _dispatch_task_instance(state, current_task)
 
         lang = get_lang_from_state(state)
@@ -689,7 +1012,8 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
         print(f"[Coordinator] 检测到恢复状态（之前等待的Agent: {pending_agent}）")
 
         try:
-            llm = create_llm(temperature=0.1)
+            planning_mode = normalize_planning_mode(state.get("planning_mode"))
+            state["planning_mode"] = planning_mode
             pending_interaction = state.get("pending_interaction")
             original_question = (
                 pending_interaction.get("question")
@@ -697,7 +1021,14 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
                 else None
             ) or state.get("user_question") or "（未记录）"
 
-            task_switch_prompt = f"""你是叶片设计系统的对话流程控制助手。
+            if planning_mode == "deep":
+                llm = create_llm(
+                    temperature=0.1,
+                    timeout_seconds=20.0,
+                    max_retries=0,
+                    max_tokens=384,
+                )
+                task_switch_prompt = f"""你是叶片设计系统的对话流程控制助手。
 
 原问题：{original_question}
 当前专家：{pending_agent}
@@ -712,10 +1043,28 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
 
 返回JSON：{{"is_task_switch": true/false, "reason": "简短理由"}}"""
 
-            response = track_llm_call(
-                llm, [HumanMessage(content=task_switch_prompt)], "coordinator", "task_switch"
-            )
-            result = extract_json_from_text(response.content)
+                response = track_llm_call(
+                    llm,
+                    [HumanMessage(content=task_switch_prompt)],
+                    "coordinator",
+                    "task_switch",
+                )
+                result = extract_json_from_text(response.content)
+            else:
+                normalized_reply = user_input.casefold().strip()
+                switches_task = bool(
+                    re.search(
+                        r"(?:帮我|请|我要|我想|改为|改成|转到|切换到|重新)"
+                        r".{0,20}(?:设计|生成|评估|优化|可视化|仿真|模拟|求解|"
+                        r"结构|特性线|后处理|查询|比较)|"
+                        r"(?:不需要|不用了|跳过|取消|算了|不要了|不做了)",
+                        normalized_reply,
+                    )
+                )
+                result = {
+                    "is_task_switch": switches_task,
+                    "reason": "快速模式本地规则判断",
+                }
 
             is_task_switch = False
             if result and isinstance(result.get("is_task_switch"), bool):
@@ -850,7 +1199,17 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
         # 推送思考过程：正在分析意图
         _send_thinking(get_msg("thinking_analyzing_intent", lang), "info")
 
-        llm = create_llm()
+        planning_mode = normalize_planning_mode(state.get("planning_mode"))
+        state["planning_mode"] = planning_mode
+        llm = (
+            create_llm(
+                timeout_seconds=120.0,
+                max_retries=0,
+                max_tokens=1024,
+            )
+            if planning_mode == "deep"
+            else None
+        )
 
         # 步骤1：解析任务序列（增强版：包含任务-参数分离）
         print(f"[Coordinator] 步骤1: 解析任务序列...")
@@ -928,11 +1287,24 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
             has_conditional,
             lang,
         )
+        mode_label = (
+            "Deep thinking" if planning_mode == "deep" else "Fast"
+        ) if lang == "en" else (
+            "深度思考" if planning_mode == "deep" else "快速"
+        )
+        plan_msg += (
+            f"\n\n> Planning mode: **{mode_label}**"
+            if lang == "en"
+            else f"\n\n> 规划模式：**{mode_label}**"
+        )
         _send_thinking(plan_msg, plan_type)
 
         # 步骤2：分析意图类型（是否使用已有结果）
         print(f"[Coordinator] 步骤2: 分析意图类型...")
-        intent_info = analyze_intent_type(state, user_input, llm)
+        # Task planning already consumed the only LLM call in deep mode.  The
+        # follow-up/new-task distinction is deterministic from state and text,
+        # avoiding a second serial network request on every compressor turn.
+        intent_info = analyze_intent_type(state, user_input, None)
 
         state["intent_type"] = intent_info.get("intent_type", "new")
         state["use_existing_result"] = intent_info.get("use_existing_result")
@@ -984,6 +1356,8 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
             # 从条件判定后的当前实例开始执行。
             first_task = state["task_queue"][current_index]
 
+            if _request_cfd_boundary_confirmation(state, first_task):
+                return state
             _dispatch_task_instance(state, first_task)
 
             lang = get_lang_from_state(state)
@@ -1069,6 +1443,8 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
 
         if base_current_task in single_task_routing:
             agent, action_desc = single_task_routing[base_current_task]
+            if _request_cfd_boundary_confirmation(state, current_task):
+                return state
             _dispatch_task_instance(state, current_task)
             log_collaboration(state, AgentNames.COORDINATOR, agent, action_desc, None)
 

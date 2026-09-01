@@ -95,7 +95,7 @@ class VersioningMixin:
 
         Args:
             task_id: 任务ID（如 "task_20260107_103000"）
-            targets: 性能目标 {flow_rate, efficiency, pressure_ratio}
+            targets: 性能目标 {MassOut, IsEff2, PressRatio}
             scheme_count: 生成的方案数量
             csv_path: 原始CSV文件路径（兼容性）
             config: 设计配置（top_k, batch_size, timesteps）
@@ -463,7 +463,7 @@ class VersioningMixin:
         self, task_id: str, scheme_idx: int, version: int = None
     ) -> Optional[List[float]]:
         """
-        从版本化CSV文件中读取21维参数
+        从版本化CSV文件中读取22维参数
 
         Args:
             task_id: 设计任务ID
@@ -471,7 +471,7 @@ class VersioningMixin:
             version: 版本号（None表示使用当前版本）
 
         Returns:
-            21维参数列表，失败返回 None
+            22维参数列表，失败返回 None
         """
         # 确定版本号
         if version is None:
@@ -526,11 +526,15 @@ class VersioningMixin:
         config = self.current_state.get(
             "simulation_config",
             {
-                "cfd": {"outlet_pressure": 6000.0},
+                "cfd": {
+                    "outlet_pressure": 1.8010919,
+                    "partitions": 20,
+                    "max_iterations": 605,
+                },
                 "structural": {
-                    "rotation_speed": 22080,
-                    "density": 7850,
-                    "youngs_modulus": 2.1e11,
+                    "rotation_speed": 61000,
+                    "density": 4500,
+                    "youngs_modulus": 1.11e11,
                     "poisson_ratio": 0.3,
                 },
                 "characteristic": deepcopy(CHARACTERISTIC_CONFIG_DEFAULTS),
@@ -591,11 +595,15 @@ class VersioningMixin:
         """
         if "simulation_config" not in self.current_state:
             self.current_state["simulation_config"] = {
-                "cfd": {"outlet_pressure": 6000.0},
+                "cfd": {
+                    "outlet_pressure": 1.8010919,
+                    "partitions": 20,
+                    "max_iterations": 605,
+                },
                 "structural": {
-                    "rotation_speed": 22080,
-                    "density": 7850,
-                    "youngs_modulus": 2.1e11,
+                    "rotation_speed": 61000,
+                    "density": 4500,
+                    "youngs_modulus": 1.11e11,
                     "poisson_ratio": 0.3,
                 },
                 "characteristic": deepcopy(CHARACTERISTIC_CONFIG_DEFAULTS),
@@ -718,7 +726,7 @@ class VersioningMixin:
         try:
             from engine_agent.agents.tool_execution import invoke_component_operation
 
-            params_21d = invoke_component_operation(
+            params_22d = invoke_component_operation(
                 "compressor",
                 "read_design_version_params",
                 task_id,
@@ -732,7 +740,7 @@ class VersioningMixin:
                 task_id,
                 scheme_index,
                 new_version,
-                params_21d,
+                params_22d,
             )
             reference = invoke_component_operation(
                 "compressor",
@@ -930,15 +938,15 @@ class VersioningMixin:
                 operating_points = sdata.get("data", [])
 
                 # 从工况点数据中自动计算性能范围（兜底逻辑）
-                mass_flow_range = sdata.get("mass_flow_range")
-                efficiency_range = sdata.get("efficiency_range")
-                pressure_ratio_range = sdata.get("pressure_ratio_range")
+                mass_flow_range = sdata.get("MassOut_range")
+                efficiency_range = sdata.get("IsEff2_range")
+                pressure_ratio_range = sdata.get("PressRatio_range")
                 if operating_points and not mass_flow_range:
-                    flows = [d.get("MassFlow", 0) for d in operating_points if isinstance(d, dict)]
+                    flows = [d.get("MassOut", 0) for d in operating_points if isinstance(d, dict)]
                     prs = [
-                        d.get("PressureRatio", 0) for d in operating_points if isinstance(d, dict)
+                        d.get("PressRatio", 0) for d in operating_points if isinstance(d, dict)
                     ]
-                    effs = [d.get("Efficiency", 0) for d in operating_points if isinstance(d, dict)]
+                    effs = [d.get("IsEff2", 0) for d in operating_points if isinstance(d, dict)]
                     if flows:
                         mass_flow_range = [round(min(flows), 4), round(max(flows), 4)]
                     if prs:
@@ -959,9 +967,9 @@ class VersioningMixin:
                     "csv_file": sdata.get("csv_file"),
                     "plot_file": sdata.get("plot_file"),
                     # 保存关键性能范围
-                    "mass_flow_range": mass_flow_range,
-                    "efficiency_range": efficiency_range,
-                    "pressure_ratio_range": pressure_ratio_range,
+                    "MassOut_range": mass_flow_range,
+                    "IsEff2_range": efficiency_range,
+                    "PressRatio_range": pressure_ratio_range,
                     # ★ 保存完整工况点数据，供LLM直接分析
                     "operating_points": operating_points,
                 }
@@ -1053,9 +1061,9 @@ class VersioningMixin:
             if scheme_eval and isinstance(scheme_eval, dict):
                 perf = scheme_eval.get("performance", scheme_eval)
                 comparison["ml_prediction"] = {
-                    "flow_rate": perf.get("flow_rate"),
-                    "efficiency": perf.get("efficiency"),
-                    "pressure_ratio": perf.get("pressure_ratio"),
+                    "MassOut": perf.get("MassOut"),
+                    "IsEff2": perf.get("IsEff2"),
+                    "PressRatio": perf.get("PressRatio"),
                     "source": "ML代理模型预测",
                 }
 
@@ -1112,13 +1120,13 @@ class VersioningMixin:
                 mid_idx = len(op_pts) // 2
                 design_pt = op_pts[mid_idx] if isinstance(op_pts[mid_idx], dict) else {}
                 if design_pt:
-                    char_entry["design_point_flow"] = design_pt.get("MassFlow")
-                    char_entry["design_point_efficiency"] = design_pt.get("Efficiency")
-                    char_entry["design_point_pressure_ratio"] = design_pt.get("PressureRatio")
+                    char_entry["design_point_MassOut"] = design_pt.get("MassOut")
+                    char_entry["design_point_IsEff2"] = design_pt.get("IsEff2")
+                    char_entry["design_point_PressRatio"] = design_pt.get("PressRatio")
             # 性能范围
-            char_entry["mass_flow_range"] = design_speed.get("mass_flow_range")
-            char_entry["pressure_ratio_range"] = design_speed.get("pressure_ratio_range")
-            char_entry["efficiency_range"] = design_speed.get("efficiency_range")
+            char_entry["MassOut_range"] = design_speed.get("MassOut_range")
+            char_entry["PressRatio_range"] = design_speed.get("PressRatio_range")
+            char_entry["IsEff2_range"] = design_speed.get("IsEff2_range")
             comparison["characteristic"] = char_entry
 
         comparison.update(
@@ -1170,9 +1178,9 @@ class VersioningMixin:
             if ml:
                 rows.append(
                     f"| {label} | ML预测 | "
-                    f"{_safe_fmt(ml.get('flow_rate'))} | "
-                    f"{_safe_fmt(ml.get('efficiency'))} | "
-                    f"{_safe_fmt(ml.get('pressure_ratio'))} | "
+                    f"{_safe_fmt(ml.get('MassOut'))} | "
+                    f"{_safe_fmt(ml.get('IsEff2'))} | "
+                    f"{_safe_fmt(ml.get('PressRatio'))} | "
                     f"- | - |"
                 )
 
@@ -1181,9 +1189,9 @@ class VersioningMixin:
             if cfd and not cfd.get("raw_text"):
                 rows.append(
                     f"| {label} | CFD仿真 | "
-                    f"{_safe_fmt(cfd.get('mass_flow_rate', cfd.get('flow_rate')))} | "
-                    f"{_safe_fmt(cfd.get('efficiency', cfd.get('isentropic_efficiency')))} | "
-                    f"{_safe_fmt(cfd.get('pressure_ratio', cfd.get('total_pressure_ratio')))} | "
+                    f"{_safe_fmt(cfd.get('MassOut'))} | "
+                    f"{_safe_fmt(cfd.get('IsEff2'))} | "
+                    f"{_safe_fmt(cfd.get('PressRatio'))} | "
                     f"- | - |"
                 )
 
@@ -1208,9 +1216,9 @@ class VersioningMixin:
                         for pt in op_pts:
                             if isinstance(pt, dict):
                                 bp = _safe_fmt(pt.get("BackPressure", "N/A"))
-                                mf = _safe_fmt(pt.get("MassFlow", "N/A"), ".4f")
-                                pr = _safe_fmt(pt.get("PressureRatio", "N/A"), ".4f")
-                                ef = _safe_fmt(pt.get("Efficiency", "N/A"), ".4f")
+                                mf = _safe_fmt(pt.get("MassOut", "N/A"), ".4f")
+                                pr = _safe_fmt(pt.get("PressRatio", "N/A"), ".4f")
+                                ef = _safe_fmt(pt.get("IsEff2", "N/A"), ".4f")
                                 char_lines.append(f"| {bp} | {mf} | {pr} | {ef} |")
 
             # 结构分析行

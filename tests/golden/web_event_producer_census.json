@@ -9,7 +9,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/coordinator.py",
         "function": "_emit_task_plan_normalized",
-        "line": 60
+        "line": 67
       },
       "source": {
         "payload_kind": "name"
@@ -23,7 +23,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/coordinator.py",
         "function": "_dispatch_task_instance",
-        "line": 122
+        "line": 129
       },
       "source": {
         "payload_kind": "name"
@@ -37,7 +37,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/optimization.py",
         "function": "optimization_expert_node",
-        "line": 1028
+        "line": 1004
       },
       "source": {
         "fields": {
@@ -61,7 +61,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/optimization.py",
         "function": "optimization_expert_node",
-        "line": 1311
+        "line": 1289
       },
       "source": {
         "fields": {
@@ -89,7 +89,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/optimization.py",
         "function": "optimization_expert_node",
-        "line": 1624
+        "line": 1612
       },
       "source": {
         "fields": {
@@ -130,7 +130,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/planning.py",
         "function": "_emit_task_decision",
-        "line": 3319
+        "line": 3333
       },
       "source": {
         "dynamic_payload": true,
@@ -152,7 +152,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/planning.py",
         "function": "_rewrite_task_reference",
-        "line": 3392
+        "line": 3406
       },
       "source": {
         "fields": {
@@ -244,34 +244,10 @@
         "callee": "callback",
         "file": "agents/shared/callbacks.py",
         "function": "_send_task_result",
-        "line": 141
+        "line": 143
       },
       "source": {
         "payload_kind": "name"
-      }
-    },
-    {
-      "event_schemas": [
-        "optimization_scheme_complete"
-      ],
-      "site": {
-        "callee": "task_result_callback",
-        "file": "agents/shared/chat.py",
-        "function": "_execute_param_modification_versioned",
-        "line": 1132
-      },
-      "source": {
-        "fields": {
-          "result": "dynamic",
-          "scheme_index": "dynamic",
-          "stage": "string",
-          "task": "string",
-          "task_id": "dynamic",
-          "version": "dynamic"
-        },
-        "stages": [
-          "optimization_scheme_complete"
-        ]
       }
     },
     {
@@ -280,7 +256,7 @@
         "callee": "callback",
         "file": "agents/state.py",
         "function": "push_agent_status",
-        "line": 360
+        "line": 479
       },
       "source": {
         "payload_kind": "name"
@@ -322,36 +298,13 @@
     },
     {
       "event_schemas": [
-        "solver_monitor_ready"
-      ],
-      "site": {
-        "callee": "report",
-        "file": "engineering/compressor/characteristic/service.py",
-        "function": "characteristic_line_tool",
-        "line": 1394
-      },
-      "source": {
-        "fields": {
-          "analysis_type": "string",
-          "message": "string",
-          "monitor_id": "dynamic",
-          "progress": "integer",
-          "run_id": "dynamic",
-          "version": "dynamic",
-          "web_monitor_port": "dynamic",
-          "web_monitor_url": "dynamic"
-        }
-      }
-    },
-    {
-      "event_schemas": [
         "characteristic_progress"
       ],
       "site": {
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 981
+        "line": 990
       },
       "source": {
         "event_names": [
@@ -373,7 +326,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 991
+        "line": 1000
       },
       "source": {
         "event_names": [
@@ -396,7 +349,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1331
+        "line": 1447
       },
       "source": {
         "event_names": [
@@ -451,7 +404,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "report_characteristic",
-        "line": 1363
+        "line": 1479
       },
       "source": {
         "dynamic_payload": true,
@@ -468,13 +421,36 @@
     },
     {
       "event_schemas": [
+        "solver_monitor_ready"
+      ],
+      "site": {
+        "callee": "report",
+        "file": "engineering/compressor/characteristic/service.py",
+        "function": "characteristic_line_tool",
+        "line": 1510
+      },
+      "source": {
+        "fields": {
+          "analysis_type": "string",
+          "message": "string",
+          "monitor_id": "dynamic",
+          "progress": "integer",
+          "run_id": "dynamic",
+          "version": "dynamic",
+          "web_monitor_port": "dynamic",
+          "web_monitor_url": "dynamic"
+        }
+      }
+    },
+    {
+      "event_schemas": [
         "characteristic_progress"
       ],
       "site": {
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1579
+        "line": 1695
       },
       "source": {
         "event_names": [
@@ -664,12 +640,12 @@
         "stage"
       ],
       "dynamic_source": "event",
-      "producer_contract": "engine_agent.engineering.compressor.design.service._report_progress",
+      "producer_contract": "engine_agent.engineering.compressor.design.service._report",
       "site": {
         "callee": "report",
         "file": "engineering/compressor/design/service.py",
-        "function": "_report_progress",
-        "line": 97
+        "function": "_report",
+        "line": 56
       },
       "source": {
         "dynamic_payload": true,
@@ -691,7 +667,7 @@
         "callee": "report",
         "file": "engineering/compressor/optimization/service.py",
         "function": "_report",
-        "line": 137
+        "line": 110
       },
       "source": {
         "dynamic_payload": true,
@@ -708,12 +684,12 @@
         "stage"
       ],
       "dynamic_source": "event",
-      "producer_contract": "engine_agent.engineering.compressor.visualization.service._report_visualization_progress",
+      "producer_contract": "engine_agent.engineering.compressor.visualization.service._report",
       "site": {
         "callee": "report",
         "file": "engineering/compressor/visualization/service.py",
-        "function": "_report_visualization_progress",
-        "line": 95
+        "function": "_report",
+        "line": 79
       },
       "source": {
         "dynamic_payload": true,
@@ -728,13 +704,14 @@
         "callee": "publish",
         "file": "web/blueprints/chat.py",
         "function": "chat",
-        "line": 462
+        "line": 577
       },
       "source": {
         "event_types": [
           "progress"
         ],
         "fields": {
+          "component_id": "dynamic",
           "message": "string",
           "progress": "integer",
           "stage": "string",
@@ -753,7 +730,7 @@
         "callee": "publish",
         "file": "web/blueprints/chat.py",
         "function": "chat",
-        "line": 593
+        "line": 741
       },
       "source": {
         "event_types": [
@@ -779,7 +756,7 @@
         "callee": "publish",
         "file": "web/blueprints/chat.py",
         "function": "chat",
-        "line": 665
+        "line": 817
       },
       "source": {
         "event_types": [
@@ -807,7 +784,7 @@
         "callee": "publish",
         "file": "web/blueprints/chat.py",
         "function": "chat",
-        "line": 703
+        "line": 855
       },
       "source": {
         "event_types": [
@@ -826,6 +803,30 @@
     }
   ],
   "transport_exemptions": [
+    {
+      "reason": "Internal turbine model sampling callback is adapted by its stage before Web progress reporting.",
+      "site": {
+        "callee": "progress_callback",
+        "file": "engineering/turbine/design/networks/flow_matching.py",
+        "function": "sample_tensor",
+        "line": 150
+      },
+      "source": {
+        "payload_kind": "missing"
+      }
+    },
+    {
+      "reason": "Internal turbine optimization callback is adapted by its stage before Web progress reporting.",
+      "site": {
+        "callee": "_make_progress_callback",
+        "file": "engineering/turbine/optimization/stage.py",
+        "function": "optimize_geometry_for_performance",
+        "line": 343
+      },
+      "source": {
+        "payload_kind": "name"
+      }
+    },
     {
       "reason": "Injected engineering callback forwards a prevalidated producer payload into the adapter.",
       "site": {
@@ -856,7 +857,7 @@
         "callee": "publish",
         "file": "web/services/progress.py",
         "function": "forward_engineering_event",
-        "line": 359
+        "line": 362
       },
       "source": {
         "payload_kind": "name"

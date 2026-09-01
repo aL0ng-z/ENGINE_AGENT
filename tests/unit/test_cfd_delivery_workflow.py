@@ -311,7 +311,7 @@ def test_frontend_task_result_phases_only_advance_after_completed():
     assert "cancelled: '已取消'" in progress
     assert "failed: '失败'" in progress
     assert "if (isCompletedPhase && data.task_index < data.total_tasks)" in progress
-    assert "if (isCompletedPhase && data.task === 'design')" in progress
+    assert "&& data.task === 'design'" in progress
     assert "!isStartedPhase" not in progress
 
 

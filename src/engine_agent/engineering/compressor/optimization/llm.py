@@ -109,8 +109,8 @@ def generate_mean(
         performance = item["performance"]
         parameters = [int(value * 1000) for value in item["params"]]
         best_lines.append(
-            f"{item['reward']:.2f},{performance['efficiency']:.4f},"
-            f"{performance['flow']:.2f},{performance['pressure_ratio']:.3f}:{parameters}"
+            f"{item['reward']:.6f},{performance['IsEff2']:.6f},"
+            f"{performance['MassOut']:.6f},{performance['PressRatio']:.6f}:{parameters}"
         )
 
     recent = history[-3 * population_size :]
@@ -124,8 +124,8 @@ def generate_mean(
         performance = best["performance"]
         parameters = [int(value * 1000) for value in best["params"]]
         recent_lines.append(
-            f"{best['reward']:.2f},{performance['efficiency']:.4f},"
-            f"{performance['flow']:.2f},{performance['pressure_ratio']:.3f}:{parameters}"
+            f"{best['reward']:.6f},{performance['IsEff2']:.6f},"
+            f"{performance['MassOut']:.6f},{performance['PressRatio']:.6f}:{parameters}"
         )
 
     mean = [int(value * 1000) for value in current_mean]
@@ -138,7 +138,7 @@ def generate_mean(
 {constraint_description}
 
 ### 参数范围
-F 依赖于 21 个整数决策变量 [x1, x2, ..., x21]，范围：x1-x21 ∈ [0, 1000]
+F 依赖于 22 个整数决策变量 [x1, x2, ..., x22]，范围：x1-x22 ∈ [0, 1000]
 
 ### 优化策略
 1. 从历史最优解中学习变量耦合关系、搜索趋势和高效区域
@@ -149,7 +149,7 @@ F 依赖于 21 个整数决策变量 [x1, x2, ..., x21]，范围：x1-x21 ∈ [0
 ### 上下文信息
 当前均值向量: {mean}
 
-历史最优记录（按 F 值降序排列，格式: reward,efficiency,flow,pressure_ratio:params）:
+历史最优记录（按 F 值降序排列，格式: reward,IsEff2,MassOut,PressRatio:params）:
 {chr(10).join(best_lines) if best_lines else "无历史记录"}
 
 最近几代采样结果:
@@ -157,7 +157,7 @@ F 依赖于 21 个整数决策变量 [x1, x2, ..., x21]，范围：x1-x21 ∈ [0
 
 ### 输出要求
 基于以上信息，输出新的均值向量。
-只输出格式：[x1, x2, ..., x21]
+只输出格式：[x1, x2, ..., x22]
 不要包含任何解释或额外文本。
 """
     if verbose:

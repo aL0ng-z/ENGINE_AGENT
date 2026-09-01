@@ -37,7 +37,6 @@ def test_geometry_workflows_are_owned_by_step_not_atomic() -> None:
         "generate_geometry_from_params",
         "generate_versioned_geometry",
         "preprocess_geometry",
-        "run_exe_sequentially",
         "save_versioned_scheme_csv",
     }
 

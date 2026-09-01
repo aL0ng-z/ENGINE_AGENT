@@ -116,6 +116,30 @@ def test_command_spec_rejects_shell_style_command_string():
         CommandSpec("python -c pass")
 
 
+def test_command_spec_rejects_capture_and_discard_together():
+    with pytest.raises(ValueError, match="cannot both be enabled"):
+        CommandSpec([sys.executable], capture_output=True, discard_output=True)
+
+
+def test_start_can_use_writable_devnull_handles_without_capturing_output():
+    command = CommandRunner().start(
+        CommandSpec(
+            [
+                sys.executable,
+                "-c",
+                "import sys; print('out'); print('err', file=sys.stderr)",
+            ],
+            capture_output=False,
+            discard_output=True,
+        )
+    )
+
+    result = command.wait()
+    assert result.succeeded
+    assert result.stdout == ""
+    assert result.stderr == ""
+
+
 def test_start_wait_preserves_env_cwd_and_validates_artifact(tmp_path):
     result_file = tmp_path / "created.res"
     command = CommandRunner(base_env={}).start(

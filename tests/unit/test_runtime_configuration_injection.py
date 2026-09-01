@@ -9,6 +9,7 @@ from engine_agent.engineering.compressor.context import (
     current_engineering_context,
 )
 from engine_agent.engineering.compressor.geometry import tool as geometry_tool_module
+from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 from engine_agent.platform.settings import Settings
 
 
@@ -126,7 +127,7 @@ def test_different_containers_execute_concurrently_without_callback_crosstalk(
 def test_component_operations_bind_each_execution_runtime(tmp_path):
     first = _container(tmp_path, "first-operation")
     second = _container(tmp_path, "second-operation")
-    parameters = [float(value) for value in range(21)]
+    parameters = list(BLADE_22D_BASELINE)
 
     def persist(container, index: int) -> str:
         context = container.execution_context(

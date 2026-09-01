@@ -1,13 +1,18 @@
 """Structural result parsing and unstructured-grid construction."""
 
 import glob
+import json
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List, Mapping, Optional, Tuple
 
 import numpy as np
 import pyvista as pv
+from engine_agent.engineering.compressor.geometry.assembly import (
+    read_centrifugal_row_periodicities,
+)
 
 MAX_DATA_FILES = 64
 MAX_DATA_FILE_BYTES = 256 * 1024 * 1024
@@ -59,6 +64,40 @@ DEFAULT_STRUCTURAL_PARSER_LIMITS = StructuralParserLimits()
 
 class StructuralParsingMixin:
     """Parse structural files and populate the stable processor data model."""
+
+    @staticmethod
+    def _validated_blade_periodicity(value: object) -> int:
+        if isinstance(value, bool):
+            raise ValueError("structural blade periodicity must be an integer")
+        periodicity = int(value)
+        if not 1 <= periodicity <= 512:
+            raise ValueError(
+                f"structural blade periodicity must be between 1 and 512: {periodicity}"
+            )
+        return periodicity
+
+    def _load_blade_periodicity(self) -> int:
+        folder = Path(self.folder_path)
+        manifest_path = folder / "presentation.json"
+        if manifest_path.is_file() and manifest_path.stat().st_size <= 256 * 1024:
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                raise ValueError("structural presentation manifest is invalid") from exc
+            if isinstance(manifest, Mapping) and manifest.get("blade_periodicity") is not None:
+                return self._validated_blade_periodicity(manifest["blade_periodicity"])
+
+        geometry_files = sorted(folder.glob("scheme*_scaled.geomTurbo"))
+        if not geometry_files:
+            geometry_files = sorted(folder.glob("*.geomTurbo"))
+        for geometry_path in geometry_files:
+            try:
+                periodicity = read_centrifugal_row_periodicities(geometry_path).get("impeller")
+            except (OSError, UnicodeError, ValueError):
+                continue
+            if periodicity is not None:
+                return self._validated_blade_periodicity(periodicity)
+        return 1
 
     def parse_stress_dat(self) -> None:
         """解析 '应力计算结果.dat' 文件获取全局统计数据"""
@@ -179,6 +218,7 @@ class StructuralParsingMixin:
 
     def load_data(self) -> None:
         """加载所有应力数据文件"""
+        self.blade_periodicity = self._load_blade_periodicity()
         self.parse_stress_dat()
         print(f"[Info] Loading structural strength data from: {self.folder_path} ...")
         files = glob.glob(os.path.join(self.folder_path, "*.plt"))

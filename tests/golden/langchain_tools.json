@@ -4,10 +4,28 @@
   "tools": [
     {
       "input_schema": {
-        "description": "基于目标性能参数生成并排序涡轮叶片几何设计\n\n**功能说明**：\n- 扩散模型按 batch_size 生成完整候选集合\n- 独立批量性能预测按流量/压比目标偏差排序，效率作为次排序\n- 返回排序后的 Top-k 方案，不使用三指标归一化 MSE\n\n参数说明：\n- flow_rate (float): 目标流量（kg/s）\n- efficiency (float): 目标等熵效率（0-1）\n- pressure_ratio (float): 目标压比（>1）\n- top_k (int): 返回设计方案数量（默认1）\n- batch_size (int): 批量大小（默认50，必须 >= top_k）\n- timesteps (int): 扩散步数（默认100，范围10-500）\n\n返回值：\n包含21维设计参数（叶根/叶中/叶尖）和预测性能的字典",
+        "additionalProperties": false,
         "properties": {
+          "IsEff2": {
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Iseff2",
+            "type": "number"
+          },
+          "MassOut": {
+            "exclusiveMinimum": 0,
+            "title": "Massout",
+            "type": "number"
+          },
+          "PressRatio": {
+            "exclusiveMinimum": 0,
+            "title": "Pressratio",
+            "type": "number"
+          },
           "batch_size": {
-            "default": 50,
+            "default": 100,
+            "maximum": 10000,
+            "minimum": 1,
             "title": "Batch Size",
             "type": "integer"
           },
@@ -23,33 +41,37 @@
             "default": null,
             "title": "Design Task Id"
           },
-          "efficiency": {
-            "title": "Efficiency",
-            "type": "number"
-          },
-          "flow_rate": {
-            "title": "Flow Rate",
-            "type": "number"
-          },
-          "pressure_ratio": {
-            "title": "Pressure Ratio",
-            "type": "number"
+          "random_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Random Seed"
           },
           "timesteps": {
             "default": 100,
+            "maximum": 5000,
+            "minimum": 1,
             "title": "Timesteps",
             "type": "integer"
           },
           "top_k": {
             "default": 1,
+            "maximum": 20,
+            "minimum": 1,
             "title": "Top K",
             "type": "integer"
           }
         },
         "required": [
-          "flow_rate",
-          "efficiency",
-          "pressure_ratio"
+          "IsEff2",
+          "MassOut",
+          "PressRatio"
         ],
         "title": "blade_design_tool",
         "type": "object"
@@ -58,21 +80,22 @@
     },
     {
       "input_schema": {
-        "description": "根据21维设计参数评估叶片气动性能\n\n**修改说明**：\n- 这是对原有blade_performance_evaluation函数的包装器\n- 原有函数逻辑完全保留，位于Tools/blade_performance_evaluation.py\n- 仅添加@tool装饰器使其兼容LangChain\n\n**为什么这样做**：\n- 原函数包含ViT性能预测模型，是核心功能模块\n- 不应修改经过训练和验证的模型推理代码\n- 保持与现有系统的完全兼容性\n\n参数说明：\n- design_params: 二维列表 (b, 21)，每个子列表是一个设计的21维参数\n  包括：叶根/叶中/叶尖的进出口角、弦长、厚度等参数\n\n返回值：\n包含预测的流量、效率、压比的字典",
+        "additionalProperties": false,
         "properties": {
-          "design_params": {
+          "params_22d": {
             "items": {
               "items": {
                 "type": "number"
               },
               "type": "array"
             },
-            "title": "Design Params",
+            "minItems": 1,
+            "title": "Params 22D",
             "type": "array"
           }
         },
         "required": [
-          "design_params"
+          "params_22d"
         ],
         "title": "blade_performance_evaluation_tool",
         "type": "object"
@@ -81,114 +104,21 @@
     },
     {
       "input_schema": {
-        "description": "根据 21 维参数生成压气机叶片 3D 可视化。\n\n**功能说明**：\n- 使用 Tools/blade_visualization.py 的参数化曲面生成器\n- 输出 PNG 和供 Three.js 使用的 JSON\n\n参数说明：\n21个参数分为3组（叶根/叶中/叶尖），每组7个参数\n当使用用户输入参数时，会先通过几何生成模块生成DAT文件\n\n返回值：\n包含图像路径和描述信息的字典",
+        "additionalProperties": false,
         "properties": {
-          "mid_Angle_in": {
-            "default": 55,
-            "title": "Mid Angle In",
-            "type": "number"
-          },
-          "mid_Angle_out": {
-            "default": 25,
-            "title": "Mid Angle Out",
-            "type": "number"
-          },
-          "mid_BOWA": {
-            "default": 0.01,
-            "title": "Mid Bowa",
-            "type": "number"
-          },
-          "mid_Chord": {
-            "default": 0.2,
-            "title": "Mid Chord",
-            "type": "number"
-          },
-          "mid_SWA": {
-            "default": 0.02,
-            "title": "Mid Swa",
-            "type": "number"
-          },
-          "mid_THmaxP": {
-            "default": 0.6,
-            "title": "Mid Thmaxp",
-            "type": "number"
-          },
-          "mid_THmax_CH": {
-            "default": 6.7,
-            "title": "Mid Thmax Ch",
-            "type": "number"
-          },
-          "root_Angle_in": {
-            "default": 57,
-            "title": "Root Angle In",
-            "type": "number"
-          },
-          "root_Angle_out": {
-            "default": -33,
-            "title": "Root Angle Out",
-            "type": "number"
-          },
-          "root_BOWA": {
-            "default": 0.01,
-            "title": "Root Bowa",
-            "type": "number"
-          },
-          "root_Chord": {
-            "default": 0.17,
-            "title": "Root Chord",
-            "type": "number"
-          },
-          "root_SWA": {
-            "default": 0.01,
-            "title": "Root Swa",
-            "type": "number"
-          },
-          "root_THmaxP": {
-            "default": 0.76,
-            "title": "Root Thmaxp",
-            "type": "number"
-          },
-          "root_THmax_CH": {
-            "default": 15.73,
-            "title": "Root Thmax Ch",
-            "type": "number"
-          },
-          "tip_Angle_in": {
-            "default": 68,
-            "title": "Tip Angle In",
-            "type": "number"
-          },
-          "tip_Angle_out": {
-            "default": 61,
-            "title": "Tip Angle Out",
-            "type": "number"
-          },
-          "tip_BOWA": {
-            "default": 0.02,
-            "title": "Tip Bowa",
-            "type": "number"
-          },
-          "tip_Chord": {
-            "default": 0.13,
-            "title": "Tip Chord",
-            "type": "number"
-          },
-          "tip_SWA": {
-            "default": -0.01,
-            "title": "Tip Swa",
-            "type": "number"
-          },
-          "tip_THmaxP": {
-            "default": 0.6,
-            "title": "Tip Thmaxp",
-            "type": "number"
-          },
-          "tip_THmax_CH": {
-            "default": 6.3,
-            "title": "Tip Thmax Ch",
-            "type": "number"
+          "params_22d": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 22,
+            "minItems": 22,
+            "title": "Params 22D",
+            "type": "array"
           }
         },
+        "required": [
+          "params_22d"
+        ],
         "title": "blade_visualization_tool",
         "type": "object"
       },
@@ -196,7 +126,7 @@
     },
     {
       "input_schema": {
-        "description": "优化叶片设计参数以提升性能\n\n**功能说明**：\n- 支持 pymoo GA/DE/PSO/ES/ISRES 与独立 LLM Opt\n- 支持多目标优化：每个指标可独立设置 maximize/minimize/equal\n- 支持 soft（默认）与 hard 约束，等值约束默认相对容差均为0.02（2%）\n- 自动生成优化曲线图和历史数据文件\n\n参数说明：\n- initial_design: 21维初始设计参数列表\n- initial_performance: 初始性能字典 {\"flow\", \"efficiency\", \"pressure_ratio\"}\n- optimization_config: 优化配置，支持两种格式：\n  新格式（推荐）：\n    {\n        \"flow_target\": \"maximize/minimize/equal\",\n        \"flow_value\": 15.0,  # 当 target=\"equal\" 时使用\n        \"efficiency_target\": \"maximize/minimize/equal\",\n        \"efficiency_value\": 0.9,\n        \"pressure_ratio_target\": \"maximize/minimize/equal\",\n        \"pressure_ratio_value\": 1.55,\n        \"constraint_mode\": \"soft/hard\",\n        \"flow_tolerance\": 0.02,\n        \"efficiency_tolerance\": 0.02,\n        \"pressure_ratio_tolerance\": 0.02,\n        \"flow_penalty_weight\": 0.01,\n        \"efficiency_penalty_weight\": 0.01,\n        \"pressure_ratio_penalty_weight\": 0.01\n    }\n  旧格式（兼容）：\n    {\n        \"primary_objective\": \"efficiency\",\n        \"target_type\": \"maximize\",\n        ...\n    }\n- max_generations: 最大迭代代数（默认50）\n- population_size: 每代种群大小（默认10）\n- algorithm: 优化算法选择（默认\"ga\"）\n  - \"ga\": 遗传算法，稳健通用【默认】\n  - \"de\": 差分进化\n  - \"pso\": 粒子群优化，收敛速度快\n  - \"es\": 进化策略\n  - \"isres\": 改进随机排序进化策略\n  - \"llm\": LLM驱动优化，智能探索搜索空间\n  - \"all\": 运行五种pymoo算法和LLM Opt，自动选择最优结果\n- algorithms: 有序算法列表，非空时优先于 algorithm；禁止包含 \"all\"\n- task_id: 任务ID，用于文件命名\n\n返回值：\n包含优化后设计、性能对比、改进幅度、优化曲线图路径和历史数据路径的字典",
+        "additionalProperties": false,
         "properties": {
           "algorithm": {
             "default": "ga",
@@ -236,12 +166,23 @@
             "default": null,
             "title": "Algorithms"
           },
-          "initial_design": {
-            "items": {
-              "type": "number"
-            },
-            "title": "Initial Design",
-            "type": "array"
+          "design_task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Design Task Id"
+          },
+          "design_version": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Design Version",
+            "type": "integer"
           },
           "initial_performance": {
             "additionalProperties": {
@@ -252,6 +193,7 @@
           },
           "max_generations": {
             "default": 50,
+            "minimum": 1,
             "title": "Max Generations",
             "type": "integer"
           },
@@ -268,9 +210,23 @@
             "default": null,
             "title": "Optimization Config"
           },
+          "params_22d": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Params 22D",
+            "type": "array"
+          },
           "population_size": {
             "default": 10,
+            "minimum": 2,
             "title": "Population Size",
+            "type": "integer"
+          },
+          "scheme_index": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Scheme Index",
             "type": "integer"
           },
           "task_id": {
@@ -287,7 +243,7 @@
           }
         },
         "required": [
-          "initial_design",
+          "params_22d",
           "initial_performance"
         ],
         "title": "blade_optimization_tool",
@@ -297,7 +253,7 @@
     },
     {
       "input_schema": {
-        "description": "叶片几何前处理工具\n\n**修改说明**：\n- 封装geometry_generate模块的前处理功能\n- 将21维设计参数转换为CAD系统可用的几何数据\n\n**为什么需要这个工具**：\n- 完整的设计流程：设计参数 → 几何文件 → CAD建模 → CFD分析\n- 这是从参数到实际几何的桥梁\n- 原模块功能完整，仅需要工具化接口\n\n参数说明：\n- design_csv_path: blade_design生成的CSV文件路径\n- output_folder: 兼容旧调用的任务目录提示；实际输出遵循项目的版本化目录规范\n\n返回值：\n包含生成的几何文件路径列表",
+        "description": "叶片几何前处理工具\n\n**修改说明**：\n- 封装geometry_generate模块的前处理功能\n- 将22维设计参数转换为CAD系统可用的几何数据\n\n**为什么需要这个工具**：\n- 完整的设计流程：设计参数 → 几何文件 → CAD建模 → CFD分析\n- 这是从参数到实际几何的桥梁\n- 原模块功能完整，仅需要工具化接口\n\n参数说明：\n- design_csv_path: blade_design生成的CSV文件路径\n- output_folder: 兼容旧调用的任务目录提示；实际输出遵循项目的版本化目录规范\n\n返回值：\n包含生成的几何文件路径列表",
         "properties": {
           "design_csv_path": {
             "title": "Design Csv Path",
@@ -319,7 +275,7 @@
     },
     {
       "input_schema": {
-        "description": "执行完整CFD仿真流程（从几何生成到流场可视化）\n\n**功能说明**：\n- 封装 Tools/cfd_tools.py 中的完整仿真流程\n- 自动检测文件状态，智能规划执行路径\n- 支持从任意阶段开始执行\n- 【版本化支持】：支持 task_id 和 version 参数，确保文件路径与版本管理一致\n- 【并行支持】：支持 web_port 参数，多方案并行时使用不同端口避免冲突\n\n**仿真流程**：\n1. 几何生成 (geometry): 从CSV生成geomTurbo文件\n2. 网格前处理 (mesh_pre): NUMECA网格生成 + CFX-Pre\n3. CFD求解 (solve): CFX求解器，支持实时监控和暂停\n4. 后处理 (post): 导出流场数据和性能指标\n5. 仿真可视化 (cfd_visualization): 交互式3D流场可视化\n\n**与快速可视化的区别**：\n- 快速可视化 (blade_visualization_tool): 使用DAT文件的叶片几何可视化\n- 仿真可视化 (cfd_simulation_tool): 完整CFD仿真后的流场可视化\n\n参数说明：\n- csv_path (str): 设计生成的CSV文件路径\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- target_task (str): 目标任务，可选值：\n    * \"geometry\" - 仅几何生成\n    * \"mesh_pre\" - 到网格前处理\n    * \"solve\" - 到CFD求解\n    * \"post\" - 到后处理\n    * \"cfd_visualization\" - 完整流程（默认）\n- task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）\n- version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）\n- outlet_pressure (float): 出口压力(Pa)，默认6000\n- enable_web_monitor (bool): 是否启用求解Web监控，默认True\n- web_port (int): Web监控端口，默认5001。并行仿真时每个方案使用不同端口\n\n返回值：\n包含执行状态、完成步骤、各步骤结果的字典",
+        "description": "执行完整CFD仿真流程（从几何生成到流场可视化）\n\n**功能说明**：\n- 封装 Tools/cfd_tools.py 中的完整仿真流程\n- 自动检测文件状态，智能规划执行路径\n- 支持从任意阶段开始执行\n- 【版本化支持】：支持 task_id 和 version 参数，确保文件路径与版本管理一致\n- 【并行支持】：支持 web_port 参数，多方案并行时使用不同端口避免冲突\n\n**仿真流程**：\n1. 几何生成 (geometry): 从CSV生成geomTurbo文件\n2. 网格前处理 (mesh_pre): NUMECA网格生成 + CFX-Pre\n3. CFD求解 (solve): CFX求解器，支持实时监控和暂停\n4. 后处理 (post): 导出流场数据和性能指标\n5. 仿真可视化 (cfd_visualization): 交互式3D流场可视化\n\n**与快速可视化的区别**：\n- 快速可视化 (blade_visualization_tool): 使用DAT文件的叶片几何可视化\n- 仿真可视化 (cfd_simulation_tool): 完整CFD仿真后的流场可视化\n\n参数说明：\n- csv_path (str): 设计生成的CSV文件路径\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- target_task (str): 目标任务，可选值：\n    * \"geometry\" - 仅几何生成\n    * \"mesh_pre\" - 到网格前处理\n    * \"solve\" - 到CFD求解\n    * \"post\" - 到后处理\n    * \"cfd_visualization\" - 完整流程（默认）\n- task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）\n- version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）\n- outlet_pressure (float): 出口绝对压力(atm)，默认1.8010919\n- partition (int): 本次求解并行核数；未提供时使用项目配置\n- max_iterations (int): 本次求解最大迭代轮数；未提供时使用项目配置\n- enable_web_monitor (bool): 是否启用求解Web监控，默认True\n- web_port (int): Web监控端口，默认5001。并行仿真时每个方案使用不同端口\n\n返回值：\n包含执行状态、完成步骤、各步骤结果的字典",
         "properties": {
           "csv_path": {
             "title": "Csv Path",
@@ -335,10 +291,34 @@
             "title": "Force Recalculate",
             "type": "boolean"
           },
+          "max_iterations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Iterations"
+          },
           "outlet_pressure": {
-            "default": 6000.0,
+            "default": 1.8010919,
             "title": "Outlet Pressure",
             "type": "number"
+          },
+          "partition": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Partition"
           },
           "scheme_index": {
             "default": 1,
@@ -396,7 +376,7 @@
     },
     {
       "input_schema": {
-        "description": "检查指定方案的CFD仿真文件状态\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划仿真执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（可选，用于确定方案总数）\n\n返回值：\n包含文件状态和可执行任务的字典",
+        "description": "检查指定方案的CFD仿真文件状态\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划仿真执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（可选，用于确定方案总数）\n- task_id (str): 设计任务ID（可选，与 version 一起精确查询）\n- version (int): 设计版本号（可选）\n\n返回值：\n包含文件状态和可执行任务的字典",
         "properties": {
           "csv_path": {
             "default": null,
@@ -407,6 +387,16 @@
             "default": 1,
             "title": "Scheme Index",
             "type": "integer"
+          },
+          "task_id": {
+            "default": null,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "default": null,
+            "title": "Version",
+            "type": "integer"
           }
         },
         "title": "cfd_status_check_tool",
@@ -416,10 +406,10 @@
     },
     {
       "input_schema": {
-        "description": "执行完整特性线计算（从初始工况点向失速和堵塞方向搜索）\n\n**功能说明**：\n- 基于已有的CFD设计点结果，自动向两个方向搜索完整特性线\n- 支持多转速模式（多根特性线），逐根计算并递推初场\n- 并行搜索失速点和堵点（内部使用2个CFX求解线程）\n- 自动计算喘振裕度（稳定裕度）\n- 生成特性线数据文件(CSV/TXT)，可选生成 PNG 图表\n\n**前置条件**：\n- 需要已完成CFD求解（至少到solve步骤），有可用的.def文件和.res初场文件\n\n**计算时间估算**：\n- 单根特性线（单转速）：约2.5-4.5小时\n- 多转速（4根线）：约9-12小时\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（用于定位方案文件）\n- task_id (str): 设计任务ID，用于版本化路径管理\n- version (int): 方案版本号\n- initial_pressure (int): 兼容别名；未传时优先采用来源 CFD 出口压力，最终回退6000\n- pressure_step (int): 背压步长(Pa)，默认1000\n- max_iterations (int): 每个方向最大搜索次数，默认50\n- mode (str): line 为单转速、map 为多转速；兼容调用未传时按转速数推断\n- speed_fractions: 转速比例列表，或兼容逗号分隔字符串\n- initial_back_pressure (int): 名义初始背压；优先于兼容别名 initial_pressure\n- design_speed_rpm (float): 设计转速；优先于兼容别名 design_angular_velocity\n- min_choke_pressure / max_stall_pressure (int): 背压搜索边界\n- binary_search_tolerance (int): 失速二分精度\n- generate_plots (bool): 是否生成 PNG 图表，默认 True\n\n注意：进度回调和取消信号由当前 ExecutionContext 注入，不通过工具参数传递。\n\n返回值：\n包含特性线数据、喘振裕度、图表路径的字典",
+        "description": "执行完整特性线计算（从初始工况点向失速和堵塞方向搜索）\n\n**功能说明**：\n- 基于已有的CFD设计点结果，自动向两个方向搜索完整特性线\n- 支持多转速模式（多根特性线），逐根计算并递推初场\n- 并行搜索失速点和堵点（内部使用2个CFX求解线程）\n- 自动计算喘振裕度（稳定裕度）\n- 生成特性线数据文件(CSV/TXT)，可选生成 PNG 图表\n\n**前置条件**：\n- 需要已完成CFD求解（至少到solve步骤），有可用的.def文件和.res初场文件\n\n**计算时间估算**：\n- 单根特性线（单转速）：约2.5-4.5小时\n- 多转速（4根线）：约9-12小时\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（用于定位方案文件）\n- task_id (str): 设计任务ID，用于版本化路径管理\n- version (int): 方案版本号\n- initial_pressure (int): 兼容别名；绝对背压(Pa)，默认设计点182496\n- pressure_step (int): 绝对背压步长(Pa)，默认5000\n- max_iterations (int): 每个方向最大搜索次数，默认50\n- mode (str): line 为单转速、map 为多转速；兼容调用未传时按转速数推断\n- speed_fractions: 转速比例列表，或兼容逗号分隔字符串\n- initial_back_pressure (int): 名义初始背压；优先于兼容别名 initial_pressure\n- design_speed_rpm (float): 设计转速；优先于兼容别名 design_angular_velocity\n- min_choke_pressure / max_stall_pressure (int): 背压搜索边界\n- binary_search_tolerance (int): 失速二分精度\n- generate_plots (bool): 是否生成 PNG 图表，默认 True\n\n注意：进度回调和取消信号由当前 ExecutionContext 注入，不通过工具参数传递。\n\n返回值：\n包含特性线数据、喘振裕度、图表路径的字典",
         "properties": {
           "binary_search_tolerance": {
-            "default": 100,
+            "default": 500,
             "title": "Binary Search Tolerance",
             "type": "integer"
           },
@@ -429,7 +419,7 @@
             "type": "string"
           },
           "design_angular_velocity": {
-            "default": 22080.0,
+            "default": 61000.0,
             "title": "Design Angular Velocity",
             "type": "number"
           },
@@ -480,12 +470,12 @@
             "type": "integer"
           },
           "max_stall_pressure": {
-            "default": 20000,
+            "default": 250000,
             "title": "Max Stall Pressure",
             "type": "integer"
           },
           "min_choke_pressure": {
-            "default": -10000,
+            "default": 100000,
             "title": "Min Choke Pressure",
             "type": "integer"
           },
@@ -502,7 +492,7 @@
             "title": "Mode"
           },
           "pressure_step": {
-            "default": 1000,
+            "default": 5000,
             "title": "Pressure Step",
             "type": "integer"
           },
@@ -547,7 +537,7 @@
     },
     {
       "input_schema": {
-        "description": "执行完整结构强度分析流程（从几何生成到强度可视化）\n\n**功能说明**：\n- 封装结构强度分析的完整流程\n- 自动检测文件状态，智能规划执行路径\n- 支持从任意阶段开始执行\n- 【版本化支持】：支持 task_id 和 version 参数，确保文件路径与版本管理一致\n\n**分析流程**：\n1. 几何生成 (geometry): 从CSV生成geomTurbo文件\n2. 结构强度求解 (structural_solve): 运行强度分析求解器\n3. 强度可视化 (structural_visualization): 交互式3D应力可视化\n\n**与CFD仿真的区别**：\n- CFD仿真: 流场分析，计算流动特性（压力、温度、马赫数等）\n- 结构强度分析: 应力分析，计算结构强度和变形（应力、位移等）\n\n参数说明：\n- csv_path (str): 设计生成的CSV文件路径\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- target_task (str): 目标任务，可选值：\n    * \"geometry\" - 仅几何生成\n    * \"structural_solve\" - 到结构强度求解\n    * \"structural_visualization\" - 完整流程（默认）\n- task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）\n- version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）\n- rotation_speed (float): 转速(rpm)，默认22080\n- density (float): 材料密度(kg/m³)，默认7850（钢）\n- youngs_modulus (float): 杨氏模量(Pa)，默认2.1e11（钢）\n- poisson_ratio (float): 泊松比，默认0.3（钢）\n\n返回值：\n包含执行状态、完成步骤、各步骤结果的字典",
+        "description": "执行完整结构强度分析流程（从几何生成到强度可视化）\n\n**功能说明**：\n- 封装结构强度分析的完整流程\n- 自动检测文件状态，智能规划执行路径\n- 支持从任意阶段开始执行\n- 【版本化支持】：支持 task_id 和 version 参数，确保文件路径与版本管理一致\n\n**分析流程**：\n1. 几何生成 (geometry): 从CSV生成geomTurbo文件\n2. 结构强度求解 (structural_solve): 运行强度分析求解器\n3. 强度可视化 (structural_visualization): 交互式3D应力可视化\n\n**与CFD仿真的区别**：\n- CFD仿真: 流场分析，计算流动特性（压力、温度、马赫数等）\n- 结构强度分析: 应力分析，计算结构强度和变形（应力、位移等）\n\n参数说明：\n- csv_path (str): 设计生成的CSV文件路径\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- target_task (str): 目标任务，可选值：\n    * \"geometry\" - 仅几何生成\n    * \"structural_solve\" - 到结构强度求解\n    * \"structural_visualization\" - 完整流程（默认）\n- task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）\n- version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）\n- rotation_speed (float): 转速(rpm)，默认61000；写入求解器前转换为rad/s\n- density / youngs_modulus / poisson_ratio: 可选显式材料覆盖；未传时保留迁移模板\n\n返回值：\n包含执行状态、完成步骤、各步骤结果的字典",
         "properties": {
           "csv_path": {
             "title": "Csv Path",
@@ -637,11 +627,21 @@
     },
     {
       "input_schema": {
-        "description": "检查指定方案的结构强度分析文件状态\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划结构强度分析执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n\n返回值：\n包含文件状态和可执行任务的字典",
+        "description": "检查指定方案的结构强度分析文件状态\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划结构强度分析执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- task_id (str): 设计任务ID（可选，与 version 一起精确查询）\n- version (int): 设计版本号（可选）\n\n返回值：\n包含文件状态和可执行任务的字典",
         "properties": {
           "scheme_index": {
             "default": 1,
             "title": "Scheme Index",
+            "type": "integer"
+          },
+          "task_id": {
+            "default": null,
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "default": null,
+            "title": "Version",
             "type": "integer"
           }
         },

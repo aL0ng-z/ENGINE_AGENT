@@ -318,6 +318,9 @@ def create_application_container(
     from engine_agent.engineering.compressor.component import (
         build_compressor_component,
     )
+    from engine_agent.engineering.combustion import build_combustion_component
+    from engine_agent.engineering.performance import build_performance_component
+    from engine_agent.engineering.turbine import build_turbine_component
 
     runtime_paths = RuntimePaths.from_settings(configured)
     runtime_paths.ensure_layout()
@@ -377,22 +380,32 @@ def create_application_container(
         if monitor_launcher is None
         else monitor_launcher
     )
-    built = build_compressor_component(
+    compressor_built = build_compressor_component(
         configured,
         runtime_paths,
         viewer_launcher=viewer_launcher,
         monitor_launcher=selected_monitor_launcher,
     )
-    runtime_holder["compressor"] = built.runtime
+    runtime_holder["compressor"] = compressor_built.runtime
     if viewer_launcher is None:
-        built.runtime.viewer_launcher = _build_viewer_launcher(
+        compressor_built.runtime.viewer_launcher = _build_viewer_launcher(
             configured,
             runtime_paths,
             repository=session_repository,
         )
 
+    performance_built = build_performance_component(configured, runtime_paths)
+    turbine_built = build_turbine_component(configured, runtime_paths)
+    combustion_built = build_combustion_component(configured, runtime_paths)
+
     registry = ToolRegistry()
-    registry.register_component(built.module)
+    for component in (
+        compressor_built,
+        performance_built,
+        turbine_built,
+        combustion_built,
+    ):
+        registry.register_component(component.module)
     return ApplicationContainer(
         settings=configured,
         runtime_paths=runtime_paths,
@@ -404,15 +417,25 @@ def create_application_container(
             run_manager,
             component_categories={
                 "geometry": ArtifactCategory(
-                    built.runtime.paths.geometry_dir,
+                    compressor_built.runtime.paths.geometry_dir,
                     "/geometry_generate",
                 )
             },
         ),
         session_registry=session_registry,
         tool_registry=registry,
-        component_runtimes={"compressor": built.runtime},
-        component_operations={"compressor": built.operations},
+        component_runtimes={
+            "compressor": compressor_built.runtime,
+            "performance": performance_built.runtime,
+            "turbine": turbine_built.runtime,
+            "combustion": combustion_built.runtime,
+        },
+        component_operations={
+            "compressor": compressor_built.operations,
+            "performance": performance_built.operations,
+            "turbine": turbine_built.operations,
+            "combustion": combustion_built.operations,
+        },
     )
 
 

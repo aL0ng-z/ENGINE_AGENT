@@ -13,6 +13,7 @@ from engine_agent.engineering.compressor.component import _runtime_bound_spec
 from engine_agent.engineering.compressor.characteristic.command_log import (
     record_characteristic_command,
 )
+from engine_agent.engineering.compressor.contracts import BLADE_22D_PARAM_BOUNDS
 from engine_agent.platform import Settings
 from engine_agent.tooling import (
     ExecutionCancelled,
@@ -26,6 +27,16 @@ from engine_agent.web.services.artifacts import ArtifactService
 
 class _Input(BaseModel):
     value: int = 1
+
+
+def _design_values(variant: int = 0) -> list[float]:
+    """Return a distinct, in-bounds centrifugal 22D design for lifecycle tests."""
+
+    fraction = 0.45 + 0.01 * variant
+    return [
+        lower + fraction * (upper - lower)
+        for lower, upper in BLADE_22D_PARAM_BOUNDS
+    ]
 
 
 class _Progress:
@@ -86,6 +97,18 @@ def _request_managed_presentation(managed, *, kind: str = "cfd") -> Path:
         )
         folder.mkdir(parents=True)
         (folder / "tecplot.plt").write_bytes(b"plot")
+        (folder / f"scheme{run_context.scheme_index}_scaled.geomTurbo").write_text(
+            "\n".join(
+                (
+                    "NI_BEGIN nirow",
+                    "NAME impeller",
+                    "TYPE normal",
+                    "PERIODICITY 11",
+                    "NI_END nirow",
+                )
+            ),
+            encoding="utf-8",
+        )
     managed.report(
         stage="visualization_pending",
         progress=98,
@@ -420,6 +443,7 @@ def test_structural_presentation_binds_final_result_artifact_after_commit(tmp_pa
     manifest = json.loads((presentation / "presentation.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "structural"
     assert manifest["run_id"] == event["run_id"]
+    assert manifest["blade_periodicity"] == 11
     history = container.session_registry.get(context.session_id).visualization_history
     assert len(history) == 1
     assert history[0]["artifact_id"] == event["artifact_id"]
@@ -985,7 +1009,7 @@ def test_versioned_design_operation_registers_directory_and_key_file(tmp_path):
         "task_20260721_210000",
         1,
         1,
-        [float(index) for index in range(21)],
+        _design_values(),
         context=context,
     )
 
@@ -1012,7 +1036,7 @@ def _production_design_batch_handler(task_id: str, scheme_count: int = 5):
             "scheme_count": scheme_count,
         }
         for scheme_index in range(1, scheme_count + 1):
-            values = [float(scheme_index * 100 + offset) for offset in range(21)]
+            values = _design_values(scheme_index)
             csv_path = save_versioned_scheme_csv(
                 task_id,
                 scheme_index,
@@ -1119,7 +1143,7 @@ def test_production_top5_design_batch_publishes_one_identity_and_five_versions(t
             1,
             context=context,
         )
-        assert params == [float(scheme_index * 100 + offset) for offset in range(21)]
+        assert params == pytest.approx(_design_values(scheme_index))
         version_dir = Path(
             container.component_runtime("compressor").paths.versioned.get_design_version_dir(
                 task_id,
@@ -1281,7 +1305,7 @@ def test_design_reference_boundary_never_treats_artifact_url_as_a_local_path(tmp
         task_id,
         1,
         1,
-        [float(value) for value in range(21)],
+        _design_values(),
         context=context,
     )
     csv_artifact = next(
@@ -1326,7 +1350,7 @@ def test_design_reference_boundary_rejects_an_unregistered_canonical_csv(tmp_pat
         task_id,
         1,
         1,
-        [float(value) for value in range(21)],
+        _design_values(),
         context=context,
     )
     csv_artifact = next(
@@ -1356,7 +1380,7 @@ def test_design_identity_has_one_verified_owner_across_versions(tmp_path):
     container, first_context, _progress = _container_and_context(
         tmp_path, session_id="session_identity_owner", turn_id="turn_identity_v1"
     )
-    parameters = [float(index) for index in range(21)]
+    parameters = _design_values()
     container.invoke_component_operation(
         "compressor",
         "write_versioned_scheme_csv",
@@ -1427,7 +1451,7 @@ def test_design_promotion_rejects_linked_task_ancestor_without_external_writes(
             task_id,
             1,
             1,
-            [float(index) for index in range(21)],
+            _design_values(),
             context=context,
         )
 
@@ -1706,7 +1730,7 @@ def test_design_publication_failure_leaves_no_final_version_and_retry_succeeds(
             task_id,
             1,
             1,
-            [float(value) for value in range(21)],
+            _design_values(),
             context=context,
         )
     assert [event["stage"] for event in progress.events] == [
@@ -1762,7 +1786,7 @@ def test_design_publication_failure_leaves_no_final_version_and_retry_succeeds(
         task_id,
         1,
         1,
-        [float(value) for value in range(21)],
+        _design_values(),
         context=retry,
     )
     assert (canonical / "scheme1_v1.csv").is_file()
@@ -1789,7 +1813,7 @@ def test_identity_write_followed_by_copy_oserror_rolls_back_immediately(tmp_path
             task_id,
             1,
             1,
-            [float(value) for value in range(21)],
+            _design_values(),
             context=context,
         )
 
@@ -1818,7 +1842,7 @@ def test_successful_design_version_is_never_overwritten_by_rerun(tmp_path):
     container, context, _progress = _container_and_context(
         tmp_path, session_id="session_design_immutable", turn_id="turn_design_initial"
     )
-    initial = [float(value) for value in range(21)]
+    initial = _design_values()
     container.invoke_component_operation(
         "compressor", "write_versioned_scheme_csv", task_id, 1, 1, initial, context=context
     )
@@ -1838,7 +1862,7 @@ def test_successful_design_version_is_never_overwritten_by_rerun(tmp_path):
         progress_sink=_Progress(),
     )
     changed = list(initial)
-    changed[0] = 999.0
+    changed[0] = _design_values(1)[0]
     with pytest.raises(DesignVersionConflictError, match="immutable design version already exists"):
         container.invoke_component_operation(
             "compressor", "write_versioned_scheme_csv", task_id, 1, 1, changed, context=rerun
@@ -1872,7 +1896,7 @@ def test_reconcile_cleans_hard_crash_design_promotion_window(tmp_path, monkeypat
             task_id,
             1,
             1,
-            [float(value) for value in range(21)],
+            _design_values(),
             context=context,
         )
 
@@ -1915,7 +1939,7 @@ def test_reconcile_cleans_hard_crash_design_promotion_window(tmp_path, monkeypat
         task_id,
         1,
         1,
-        [float(value) for value in range(21)],
+        _design_values(),
         context=retry,
     )
     assert canonical.is_dir()
@@ -1943,7 +1967,7 @@ def test_reconcile_cleans_identity_write_before_version_rename(tmp_path, monkeyp
             task_id,
             1,
             1,
-            [float(value) for value in range(21)],
+            _design_values(),
             context=context,
         )
 

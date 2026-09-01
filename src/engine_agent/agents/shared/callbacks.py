@@ -107,6 +107,8 @@ def _send_task_result(
     subtype: str | None = None,
     decision: str | None = None,
     run_id: str | None = None,
+    component_id: str | None = None,
+    workspace_update: dict | None = None,
 ):
     """发送任务结果到前端"""
     if phase not in TASK_RESULT_PHASES:
@@ -135,9 +137,12 @@ def _send_task_result(
                 ("subtype", subtype),
                 ("decision", decision),
                 ("run_id", run_id),
+                ("component_id", component_id),
             ):
                 if value:
                     data[key] = value
+            if workspace_update:
+                data["workspace_update"] = workspace_update
             callback(data)
             print(f"[TaskResult] 发送任务结果到前端: {task} ({task_index}/{total_tasks})")
         except Exception as e:

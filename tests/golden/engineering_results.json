@@ -119,9 +119,9 @@
       "nearest_5500": "high.res",
       "parsed_performance": {
         "BackPressure": 6000,
-        "Efficiency": "0.84",
-        "MassFlow": "2.3 [kg/s]",
-        "PressureRatio": "1.5"
+        "IsEff2": "0.84",
+        "MassOut": "0.86 [kg/s]",
+        "PressRatio": "4.7"
       },
       "statistics": {
         "choke_index": 0,
@@ -130,14 +130,14 @@
           0.85
         ],
         "mass_flows": [
-          2.5,
-          2.2
+          0.88,
+          0.84
         ],
         "near_stall_index": 1,
         "peak_efficiency_index": 1,
         "pressure_ratios": [
-          1.4,
-          1.5
+          4.6,
+          4.8
         ]
       }
     },
@@ -149,20 +149,20 @@
       "data": [
         {
           "BackPressure": 5000,
-          "Efficiency": "0.81",
-          "MassFlow": "2.5 [kg s^-1]",
-          "PressureRatio": "1.40"
+          "IsEff2": "0.81",
+          "MassOut": "0.88 [kg s^-1]",
+          "PressRatio": "4.60"
         },
         {
           "BackPressure": 6000,
-          "Efficiency": "0.85 [-]",
-          "MassFlow": 2.2,
-          "PressureRatio": "1.50 [-]"
+          "IsEff2": "0.85 [-]",
+          "MassOut": 0.84,
+          "PressRatio": "4.80 [-]"
         }
       ],
       "performance_lines": [
-        "MassFlow\tEfficiency\tPressureRatio\n",
-        "2.3 [kg/s]\t0.84\t1.5\n"
+        "IsEff2\tMassOut\tPressRatio\n",
+        "0.84\t0.86 [kg/s]\t4.7\n"
       ],
       "pressure": 6000
     }
@@ -298,152 +298,160 @@
   "optimization": {
     "expected": {
       "normalized_metrics": {
-        "efficiency": 0.561971830986,
-        "flow": 0.397700290798,
-        "pressure_ratio": 0.438209138301
+        "IsEff2": 0.86,
+        "MassOut": 0.42,
+        "PressRatio": 0.5875
       },
-      "reward": 48.341813691058,
+      "reward": 76.666666666667,
       "round_trip": [
-        43.0,
-        -26.0,
-        0.21,
-        12.0,
-        0.5,
-        0.015,
-        -0.015,
-        55.0,
-        43.0,
-        0.13,
-        10.0,
-        0.62,
-        -0.015,
-        0.0,
-        80.0,
-        50.0,
-        0.17,
-        7.0,
-        0.4,
-        0.0,
-        0.015
+        -43.305170519007,
+        -56.120985574307,
+        -0.05449897028,
+        1.213800041747,
+        0.309202117993,
+        0.332038093587,
+        0.73467070166,
+        -2.201547565967,
+        -0.81377129526,
+        0.180897016833,
+        0.323475179507,
+        -65.06682037266,
+        -53.97904279168,
+        -0.132819084373,
+        0.622599845773,
+        0.48328888032,
+        0.14584893864,
+        0.408431134753,
+        0.13717298516,
+        -0.859068019093,
+        5.3052267974,
+        -0.01471000162
       ],
       "search": {
         "ga": {
-          "best_objective": 1.892748680856,
-          "best_params_sha256": "36b7edb0320554fd4e1e9c848af6b265eaed02ffb45079a92a786c8137058d6f",
-          "evaluation_count": 18,
+          "best_objective": 1.938639372397,
+          "best_params_sha256": "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
+          "evaluation_count": 24,
           "history_best_params_sha256": [
-            "db3d3f2628ecf07c645efd2f783ea0b437b3d6fe606f2863f014415501c1c5d2",
-            "36b7edb0320554fd4e1e9c848af6b265eaed02ffb45079a92a786c8137058d6f",
-            "36b7edb0320554fd4e1e9c848af6b265eaed02ffb45079a92a786c8137058d6f"
+            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
+            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
+            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
+            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb"
           ],
           "history_best_rewards": [
-            -2.232681536423,
-            -1.892748680856,
-            -1.892748680856
+            -1.938639372397,
+            -1.938639372397,
+            -1.938639372397,
+            -1.938639372397
           ],
-          "returned_reward": -1.892748680856
+          "returned_reward": -1.938639372397
         },
         "pso": {
-          "best_objective": 2.090075917746,
-          "best_params_sha256": "f78a44db0becd965f29fa060a87019c145f05ae36292287a98c69ece3046361c",
-          "evaluation_count": 18,
+          "best_objective": 1.565624721433,
+          "best_params_sha256": "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a",
+          "evaluation_count": 24,
           "history_best_params_sha256": [
-            "e96bd0daf8b169e5134a359446f70608472940b4b88d9bf0152a55a11f24f74f",
-            "e96bd0daf8b169e5134a359446f70608472940b4b88d9bf0152a55a11f24f74f",
-            "f78a44db0becd965f29fa060a87019c145f05ae36292287a98c69ece3046361c"
+            "87378b701b27d895022c66175527754dbcd6f460e8845790b9ee73d3f528a56c",
+            "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a",
+            "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a",
+            "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a"
           ],
           "history_best_rewards": [
-            -2.305385594408,
-            -2.305385594408,
-            -2.090075917746
+            -2.127423383391,
+            -1.565624721433,
+            -1.565624721433,
+            -1.565624721433
           ],
-          "returned_reward": -2.090075917746
+          "returned_reward": -1.565624721433
         }
       },
       "unit_parameters": [
-        0.0,
-        0.5,
-        1.0,
-        0.0,
-        0.5,
-        1.0,
-        0.0,
-        0.5,
-        1.0,
-        0.0,
-        0.5,
-        1.0,
-        0.0,
-        0.5,
-        1.0,
-        0.0,
-        0.5,
-        1.0,
-        0.0,
-        0.5,
-        1.0
+        0.49992520642,
+        0.499797593312,
+        0.500050461319,
+        0.499962601297,
+        0.499748125127,
+        0.499770800175,
+        0.499926096233,
+        0.499930187144,
+        0.500035590625,
+        0.499962199891,
+        0.499792705461,
+        0.500115557784,
+        0.499979525749,
+        0.50015378289,
+        0.499722388841,
+        0.500219358218,
+        0.499915156315,
+        0.500018131,
+        0.500035384573,
+        0.499834055113,
+        0.499987767806,
+        0.500077093065
       ]
     },
     "input": {
       "actual_parameters": [
-        43,
-        -26.0,
-        0.21,
-        12,
-        0.5,
-        0.015,
-        -0.015,
-        55.0,
-        43,
-        0.13,
-        10.0,
-        0.62,
-        -0.015,
-        0.0,
-        80,
-        50,
-        0.17,
-        7,
-        0.4,
-        0.0,
-        0.015
+        -43.305170519006666,
+        -56.120985574306665,
+        -0.05449897028,
+        1.2138000417466668,
+        0.30920211799333336,
+        0.33203809358666664,
+        0.73467070166,
+        -2.201547565966667,
+        -0.81377129526,
+        0.1808970168333333,
+        0.32347517950666665,
+        -65.06682037266,
+        -53.97904279168001,
+        -0.13281908437333334,
+        0.6225998457733333,
+        0.48328888032,
+        0.14584893864,
+        0.4084311347533333,
+        0.13717298516,
+        -0.8590680190933332,
+        5.3052267974000005,
+        -0.01471000162
       ],
       "constraints": [
         {
-          "metric": "pressure_ratio",
+          "metric": "PressRatio",
           "type": "range",
-          "value": 1.52,
-          "value2": 1.6,
+          "value": 4.5,
+          "value2": 4.9,
           "weight": 1.5
         },
         {
-          "metric": "flow",
+          "metric": "MassOut",
           "type": "min",
-          "value": 13.5,
+          "value": 0.8,
           "weight": 1.0
         }
       ],
       "objectives": [
         {
-          "metric": "efficiency",
+          "metric": "IsEff2",
           "type": "maximize",
           "weight": 2.0
         },
         {
-          "metric": "flow",
+          "metric": "MassOut",
           "type": "minimize",
           "weight": 1.0
         }
       ],
       "performance": {
-        "efficiency": 0.86,
-        "flow": 14.0,
-        "pressure_ratio": 1.5
+        "IsEff2": 0.86,
+        "MassOut": 0.84,
+        "PressRatio": 4.7
       },
       "search": {
         "ga_seed": 17,
         "generations": 3,
         "initial_unit": [
+          0.9,
           0.9,
           0.9,
           0.9,
@@ -489,7 +497,8 @@
           0.78,
           0.82,
           0.86,
-          0.9
+          0.9,
+          0.94
         ]
       }
     }
@@ -498,33 +507,33 @@
     "expected": {
       "parsed": [
         0.14,
-        0.2,
+        0.15,
         4,
         true
       ],
       "swept_column": [
         0.14,
-        0.167,
-        0.18,
-        0.2
+        0.1433,
+        0.1458,
+        0.15
       ],
       "swept_index": 16,
       "values": [
         0.14,
-        0.167,
-        0.18,
-        0.2
+        0.1433,
+        0.1458,
+        0.15
       ],
       "variant_count": 4,
-      "variant_dimension": 21,
-      "variants_sha256": "7be4a97261659aceb3af29f71ce8ca84e9712234d1cccf0f8c2dc0ce5d9f3211"
+      "variant_dimension": 22,
+      "variants_sha256": "2e765d2e19444fd3adea85b038b1d1ea606249a55e3eb7ee5eeaa550af029dfe"
     },
     "input": {
-      "base_value": 0.167,
-      "parameter": "tip_Chord",
-      "parameter_max": 0.21,
-      "parameter_min": 0.13,
-      "text": "from 0.14 to 0.20, 4 points"
+      "base_value": 0.14584893864,
+      "parameter": "span=1.thickness.rcir_LE",
+      "parameter_max": 0.15313628,
+      "parameter_min": 0.13856407,
+      "text": "from 0.14 to 0.15, 4 points"
     }
   },
   "structural": {
@@ -558,8 +567,8 @@
         ]
       },
       "paths": {
-        "default_rotation_speed_rad_s": 2312.212193042088,
-        "default_rotation_speed_rpm": 22080,
+        "default_rotation_speed_rad_s": 6387.905062299246,
+        "default_rotation_speed_rpm": 61000,
         "scheme_dir": "structural_results/task_20260711_120000/scheme3",
         "task_dir": "structural_results/task_20260711_120000"
       }
@@ -639,8 +648,9 @@
         }
       },
       "performance_data": {
-        "Efficiency": "0.83",
-        "MassFlow": "15.2"
+        "IsEff2": "0.83",
+        "MassOut": "0.856",
+        "PressRatio": "4.7"
       },
       "scalar_variables": [
         "Mach Number",
@@ -671,8 +681,8 @@
         ]
       },
       "performance_lines": [
-        "MassFlow Efficiency",
-        "15.2[kg/s] 0.83[-]"
+        "IsEff2 MassOut PressRatio",
+        "0.83[-] 0.856[kg/s] 4.7[-]"
       ]
     }
   }

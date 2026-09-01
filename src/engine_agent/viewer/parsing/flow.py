@@ -1,8 +1,10 @@
 """Flow-field file parsing and mesh construction."""
 
 import glob
+import json
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List, Mapping, Optional, Tuple
 
 import numpy as np
@@ -11,11 +13,22 @@ import pyvista as pv
 from engine_agent.engineering.compressor.cfd.performance import (
     read_cfd_performance_tsv,
 )
+from engine_agent.engineering.compressor.geometry.assembly import (
+    read_centrifugal_row_periodicities,
+)
 
 MAX_DATA_FILES = 64
 MAX_DATA_FILE_BYTES = 256 * 1024 * 1024
 MAX_MESH_POINTS = 2_000_000
 MAX_MESH_FACES = 2_000_000
+CFD_DOMAIN_ORDER = ("impeller", "diff_rad", "diff_ax")
+CFD_DOMAIN_IDS = {name: index for index, name in enumerate(CFD_DOMAIN_ORDER)}
+DOMAIN_ID_SCALAR = "__engine_agent_domain_id"
+_GEOMTURBO_ROW_TO_DOMAIN = {
+    "impeller": "impeller",
+    "diffuser_radial": "diff_rad",
+    "diffuser_axial": "diff_ax",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,18 +80,15 @@ class FlowParsingMixin:
                 perf_path,
                 require_complete=False,
             )
-            display_names = {
-                "flow_rate": "MassFlow",
-                "efficiency": "Efficiency",
-                "pressure_ratio": "PressureRatio",
-            }
             self.performance_data.update(
-                {display_names[metric]: str(value) for metric, value in parsed.items()}
+                {metric: str(value) for metric, value in parsed.items()}
             )
         except Exception as e:
             print(f"[Error] 解析 performance.txt 失败: {e}")
 
-    def parse_file(self, file_path: str) -> Tuple[Optional[pv.PolyData], List[str]]:
+    def _parse_single_block_file(
+        self, file_path: str
+    ) -> Tuple[Optional[pv.PolyData], List[str]]:
         if os.path.getsize(file_path) > self.parser_limits.max_data_file_bytes:
             raise ValueError(f"流场文件超过大小上限: {os.path.basename(file_path)}")
         with open(file_path, "r", encoding="utf-8") as f:
@@ -128,6 +138,204 @@ class FlowParsingMixin:
             mesh[var] = df[var].values
         return mesh, vars_found
 
+    @staticmethod
+    def _domain_name_for_block(
+        lines: list[str], data_start: int, block_number: int
+    ) -> str:
+        name_markers = [
+            index for index in range(data_start) if lines[index] == "[Name]"
+        ]
+        if not name_markers:
+            return f"domain_{block_number}"
+        marker = name_markers[-1]
+        label = next(
+            (
+                lines[index]
+                for index in range(marker + 1, data_start)
+                if lines[index] and not lines[index].startswith("[")
+            ),
+            "",
+        )
+        candidate = label.split()[-1].casefold() if label else ""
+        aliases = {
+            "diffuser_radial": "diff_rad",
+            "diffuser_axial": "diff_ax",
+        }
+        return aliases.get(candidate, candidate) or f"domain_{block_number}"
+
+    @staticmethod
+    def _validated_domain_periodicities(raw: object) -> dict[str, int]:
+        if not isinstance(raw, Mapping):
+            return {}
+        result: dict[str, int] = {}
+        for domain in CFD_DOMAIN_ORDER:
+            value = raw.get(domain)
+            if value is None:
+                continue
+            if isinstance(value, bool):
+                raise ValueError(f"Invalid CFD periodicity for {domain}")
+            periodicity = int(value)
+            if not 1 <= periodicity <= 512:
+                raise ValueError(f"Invalid CFD periodicity for {domain}: {periodicity}")
+            result[domain] = periodicity
+        return result
+
+    def _load_domain_periodicities(self) -> dict[str, int]:
+        folder = Path(self.folder_path)
+        manifest_path = folder / "presentation.json"
+        if manifest_path.is_file() and manifest_path.stat().st_size <= 256 * 1024:
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                raise ValueError("CFD presentation manifest is invalid") from exc
+            periodicities = self._validated_domain_periodicities(
+                manifest.get("domain_periodicities") if isinstance(manifest, Mapping) else None
+            )
+            if periodicities:
+                return periodicities
+
+        mesh_directory = folder.parent / "mesh"
+        for geomturbo_path in sorted(mesh_directory.glob("*.geomTurbo")):
+            row_periodicities = read_centrifugal_row_periodicities(geomturbo_path)
+            periodicities = self._validated_domain_periodicities(
+                {
+                    domain: row_periodicities[row]
+                    for row, domain in _GEOMTURBO_ROW_TO_DOMAIN.items()
+                    if row in row_periodicities
+                }
+            )
+            if periodicities:
+                return periodicities
+        return {}
+
+    def _parse_file_with_domains(
+        self, file_path: str
+    ) -> tuple[Optional[pv.PolyData], List[str], dict[str, pv.PolyData]]:
+        """Parse one span file while retaining each centrifugal domain mesh."""
+
+        if os.path.getsize(file_path) > self.parser_limits.max_data_file_bytes:
+            raise ValueError(
+                f"Flow file exceeds size limit: {os.path.basename(file_path)}"
+            )
+        with open(file_path, "r", encoding="utf-8") as handle:
+            lines = [line.strip() for line in handle]
+        data_starts = [index for index, line in enumerate(lines) if line == "[Data]"]
+        if not data_starts:
+            return None, [], {}
+
+        header: list[str] | None = None
+        values: list[list[float]] = []
+        faces: list[int] = []
+        domain_ids: list[int] = []
+        domain_meshes: dict[str, pv.PolyData] = {}
+        face_count = 0
+        point_offset = 0
+        for block_number, data_start in enumerate(data_starts, start=1):
+            try:
+                faces_start = lines.index("[Faces]", data_start + 1)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Flow block {block_number} is missing [Faces]"
+                ) from exc
+            next_name = next(
+                (
+                    index
+                    for index in range(faces_start + 1, len(lines))
+                    if lines[index] == "[Name]"
+                ),
+                len(lines),
+            )
+            data_lines = [
+                line for line in lines[data_start + 1 : faces_start] if line
+            ]
+            if len(data_lines) < 2:
+                return None, [], {}
+            block_header = [
+                item.strip() for item in data_lines[0].split(",") if item.strip()
+            ]
+            if len(block_header) < 4:
+                return None, [], {}
+            if header is None:
+                header = block_header
+            elif block_header != header:
+                raise ValueError("Flow-domain blocks have inconsistent headers")
+
+            block_values = [
+                list(
+                    map(
+                        float,
+                        [part.strip() for part in line.split(",") if part.strip()],
+                    )
+                )
+                for line in data_lines[1:]
+                if line
+            ]
+            if not block_values or any(
+                len(row) != len(block_header) for row in block_values
+            ):
+                return None, [], {}
+            if len(values) + len(block_values) > self.parser_limits.max_mesh_points:
+                raise ValueError(
+                    f"Flow point count exceeds {self.parser_limits.max_mesh_points}"
+                )
+
+            face_lines = [
+                line
+                for line in lines[faces_start + 1 : next_name]
+                if line and not line.startswith("[")
+            ]
+            if face_count + len(face_lines) > self.parser_limits.max_mesh_faces:
+                raise ValueError(
+                    f"Flow face count exceeds {self.parser_limits.max_mesh_faces}"
+                )
+            block_faces: list[int] = []
+            for line in face_lines:
+                indices = [int(index) for index in line.split(",") if index.strip()]
+                if len(indices) < 3:
+                    raise ValueError("Flow faces require at least three nodes")
+                if min(indices) < 0 or max(indices) >= len(block_values):
+                    raise ValueError("Flow face contains an out-of-range node index")
+                block_faces.extend([len(indices), *indices])
+                faces.extend(
+                    [len(indices), *(index + point_offset for index in indices)]
+                )
+            domain_name = self._domain_name_for_block(lines, data_start, block_number)
+            if domain_name in domain_meshes:
+                raise ValueError(f"Flow file contains duplicate domain block: {domain_name}")
+            block_frame = pd.DataFrame(block_values, columns=block_header)
+            block_mesh = pv.PolyData(
+                block_frame.iloc[:, :3].values,
+                np.asarray(block_faces, dtype=np.int64),
+            )
+            block_variables = [column for column in block_frame.columns[3:]]
+            for variable in block_variables:
+                block_mesh[variable] = block_frame[variable].values
+            domain_meshes[domain_name] = block_mesh
+            domain_id = CFD_DOMAIN_IDS.get(domain_name, len(CFD_DOMAIN_IDS) + block_number)
+            domain_ids.extend([domain_id] * len(block_values))
+            face_count += len(face_lines)
+            values.extend(block_values)
+            point_offset += len(block_values)
+
+        if header is None:
+            return None, [], {}
+        frame = pd.DataFrame(values, columns=header)
+        coordinates = frame.iloc[:, :3].values
+        if not np.isfinite(coordinates).all():
+            raise ValueError("Flow coordinates contain NaN or infinite values")
+        mesh = pv.PolyData(coordinates, np.asarray(faces, dtype=np.int64))
+        variables = [column for column in frame.columns[3:]]
+        for variable in variables:
+            mesh[variable] = frame[variable].values
+        mesh[DOMAIN_ID_SCALAR] = np.asarray(domain_ids, dtype=np.int16)
+        return mesh, variables, domain_meshes
+
+    def parse_file(self, file_path: str) -> Tuple[Optional[pv.PolyData], List[str]]:
+        """Parse one span file, combining all blocks for analysis compatibility."""
+
+        mesh, variables, _ = self._parse_file_with_domains(file_path)
+        return mesh, variables
+
     def load_data(self) -> None:
         self.parse_performance_file()
         print(f"[Info] Loading data from: {self.folder_path} ...")
@@ -152,10 +360,16 @@ class FlowParsingMixin:
             seen_keys.add(display_name)
 
             try:
-                mesh, vars_list = self.parse_file(fp)
+                mesh, vars_list, domain_meshes = self._parse_file_with_domains(fp)
                 if mesh:
                     temp_data.append(
-                        {"key": display_name, "sort_val": sort_key, "mesh": mesh, "vars": vars_list}
+                        {
+                            "key": display_name,
+                            "sort_val": sort_key,
+                            "mesh": mesh,
+                            "vars": vars_list,
+                            "domain_meshes": domain_meshes,
+                        }
                     )
             except Exception as exc:
                 print(f"[Warning] 跳过无法解析的流场文件 {fname}: {exc}")
@@ -163,6 +377,8 @@ class FlowParsingMixin:
         temp_data.sort(key=lambda x: (isinstance(x["sort_val"], str), x["sort_val"]))
         self.height_keys = [d["key"] for d in temp_data]
         self.meshes = {d["key"]: d["mesh"] for d in temp_data}
+        self.domain_meshes = {d["key"]: d["domain_meshes"] for d in temp_data}
+        self.domain_periodicities = self._load_domain_periodicities()
 
         if temp_data:
             # 仅公开所有切片共同拥有的变量，避免切换切片时 add_mesh 失败。
@@ -236,7 +452,10 @@ class FlowParsingMixin:
 
 
 __all__ = [
+    "CFD_DOMAIN_IDS",
+    "CFD_DOMAIN_ORDER",
     "DEFAULT_FLOW_PARSER_LIMITS",
+    "DOMAIN_ID_SCALAR",
     "FlowParserLimits",
     "FlowParsingMixin",
     "MAX_DATA_FILES",

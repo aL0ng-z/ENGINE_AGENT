@@ -12,7 +12,7 @@ from engine_agent.tooling.contracts import ExecutionCancelled
 from ..context import current_compressor_runtime, current_engineering_context
 from ..paths import current_cfd_paths as CFDPaths
 from ..paths import current_versioned_paths as VersionedPaths
-from .adapter import CfxRunner
+from .adapter import CfxRunner, cfx_solve_error_detail
 from .atomic_solve import _clear_stale_solver_outputs
 from .atomic_stop import start_cfx5_stop
 from .control import stop_request_started_at
@@ -253,6 +253,38 @@ def _run_cfd_solve(
 
         result["out_path"] = out_file
         result["res_path"] = res_file
+
+        private_ccl = Path(def_path).with_suffix(".ccl")
+        initial_file = Path(runtime.paths.cfx_seed_dir) / "initial.res"
+        result["ccl_path"] = str(private_ccl)
+        result["initial_file"] = str(initial_file)
+
+        if runtime.settings.cfd_dry_run:
+            if not Path(def_path).is_file():
+                result["message"] = f"CFD dry-run definition file does not exist: {def_path}"
+                return result
+            if not private_ccl.is_file():
+                result["message"] = f"CFD dry-run CCL file does not exist: {private_ccl}"
+                return result
+            if not initial_file.is_file():
+                result["message"] = f"CFD dry-run initial field does not exist: {initial_file}"
+                return result
+            Path(out_file).write_text(
+                "ENGINE_AGENT_CENTRIFUGAL_CFD_DRY_RUN\n"
+                f"-ccl {private_ccl}\n-initial-file {initial_file}\n",
+                encoding="utf-8",
+            )
+            Path(res_file).write_text(
+                "ENGINE_AGENT_CENTRIFUGAL_CFD_DRY_RUN\n", encoding="utf-8"
+            )
+            result.update(
+                status="success",
+                message="离心压气机 CFX dry-run 完成",
+                usable=True,
+                termination_reason="dry_run",
+                result_file_valid=True,
+            )
+            return result
 
         if platform.system() == "Windows":
             if not os.path.isfile(def_path):
@@ -547,7 +579,8 @@ def _run_cfd_solve(
                     partitions=partition,
                     output_directory=solve_dir,
                     fullname=def_basename,
-                    ccl_file=None,
+                    ccl_file=private_ccl,
+                    initial_file=initial_file,
                     expected_outputs=[res_file],
                     capture_output=False,
                 )
@@ -745,8 +778,15 @@ def _run_cfd_solve(
                         "CFD solver exited normally but did not create result file: " f"{res_file}"
                     )
                 else:
+                    solver_detail = cfx_solve_error_detail(out_file)
+                    if solver_detail and solve_command_result.returncode is not None:
+                        solver_detail = (
+                            f"{solver_detail} "
+                            f"(cfx5solve exit code {solve_command_result.returncode})"
+                        )
                     detail = (
                         solve_command_result.launch_error
+                        or solver_detail
                         or solve_command_result.stderr.strip()
                         or f"exit code {solve_command_result.returncode}"
                     )

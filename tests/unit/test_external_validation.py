@@ -63,9 +63,9 @@ def _sha256(content: bytes) -> str:
 
 def _configured_project(tmp_path: Path) -> tuple[Settings, dict[str, str], dict[str, Path]]:
     paths = {
-        "model": _write(tmp_path / "assets/models/best_model_in_testdataset.pth", b"model-v1"),
+        "model": _write(tmp_path / "assets/models/best_model_in_validation.pth", b"model-v1"),
         "geometry": _write(
-            tmp_path / "assets/geometry/Aerofoil_Con20190510.exe",
+            tmp_path / "assets/geometry/blade3d_cen.exe",
             b"geometry-v1",
             executable=True,
         ),
@@ -84,7 +84,7 @@ def _configured_project(tmp_path: Path) -> tuple[Settings, dict[str, str], dict[
             b"structural-v1",
             executable=True,
         ),
-        "cfx_seed": _write(tmp_path / "assets/cfx/0_4000.def", b"seed-v1"),
+        "cfx_seed": _write(tmp_path / "assets/cfx/WP100_Comp_170W.trb", b"seed-v1"),
         "numeca": _write(tmp_path / "bin/numeca.exe", b"numeca-v1", executable=True),
         "cfx_pre": _write(tmp_path / "bin/cfx-pre.exe", b"pre-v1", executable=True),
         "cfx_solve": _write(tmp_path / "bin/cfx-solve.exe", b"solve-v1", executable=True),
@@ -92,30 +92,42 @@ def _configured_project(tmp_path: Path) -> tuple[Settings, dict[str, str], dict[
         "cfx_stop": _write(tmp_path / "bin/cfx-stop.exe", b"stop-v1", executable=True),
     }
     for name in (
-        "label_5200.npy",
-        "parameter_geometry_5200.npy",
-        "pre_guide_15200.pth",
-        "prior_parameters_guide_15200.pth",
+        "best_hyperparameters.json",
+        "design_parameters_results_delivery.csv",
+        "fm_cfg.pth",
+        "model_input_parameter_ranges.csv",
     ):
         _write(tmp_path / "assets/models" / name, f"model:{name}".encode())
     for name in (
-        "1.cgns",
-        "1.5.cgns",
-        "1.5.geom",
-        "1.5.igg",
-        "1.5.geomTurbo",
-        "1.5.trb",
-        "1.5.bcs",
-        "1.5.config",
-        "1.5.qualityReport",
-        "1.5.x_t",
-        "1.5.info",
-        "1.5_pre.txt",
-        "liansuan1.ccl",
+        "WP100_Comp_base.def",
+        "initial.res",
+        "centrifugal_template.ccl",
+        "performance.cse",
+        "whole_flowpath_multispan.cse",
     ):
         _write(tmp_path / "assets/cfx" / name, f"seed:{name}".encode())
-    _write(tmp_path / "assets/geometry/Rotor-BH13.TXT", b"geometry-template")
-    for name in ("Bladename.dat", "MeshPar.dat", "strBC.dat", "strmat.dat"):
+    for name in (
+        "design_para2d_span.json",
+        "design3d_input.json",
+        "filtered_hub_casing.json",
+        "flowpath_geom.json",
+        "project_id.json",
+        "row_basic.json",
+        "WP100_comp.geomTurbo",
+        "WP100_impeller_template.geomTurbo",
+        "matlab_runtime/installer/MyAppInstaller_mcr.exe",
+    ):
+        _write(tmp_path / "assets/geometry" / name, f"geometry:{name}".encode())
+    for name in (
+        "Bladename.dat",
+        "libiomp5md.dll",
+        "MeshPar.dat",
+        "strBC.dat",
+        "strmat.dat",
+        "TBc.dat",
+        "Tmat.dat",
+        "WP100_comp.geomTurbo",
+    ):
         _write(tmp_path / "assets/structural" / name, f"structural:{name}".encode())
     environ = {
         "ENGINE_AGENT_ASSET_DIR": str(tmp_path / "assets"),
@@ -169,7 +181,7 @@ def _run_inputs(
         "metrics": [],
     }
     if acceptance_mode == "full-chain":
-        golden_document["design_dimension"] = 21
+        golden_document["design_dimension"] = 22
     golden = _write(
         tmp_path / "acceptance/golden.json",
         json.dumps(golden_document).encode(),
@@ -230,13 +242,13 @@ def test_inspect_is_deterministic_and_hashes_all_external_inputs(tmp_path: Path)
     model_records = {item["path"]: item for item in model_inventory["files"]}
     assert model_inventory["complete"] is True
     assert len(model_inventory["required_files"]) == 5
-    assert model_records["best_model_in_testdataset.pth"] == {
-        "path": "best_model_in_testdataset.pth",
+    assert model_records["best_model_in_validation.pth"] == {
+        "path": "best_model_in_validation.pth",
         "size": len(b"model-v1"),
         "sha256": _sha256(b"model-v1"),
     }
     assert first["assets"]["cfx_seed"]["complete"] is True
-    assert len(first["assets"]["cfx_seed"]["required_files"]) == 14
+    assert len(first["assets"]["cfx_seed"]["required_files"]) == 6
     assert first["assets"]["cfx_seed"]["files"][0]["sha256"] == _sha256(b"seed-v1")
     assert first["executables"]["geometry"]["sha256"] == _sha256(b"geometry-v1")
     assert first["executables"]["numeca"]["sha256"] == _sha256(b"numeca-v1")
@@ -641,25 +653,33 @@ def test_inspect_requires_complete_default_assets_or_explicit_complete_sets(
     tmp_path: Path,
 ) -> None:
     settings, environ, _ = _configured_project(tmp_path)
-    (tmp_path / "assets/models/label_5200.npy").unlink()
-    (tmp_path / "assets/cfx/1.5.info").unlink()
+    (tmp_path / "assets/models/fm_cfg.pth").unlink()
+    (tmp_path / "assets/cfx/initial.res").unlink()
 
     incomplete = build_inspection(settings=settings, environ=environ)
 
     assert incomplete["ready"]["models"] is False
-    assert incomplete["assets"]["models"]["missing_required_files"] == ["label_5200.npy"]
+    assert incomplete["assets"]["models"]["missing_required_files"] == ["fm_cfg.pth"]
     assert incomplete["ready"]["cfx_seed"] is False
-    assert incomplete["assets"]["cfx_seed"]["missing_required_files"] == ["1.5.info"]
+    assert incomplete["assets"]["cfx_seed"]["missing_required_files"] == ["initial.res"]
 
     explicit = dict(environ)
-    explicit["ENGINE_AGENT_REQUIRED_MODEL_ASSETS"] = json.dumps(["best_model_in_testdataset.pth"])
-    explicit["ENGINE_AGENT_REQUIRED_CFX_SEED_ASSETS"] = json.dumps(["0_4000.def"])
+    explicit["ENGINE_AGENT_REQUIRED_MODEL_ASSETS"] = json.dumps(
+        ["best_model_in_validation.pth"]
+    )
+    explicit["ENGINE_AGENT_REQUIRED_CFX_SEED_ASSETS"] = json.dumps(
+        ["WP100_Comp_170W.trb"]
+    )
     configured = build_inspection(settings=settings, environ=explicit)
 
     assert configured["ready"]["models"] is True
     assert configured["ready"]["cfx_seed"] is True
-    assert configured["assets"]["models"]["required_files"] == ["best_model_in_testdataset.pth"]
-    assert configured["assets"]["cfx_seed"]["required_files"] == ["0_4000.def"]
+    assert configured["assets"]["models"]["required_files"] == [
+        "best_model_in_validation.pth"
+    ]
+    assert configured["assets"]["cfx_seed"]["required_files"] == [
+        "WP100_Comp_170W.trb"
+    ]
 
 
 def test_invalid_explicit_asset_set_is_refused(tmp_path: Path) -> None:
@@ -1080,7 +1100,7 @@ def test_full_chain_case_locks_parameter_order_and_domain_bounds(tmp_path: Path)
     assert runner.specs == []
 
 
-def test_full_chain_mode_requires_all_tools_and_records_21d_evidence(tmp_path: Path) -> None:
+def test_full_chain_mode_requires_all_tools_and_records_22d_evidence(tmp_path: Path) -> None:
     settings, environ, paths = _configured_project(tmp_path)
     request, _ = _run_inputs(
         tmp_path,
@@ -1154,8 +1174,8 @@ def test_full_chain_mode_requires_all_tools_and_records_21d_evidence(tmp_path: P
         {
             "command": 8,
             "path": "results/engineering.json",
-            "json_path": ["engineering", "efficiency"],
-            "expected": 0.86,
+            "json_path": ["engineering", "IsEff2"],
+            "expected": 0.76,
             "absolute_tolerance": 0.001,
             "relative_tolerance": 0.0,
         }
@@ -1165,7 +1185,7 @@ def test_full_chain_mode_requires_all_tools_and_records_21d_evidence(tmp_path: P
     def succeed(spec: CommandSpec) -> CommandResult:
         index = int(spec.argv[-1])
         content = (
-            json.dumps({"engineering": {"efficiency": 0.86}}).encode()
+            json.dumps({"engineering": {"IsEff2": 0.76}}).encode()
             if index == 7
             else f"full-{index}".encode()
         )
@@ -1182,7 +1202,7 @@ def test_full_chain_mode_requires_all_tools_and_records_21d_evidence(tmp_path: P
 
     assert evidence["status"] == "success"
     assert evidence["acceptance_mode"] == "full-chain"
-    assert evidence["acceptance_contract"]["design_dimension"] == 21
+    assert evidence["acceptance_contract"]["design_dimension"] == 22
     assert len(evidence["commands"]) == len(executables)
     assert len(evidence["golden_validation"]["comparisons"]) == 8
     assert [Path(spec.argv[0]) for spec in runner.specs] == executables

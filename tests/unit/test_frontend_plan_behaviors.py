@@ -290,6 +290,107 @@ process.stdout.write('ok');
     assert _run_node(script, source) == "ok"
 
 
+def test_task_results_reveal_semantic_blocks_and_preserve_queue_order():
+    source = WEB_ROOT / "static" / "js" / "app" / "progress.js"
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+class Element {
+  constructor(tag = 'div') {
+    this.tagName = tag;
+    this.children = [];
+    this.dataset = {};
+    this.style = {};
+    this.className = '';
+    this.textContent = '';
+    this.innerHTML = '';
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
+    this.classList = {
+      values: new Set(),
+      add: (...items) => items.forEach(item => this.classList.values.add(item)),
+      remove: (...items) => items.forEach(item => this.classList.values.delete(item))
+    };
+  }
+  append(...items) { this.children.push(...items); }
+  appendChild(item) { this.children.push(item); return item; }
+  addEventListener() {}
+  querySelector(selector) {
+    if (selector === '.message-content') {
+      return this.children.find(child => String(child.className).includes('message-content')) || null;
+    }
+    return null;
+  }
+}
+const chat = new Element('div');
+const context = vm.createContext({
+  sessionId: 'session-progressive-result',
+  activeProgressTurnId: 'turn-1',
+  chatContainer: chat,
+  sendButton: {addEventListener: () => {}},
+  userInput: {addEventListener: () => {}},
+  document: {
+    createElement: tag => new Element(tag),
+    getElementById: () => null,
+    querySelectorAll: () => []
+  },
+  renderMarkdownSafe: value => `SAFE:${String(value)}`,
+  I18N: {currentLang: 'zh'},
+  console: {log: () => {}, error: () => {}, warn: () => {}},
+  setTimeout,
+  clearTimeout,
+  URL,
+  URLSearchParams
+});
+vm.runInContext(source, context);
+vm.runInContext(`
+const resultMarkdown = [
+  '**总体 · 设计任务** (1/4) 完成',
+  '',
+  '目标：推力 425.982 N。',
+  '',
+  '| 方案 | 推力 | 排名 |',
+  '| --- | ---: | ---: |',
+  '| 1 | 425.1 | 2 |',
+  '| 2 | 425.9 | 1 |',
+  '| 3 | 426.2 | 3 |',
+  '| 4 | 424.8 | 4 |',
+  '| 5 | 424.2 | 5 |',
+  '| 6 | 423.9 | 6 |',
+  '',
+  '**最优方案：方案 2**'
+].join('\\n');
+const frames = buildTaskResultRevealFrames(resultMarkdown);
+if (frames.length !== 5) throw new Error('semantic frame count is incorrect: ' + frames.length);
+if (frames[2].includes('| 5 |') || !frames[3].includes('| 6 |')) {
+  throw new Error('table rows were not revealed in stable batches');
+}
+for (let index = 1; index < frames.length; index += 1) {
+  if (!frames[index].startsWith(frames[index - 1])) {
+    throw new Error('reveal frames do not grow monotonically');
+  }
+}
+enqueueTaskResultReveal(resultMarkdown, {turnId: 'turn-1'});
+enqueueTaskResultReveal('**压气机 · 设计任务**\\n\\n三个方案已完成。', {turnId: 'turn-1'});
+if (chatContainer.children.length !== 1) throw new Error('queued result rendered before the active result');
+flushTaskResultReveals();
+if (chatContainer.children.length !== 2) throw new Error('flush did not preserve both result cards');
+if (chatContainer.children[0].children[0].innerHTML !== 'SAFE:' + frames[frames.length - 1]) {
+  throw new Error('first result did not finish in place');
+}
+if (!chatContainer.children[1].children[0].innerHTML.includes('三个方案已完成')) {
+  throw new Error('second result did not stay behind the first result');
+}
+if (chatContainer.children.some(item => item.classList.values.has('task-result-revealing'))) {
+  throw new Error('flush left a result in revealing state');
+}
+`, context);
+process.stdout.write('ok');
+"""
+    assert _run_node(script, source) == "ok"
+
+
 def test_stale_sse_events_cannot_update_the_next_session():
     source = WEB_ROOT / "static" / "js" / "app" / "progress.js"
     script = r"""

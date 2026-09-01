@@ -400,7 +400,7 @@ def _pre_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--start-id", type=int, required=True)
     parser.add_argument("--end-id", type=int, required=True)
     parser.add_argument("--batch-size", type=int, default=1)
-    parser.add_argument("--outlet-pressure", type=float, default=6000.0)
+    parser.add_argument("--outlet-pressure", type=float, default=1.8010919)
     parser.add_argument(
         "--template-file",
         type=Path,
@@ -517,7 +517,7 @@ def post_main(argv: Sequence[str] | None = None) -> int:
         default=settings.cfx_post_executable,
         required=not bool(settings.cfx_post_executable),
     )
-    parser.add_argument("--turbo-domain", default="R0")
+    parser.add_argument("--turbo-domain", default="complete-centrifugal")
     parser.add_argument("--span", type=float, action="append", dest="spans")
     arguments = parser.parse_args(argv)
     run_cfx_post_export(

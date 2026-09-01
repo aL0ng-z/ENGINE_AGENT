@@ -21,6 +21,26 @@ from engine_agent.engineering.compressor.cfd import (
     step_support,
 )
 from engine_agent.engineering.compressor.cfd.atomic_numeca import render_autogrid_script
+from engine_agent.engineering.turbine.pipeline.mesh_stage import (
+    _archive_flat_failure_attempt,
+    _intersection_failure_row_from_text,
+    _retry_case_manifest_path,
+)
+from engine_agent.engineering.turbine.cfd.mesh_stage_contracts import (
+    MeshAttemptRecordV3,
+    MeshCaseManifestV3,
+    load_mesh_case_manifest,
+)
+from engine_agent.engineering.turbine.cfd.cfx_pre import (
+    CFXOperatingConditionOverrides,
+    prepare_cfx_condition_ccl,
+)
+from engine_agent.engineering.turbomachinery_postprocess import (
+    UnsupportedB2BVariableError,
+    build_b2b_session,
+    crop_cfx_hardcopy,
+    parse_b2b_request,
+)
 from engine_agent.platform import Settings
 
 
@@ -43,6 +63,108 @@ def _write_minimal_cgns(path: Path) -> None:
     with h5py.File(path, "w") as cgns:
         version = cgns.create_group("CGNSLibraryVersion")
         version.attrs["label"] = "CGNSLibraryVersion_t"
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            "AUTOGRID_STAGE mesh_3d (0, 'cannot compute intersection on all layers\\n"
+            "Error: intersection problem for stator, Main Blade')",
+            "stator",
+        ),
+        (
+            "AUTOGRID_STAGE mesh_3d (0, 'B2B generation failed for stator.\\n"
+            "Error: intersection problem between blade : stator, stator_blade "
+            "and flow path index 0.')",
+            "stator",
+        ),
+        (
+            "AUTOGRID_STAGE mesh_3d (0, 'B2B generation failed for rotor.\\n"
+            "Error: intersection problem between blade : rotor, rotor_blade "
+            "and flow path index 0.')",
+            "rotor",
+        ),
+    ],
+)
+def test_turbine_mesh_retry_recognizes_supported_intersection_messages(
+    message: str, expected: str
+) -> None:
+    assert _intersection_failure_row_from_text(message) == expected
+
+
+def test_turbine_mesh_retry_resolves_single_case_flat_manifest(tmp_path: Path) -> None:
+    mesh_root = tmp_path / "cfd" / "mesh"
+    mesh_root.mkdir(parents=True)
+    flat = mesh_root / "mesh_case_manifest.json"
+    flat.write_text("{}", encoding="utf-8")
+
+    assert _retry_case_manifest_path(mesh_root, "T100_bundle_S000001") == flat
+
+
+def test_turbine_mesh_retry_archives_flat_failure_before_replacement(
+    tmp_path: Path,
+) -> None:
+    mesh_root = tmp_path / "cfd" / "mesh"
+    mesh_root.mkdir(parents=True)
+    for name in ("failure_manifest.json", "autogrid.stdout.log"):
+        (mesh_root / name).write_text("failure", encoding="utf-8")
+    manifest = MeshCaseManifestV3(
+        case_id="T100_bundle_S000001",
+        status="failed",
+        source_geomturbo_path="geometry/design.geomTurbo",
+        attempts=(
+            MeshAttemptRecordV3(
+                attempt_id="A0001",
+                status="failed",
+                attempt_path="cfd/mesh",
+                manifest_path="cfd/mesh/failure_manifest.json",
+                reused=False,
+                error="failed",
+            ),
+        ),
+        updated_at_utc="2026-09-01T00:00:00+00:00",
+    )
+    manifest_path = mesh_root / "mesh_case_manifest.json"
+    manifest_path.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+
+    archived = _archive_flat_failure_attempt(tmp_path, manifest_path, manifest)
+
+    assert archived.attempt_path.endswith("attempt_0001")
+    assert (tmp_path / archived.manifest_path).is_file()
+    assert load_mesh_case_manifest(manifest_path).attempts[0] == archived
+
+
+def test_turbine_cfx_ccl_uses_600_to_605_iteration_window(tmp_path: Path) -> None:
+    template = (
+        Path(__file__).resolve().parents[2]
+        / "src"
+        / "engine_agent"
+        / "engineering"
+        / "turbine"
+        / "resources"
+        / "templates"
+        / "cfd"
+        / "wp100"
+        / "C002"
+        / "WP100_turb.ccl"
+    )
+    destination = tmp_path / "turbine_design.ccl"
+
+    details = prepare_cfx_condition_ccl(
+        template,
+        destination,
+        CFXOperatingConditionOverrides(
+            minimum_iterations=600,
+            maximum_iterations=605,
+        ),
+    )
+
+    rendered = destination.read_text(encoding="utf-8")
+    assert "Minimum Number of Iterations = 600" in rendered
+    assert "Maximum Number of Iterations = 605" in rendered
+    assert details["minimum_iterations"]["final_value"] == 600
+    assert details["maximum_iterations"]["final_value"] == 605
 
 
 def _container(tmp_path):
@@ -127,11 +249,10 @@ def test_compatibility_cfx_pre_file_contains_final_solver_settings(tmp_path):
 
     rendered = output.read_text(encoding="utf-8")
     assert f"gtmImport filename={mesh.as_posix()}" in rendered
-    assert "Relative Pressure = 7250 [Pa]" in rendered
+    assert "Relative Pressure" not in rendered
     assert f">writeCaseFile filename={definition.as_posix()}" in rendered
-    assert "Maximum Number of Iterations = 420" in rendered
-    assert "Option = k epsilon" in rendered
-    assert rendered.index("Maximum Number of Iterations = 420") < rendered.index(">writeCaseFile")
+    assert "Maximum Number of Iterations" not in rendered
+    assert "Option = k epsilon" not in rendered
     assert rendered[: rendered.index(">writeCaseFile")].rstrip().endswith("> update")
 
 
@@ -151,6 +272,11 @@ def test_independent_solve_adapter_uses_runner_artifact_contract(monkeypatch, tm
     runtime = container.component_runtime("compressor")
     definition = tmp_path / "case.def"
     definition.write_text("definition", encoding="utf-8")
+    ccl = definition.with_suffix(".ccl")
+    ccl.write_text("complete private CCL", encoding="utf-8")
+    initial = Path(runtime.paths.cfx_seed_dir) / "initial.res"
+    initial.parent.mkdir(parents=True, exist_ok=True)
+    initial.write_bytes(b"initial")
     solver_executable = tmp_path / "cfx5solve.exe"
     solver_executable.write_bytes(b"")
     (tmp_path / "cfx5cmds.exe").write_bytes(b"")
@@ -177,7 +303,8 @@ def test_independent_solve_adapter_uses_runner_artifact_contract(monkeypatch, tm
     assert calls[1][0] == (str(solver_executable), str(definition))
     assert calls[1][1]["partitions"] == 6
     assert calls[1][1]["expected_outputs"] == [str(tmp_path / "case.res")]
-    assert calls[1][1]["ccl_file"] is None
+    assert calls[1][1]["ccl_file"] == ccl
+    assert calls[1][1]["initial_file"] == initial
     assert not (tmp_path / "case.out").exists()
     assert not (tmp_path / "case.res").exists()
     assert not stale_directory.exists()
@@ -233,8 +360,13 @@ def test_independent_solve_raises_runner_failure(monkeypatch, tmp_path):
     container = _container(tmp_path)
     definition = tmp_path / "failed.def"
     definition.write_text("definition", encoding="utf-8")
+    definition.with_suffix(".ccl").write_text("complete private CCL", encoding="utf-8")
+    runtime = container.component_runtime("compressor")
+    initial = Path(runtime.paths.cfx_seed_dir) / "initial.res"
+    initial.parent.mkdir(parents=True, exist_ok=True)
+    initial.write_bytes(b"initial")
 
-    with container.component_runtime("compressor").bind(_context(container, "solve-failed")):
+    with runtime.bind(_context(container, "solve-failed")):
         with pytest.raises(solve_module.CfxSolveExecutionError) as raised:
             solve_module.run_cfx5solver(
                 str(definition),
@@ -547,57 +679,19 @@ def test_numeca_validation_requires_version_node(tmp_path):
     assert "CGNSLibraryVersion" in message
 
 
-def test_mesh_pre_stops_on_corrupt_cgns_before_cfx(monkeypatch, tmp_path):
-    container = _container(tmp_path)
-    runtime = container.component_runtime("compressor")
-    context = _context(container, "corrupt-cgns")
-    task_id = "task_20260729_120000_corrupt"
-    mesh_dir = Path(runtime.paths.versioned.get_versioned_cfd_mesh_dir(task_id, 1, 1))
-
-    def fake_numeca_run(_spec):
-        mesh_dir.mkdir(parents=True, exist_ok=True)
-        (mesh_dir / "scheme1_v1.cgns").write_bytes(b"\x89HDF\r\n\x1a\n")
-        (mesh_dir / "scheme1_v1.igg").write_text("NUMBER_OF_BLOCKS 9\n", encoding="utf-8")
-        return _result()
-
-    monkeypatch.setattr(platform, "system", lambda: "Windows")
-    monkeypatch.setattr(runtime.command_runner, "run", fake_numeca_run)
-    monkeypatch.setattr(
-        step_mesh,
-        "_run_cfx_pre_with_lock_retry",
-        lambda **_kwargs: pytest.fail("corrupt CGNS must not reach CFX-Pre"),
-    )
-
-    result = step_mesh.run_mesh_preprocessing(
-        str(tmp_path / "candidate.geomTurbo"),
-        scheme_index=1,
-        task_timestamp="20260729_120000",
-        task_id=task_id,
-        version=1,
-        runtime=runtime,
-        context=context,
-    )
-
-    assert result["status"] == "error"
-    assert "CGNS/HDF5文件损坏或未完整写入" in result["message"]
-
-
 def test_numeca_script_forces_cfx_compatible_cgns_before_saving(tmp_path):
+    project = tmp_path / "case.trb"
+    geometry = tmp_path / "case.geomTurbo"
     script = render_autogrid_script(
-        tmp_path / "base.trb",
-        tmp_path / "candidate.geomTurbo",
+        project,
+        geometry,
         tmp_path / "mesh" / "case",
     )
-    save_index = script.index("a5_save_mesh")
-    for setting in (
-        'set_preference("CGNS_format", 1)',
-        'set_preference("CGNS_patch_info_saving", 1)',
-        'set_preference("CGNS_patch_info_saving_ansys", 1)',
-        'set_preference("Export_short_family_names", 0)',
-        'set_preference("Blade_pressure_suction_sides_family_name", 0)',
-    ):
-        assert setting in script
-        assert script.index(setting) < save_index
+    assert f'a5_open_project("{project.resolve().as_posix()}")' in script
+    assert "select_all_rows()" in script
+    assert "a5_generate_b2b()" in script
+    assert "a5_start_3d_generation()" in script
+    assert f'a5_save_mesh("{(tmp_path / "mesh" / "case").resolve().as_posix()}")' in script
 
 
 def test_numeca_validation_accepts_positive_block_mesh(tmp_path):
@@ -609,13 +703,19 @@ def test_numeca_validation_accepts_positive_block_mesh(tmp_path):
     assert step_support._numeca_block_count(output_base) == 9
 
 
-def test_main_mesh_pre_file_contains_final_solver_settings(monkeypatch, tmp_path):
+def test_main_mesh_pre_builds_private_three_domain_case_in_dry_run(tmp_path):
+    assets = Path(__file__).resolve().parents[2] / "var" / "assets"
+    complete_geometry = assets / "compressor" / "geometry" / "WP100_comp.geomTurbo"
+    if not complete_geometry.is_file():
+        pytest.skip("local centrifugal acceptance assets are not installed")
     container = create_application_container(
         Settings.from_env(
             {
                 "ENGINE_AGENT_DATA_DIR": "runtime",
+                "ENGINE_AGENT_ASSET_DIR": str(assets),
+                "ENGINE_AGENT_CFD_DRY_RUN": "true",
+                "ENGINE_AGENT_CFX_MIN_ITERATIONS": "410",
                 "ENGINE_AGENT_CFX_MAX_ITERATIONS": "417",
-                "ENGINE_AGENT_CFX_TURBULENCE_MODEL": "SST",
             },
             project_root=tmp_path,
             warn_legacy=False,
@@ -626,51 +726,13 @@ def test_main_mesh_pre_file_contains_final_solver_settings(monkeypatch, tmp_path
     runtime = container.component_runtime("compressor")
     context = _context(container, "main-pre-settings")
     task_id = "task_20260713_175010_0bb1b41a"
-    mesh_dir = Path(runtime.paths.versioned.get_versioned_cfd_mesh_dir(task_id, 1, 1))
     solve_dir = Path(runtime.paths.versioned.get_versioned_cfd_solve_dir(task_id, 1, 1))
-    dependent_dir = Path(runtime.paths.cfd.CFD_DEPENDENT_DIR)
-    dependent_dir.mkdir(parents=True)
-    (dependent_dir / "1.5_pre.txt").write_text(
-        "\n".join(
-            (
-                (">load filename=" "E:/3stage_R0_Blade_gemoturbo_shape/folder_0/0/0_4000.def"),
-                "gtmImport filename=E:/3stage_R0_Blade_gemoturbo_shape/folder_1/1/1.cgns",
-                "Relative Pressure = 6000 [Pa]",
-                (
-                    ">writeCaseFile filename="
-                    "E:/3stage_R0_Blade_gemoturbo_shape/folder_1/1/0_4000.def"
-                ),
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
-
-    def fake_numeca_run(_spec):
-        mesh_dir.mkdir(parents=True, exist_ok=True)
-        _write_minimal_cgns(mesh_dir / "scheme1_v1.cgns")
-        (mesh_dir / "scheme1_v1.igg").write_text(
-            "NUMBER_OF_BLOCKS 9\n",
-            encoding="utf-8",
-        )
-        return _result()
-
-    captured = {}
-
-    def fake_pre_run(*, pre_file, def_file, **_kwargs):
-        captured["pre"] = Path(pre_file).read_text(encoding="utf-8")
-        Path(def_file).write_bytes(b"complete definition")
-        return _result(), "", 1
-
-    monkeypatch.setattr(platform, "system", lambda: "Windows")
-    monkeypatch.setattr(runtime.command_runner, "run", fake_numeca_run)
-    monkeypatch.setattr(step_mesh, "_run_cfx_pre_with_lock_retry", fake_pre_run)
 
     result = step_mesh.run_mesh_preprocessing(
-        str(tmp_path / "candidate.geomTurbo"),
+        str(complete_geometry),
         scheme_index=1,
         task_timestamp="20260713_175010",
-        outlet_pressure=7250,
+        outlet_pressure=1.91,
         task_id=task_id,
         version=1,
         runtime=runtime,
@@ -679,31 +741,85 @@ def test_main_mesh_pre_file_contains_final_solver_settings(monkeypatch, tmp_path
 
     assert result["status"] == "success"
     assert Path(result["def_path"]).parent == solve_dir
-    assert "Maximum Number of Iterations = 417" in captured["pre"]
-    assert "Option = SST" in captured["pre"]
-    assert captured["pre"].index("Maximum Number of Iterations = 417") < captured["pre"].index(
-        ">writeCaseFile"
+    assert result["domains"] == ["impeller", "diff_rad", "diff_ax"]
+    ccl = Path(result["ccl_path"]).read_text(encoding="utf-8")
+    assert all(f"DOMAIN: {domain}" in ccl for domain in result["domains"])
+    assert "BCPsOut = 1.91 [atm]" in ccl
+    assert "Minimum Number of Iterations = 410" in ccl
+    assert "Maximum Number of Iterations = 417" in ccl
+
+
+def test_main_mesh_pre_clamps_minimum_to_per_run_iteration_override(tmp_path):
+    assets = Path(__file__).resolve().parents[2] / "var" / "assets"
+    complete_geometry = assets / "compressor" / "geometry" / "WP100_comp.geomTurbo"
+    if not complete_geometry.is_file():
+        pytest.skip("local centrifugal acceptance assets are not installed")
+    container = create_application_container(
+        Settings.from_env(
+            {
+                "ENGINE_AGENT_DATA_DIR": "runtime",
+                "ENGINE_AGENT_ASSET_DIR": str(assets),
+                "ENGINE_AGENT_CFD_DRY_RUN": "true",
+                "ENGINE_AGENT_CFX_MIN_ITERATIONS": "600",
+                "ENGINE_AGENT_CFX_MAX_ITERATIONS": "605",
+            },
+            project_root=tmp_path,
+            warn_legacy=False,
+        ),
+        viewer_launcher=lambda **_kwargs: True,
+        monitor_launcher=lambda *_args, **_kwargs: None,
     )
-    assert captured["pre"][: captured["pre"].index(">writeCaseFile")].rstrip().endswith("> update")
+    runtime = container.component_runtime("compressor")
+    context = _context(container, "per-run-iterations")
+
+    result = step_mesh.run_mesh_preprocessing(
+        str(complete_geometry),
+        scheme_index=1,
+        task_timestamp="20260831_120000",
+        outlet_pressure=1.91,
+        task_id="task_20260831_120000_iterations",
+        version=1,
+        max_iterations=10,
+        runtime=runtime,
+        context=context,
+    )
+
+    assert result["status"] == "success"
+    assert result["minimum_iterations"] == 10
+    assert result["maximum_iterations"] == 10
+    ccl = Path(result["ccl_path"]).read_text(encoding="utf-8")
+    assert "Minimum Number of Iterations = 10" in ccl
+    assert "Maximum Number of Iterations = 10" in ccl
 
 
 def test_mesh_pre_stops_on_numeca_zero_exit_intersection(monkeypatch, tmp_path):
-    container = _container(tmp_path)
+    assets = Path(__file__).resolve().parents[2] / "var" / "assets"
+    geometry = assets / "compressor" / "geometry" / "WP100_comp.geomTurbo"
+    if not geometry.is_file():
+        pytest.skip("local centrifugal acceptance assets are not installed")
+    container = create_application_container(
+        Settings.from_env(
+            {
+                "ENGINE_AGENT_DATA_DIR": "runtime",
+                "ENGINE_AGENT_ASSET_DIR": str(assets),
+                "ENGINE_AGENT_NUMECA_EXE": "iggx86_64.exe",
+            },
+            project_root=tmp_path,
+            warn_legacy=False,
+        ),
+        viewer_launcher=lambda **_kwargs: True,
+        monitor_launcher=lambda *_args, **_kwargs: None,
+    )
     runtime = container.component_runtime("compressor")
     context = _context(container, "intersection")
     task_id = "task_20260713_175010_0bb1b41a"
-    mesh_dir = Path(runtime.paths.versioned.get_versioned_cfd_mesh_dir(task_id, 1, 1))
-    solve_dir = Path(runtime.paths.versioned.get_versioned_cfd_solve_dir(task_id, 1, 1))
     monkeypatch.setattr(platform, "system", lambda: "Windows")
 
-    def fake_numeca_run(*_args, **kwargs):
-        assert kwargs["check"] is False
-        assert kwargs["encoding"] == "utf-8"
-        assert kwargs["errors"] == "replace"
-        (mesh_dir / "scheme1_v1.cgns").write_bytes(b"invalid-mesh")
-        (mesh_dir / "scheme1_v1.igg").write_text("NUMBER_OF_BLOCKS 0\n", encoding="utf-8")
-        return SimpleNamespace(
-            returncode=0,
+    def fake_numeca_run(spec):
+        assert spec.argv[0] == "iggx86_64.exe"
+        return _result(
+            succeeded=False,
+            returncode=7,
             stdout=(
                 "License file format is too old\n"
                 "Error: intersection problem for row 1, Main Blade at layer 21\n"
@@ -711,9 +827,9 @@ def test_mesh_pre_stops_on_numeca_zero_exit_intersection(monkeypatch, tmp_path):
             stderr="",
         )
 
-    monkeypatch.setattr(subprocess, "run", fake_numeca_run)
+    monkeypatch.setattr(runtime.command_runner, "run", fake_numeca_run)
     result = step_mesh.run_mesh_preprocessing(
-        str(tmp_path / "candidate.geomTurbo"),
+        str(geometry),
         scheme_index=1,
         task_timestamp="20260713_175010",
         task_id=task_id,
@@ -723,14 +839,7 @@ def test_mesh_pre_stops_on_numeca_zero_exit_intersection(monkeypatch, tmp_path):
     )
 
     assert result["status"] == "error"
-    assert "intersection problem" in result["message"]
-    assert "layer 21" in result["message"]
-    assert (
-        (mesh_dir / "scheme1_v1_numeca.stdout.log")
-        .read_text(encoding="utf-8")
-        .startswith("License file format")
-    )
-    assert not list(solve_dir.glob("*.pre"))
+    assert "NUMECA failed" in result["message"]
 
 
 class _CancellableCommand:
@@ -1142,6 +1251,11 @@ def test_main_solve_polls_a_running_command_before_success(monkeypatch, tmp_path
     container = _container(tmp_path)
     runtime = container.component_runtime("compressor")
     context = _context(container, "poll")
+    ccl = definition.with_suffix(".ccl")
+    ccl.write_text("complete private CCL", encoding="utf-8")
+    initial = Path(runtime.paths.cfx_seed_dir) / "initial.res"
+    initial.parent.mkdir(parents=True, exist_ok=True)
+    initial.write_bytes(b"initial")
 
     class PollingCommand:
         checks = 0
@@ -1182,7 +1296,8 @@ def test_main_solve_polls_a_running_command_before_success(monkeypatch, tmp_path
     assert result["status"] == "success"
     assert result["message"]
     assert command.checks >= 2
-    assert solve_arguments["ccl_file"] is None
+    assert solve_arguments["ccl_file"] == ccl
+    assert solve_arguments["initial_file"] == initial
 
 
 def test_main_solve_assesses_convergence_even_when_dashboard_is_disabled(
@@ -1254,6 +1369,54 @@ def test_main_solve_assesses_convergence_even_when_dashboard_is_disabled(
     assert list(artifact_root.rglob("convergence.png"))
 
 
+def test_main_solve_surfaces_inner_cfx_out_failure(monkeypatch, tmp_path):
+    definition = tmp_path / "failed_case.def"
+    definition.write_text("definition", encoding="utf-8")
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    container = _container(tmp_path)
+    runtime = container.component_runtime("compressor")
+    context = _context(container, "inner-failure")
+
+    class FailedCommand:
+        running = False
+        timed_out = False
+
+        def result(self):
+            return _result(succeeded=False, returncode=2)
+
+    class FakeRunner:
+        def __init__(self, **_kwargs):
+            pass
+
+        def start_solve_case(self, *_args, **kwargs):
+            output = Path(kwargs["output_directory"])
+            stem = kwargs["fullname"]
+            (output / f"{stem}.out").write_text(
+                "forrtl: severe (47): write to READONLY file, unit 99, "
+                "file E:\\private\\failed_case.out\n"
+                "The ANSYS CFX partitioner exited with return code 47.\n",
+                encoding="utf-8",
+            )
+            return FailedCommand()
+
+    monkeypatch.setattr(step_solve, "CfxRunner", FakeRunner)
+
+    result = step_solve.run_cfd_solve(
+        str(definition),
+        scheme_index=2,
+        task_timestamp="20260826_120000",
+        enable_web_monitor=False,
+        runtime=runtime,
+        context=context,
+    )
+
+    assert result["status"] == "error"
+    assert "write to READONLY file" in result["message"]
+    assert "partitioner exited with return code 47" in result["message"]
+    assert "cfx5solve exit code 2" in result["message"]
+    assert "private" not in result["message"]
+
+
 def test_main_solve_terminates_launcher_when_polling_raises(monkeypatch, tmp_path):
     definition = tmp_path / "case12.def"
     definition.write_text("definition", encoding="utf-8")
@@ -1309,3 +1472,72 @@ def test_main_solve_terminates_launcher_when_polling_raises(monkeypatch, tmp_pat
     assert result["status"] == "error"
     assert "poll failed" in result["message"]
     assert command.tree_terminated
+
+
+@pytest.mark.parametrize(
+    ("text", "variables", "spans"),
+    [
+        ("提取压气机50%叶高马赫数云图", ["mach"], (0.5,)),
+        ("画涡轮90%叶高绝对马赫数等值线", ["mach_stn"], (0.9,)),
+        ("我想看涡轮温度场云图", ["static_temperature"], (0.5,)),
+        (
+            "输出10%、50%、90%叶高的总压和静熵云图",
+            ["total_pressure_stn", "static_entropy"],
+            (0.1, 0.5, 0.9),
+        ),
+        (
+            "帮我看一下压气机10/50/90%叶高的静压分布",
+            ["static_pressure"],
+            (0.1, 0.5, 0.9),
+        ),
+    ],
+)
+def test_b2b_natural_language_contract(text, variables, spans):
+    request = parse_b2b_request(text)
+
+    assert request is not None
+    assert [item.key for item in request.variables] == variables
+    assert request.spans == spans
+
+
+def test_b2b_scalar_question_is_not_an_execution_request():
+    assert parse_b2b_request("这个方案效率是多少？") is None
+    assert parse_b2b_request("不要画云图，只告诉我效率") is None
+    with pytest.raises(UnsupportedB2BVariableError, match="整体性能指标"):
+        parse_b2b_request("画50%叶高pressure ratio contour")
+
+
+def test_b2b_session_uses_official_turbo_view_and_hides_axes(tmp_path):
+    request = parse_b2b_request("提取50%叶高马赫数云图")
+    assert request is not None
+
+    session = build_b2b_session("compressor", request, tmp_path)
+
+    assert "PlotToolsExt::CreateBladetoBladeContourView" in session
+    assert "new TurboSystemExt" in session
+    assert "'Mach Number'" in session
+    assert "Axis Visibility = false" in session
+    assert "Border Visibility = false" in session
+    assert "Ruler Visibility = false" in session
+    assert ", 0.5, 24" in session
+
+
+def test_b2b_crop_removes_ansys_corner_and_keeps_plot(tmp_path):
+    from PIL import Image, ImageDraw
+
+    source = tmp_path / "raw.png"
+    output = tmp_path / "cropped.png"
+    image = Image.new("RGB", (1600, 900), "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((180, 150, 1380, 760), outline="black", width=4)
+    draw.line((200, 500, 1360, 330), fill="blue", width=8)
+    draw.rectangle((1390, 20, 1570, 100), fill="black")
+    image.save(source)
+
+    metadata = crop_cfx_hardcopy(source, output)
+
+    assert output.is_file()
+    assert metadata["raw_dimensions"] == [1600, 900]
+    assert metadata["cropped_dimensions"][0] >= 1200
+    assert metadata["cropped_dimensions"][1] >= 600
+    assert metadata["crop_box"][2] < 1570

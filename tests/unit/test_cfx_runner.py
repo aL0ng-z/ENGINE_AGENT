@@ -5,7 +5,9 @@ import sys
 from engine_agent.engineering.compressor.cfd.adapter import (
     CfxCommandFactory,
     CfxRunner,
+    cfx_post_error_detail,
     cfx_pre_error_detail,
+    cfx_solve_error_detail,
 )
 from engine_agent.platform import CommandResult, CommandRunner
 
@@ -19,7 +21,6 @@ def test_cfx_command_factory_builds_shell_free_batch_and_solve_specs(tmp_path):
     pre = factory.pre("cfx5pre", tmp_path / "case.pre", cwd=tmp_path)
     assert pre.argv == (
         "cfx5pre",
-        "-cgns",
         "-batch",
         str(tmp_path / "case.pre"),
     )
@@ -66,7 +67,6 @@ def test_cfx_runner_pre_preserves_environment_and_artifact_contract(tmp_path):
     )
 
     assert command_runner.spec.argv[1:] == (
-        "-cgns",
         "-batch",
         str(tmp_path / "case.pre"),
     )
@@ -104,6 +104,44 @@ def test_cfx_pre_error_detail_does_not_reject_success_banner():
     )
 
     assert cfx_pre_error_detail(result) == ""
+
+
+def test_cfx_post_error_detail_detects_zero_exit_semantic_failure():
+    result = CommandResult(
+        argv=("cfx5post", "-batch", "case.cse"),
+        returncode=0,
+        stdout=(
+            'Batch run of "case.cse" failed due to the following errors:\n'
+            "ExportExecutor::determineUnits - Variable 'Wall Distance' does not exist.\n"
+        ),
+        stderr="",
+        duration_seconds=0.1,
+    )
+
+    detail = cfx_post_error_detail(result)
+
+    assert "failed due to the following errors" in detail
+    assert "Wall Distance" in detail
+
+
+def test_cfx_solve_error_detail_extracts_inner_failure_without_local_path(tmp_path):
+    output = tmp_path / "case.out"
+    output.write_text(
+        "Cannot restore STDOUT\n"
+        "forrtl: severe (47): write to READONLY file, unit 99, "
+        "file E:\\private\\case.out\n"
+        "The ANSYS CFX partitioner exited with return code 47.\n"
+        "The ANSYS CFX partitioner exited with return code 47.\n",
+        encoding="utf-8",
+    )
+
+    detail = cfx_solve_error_detail(output)
+
+    assert detail == (
+        "forrtl: severe (47): write to READONLY file; "
+        "The ANSYS CFX partitioner exited with return code 47."
+    )
+    assert "private" not in detail
 
 
 def test_cfx_solve_rejects_invalid_partition_count():
@@ -144,6 +182,7 @@ def test_cfx_case_solve_matches_local_batch_contract(tmp_path):
     )
     assert spec.cwd == tmp_path.resolve()
     assert spec.capture_output is False
+    assert spec.discard_output is True
     assert spec.expected_outputs == (tmp_path / "case.res",)
 
 

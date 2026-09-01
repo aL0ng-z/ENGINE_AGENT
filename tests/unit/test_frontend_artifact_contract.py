@@ -103,6 +103,18 @@ def test_gallery_accepts_extensionless_artifact_urls_and_counts_schemes_once():
     assert "综合最优" in solutions
 
 
+def test_turbine_workspace_renders_ranked_candidates_and_restores_scene_selection():
+    core = _asset("core.js")
+    sessions = _asset("sessions.js")
+
+    assert "function renderTurbineCandidatePreview" in core
+    assert "componentState.selected_scheme_index" in core
+    assert "预测总压膨胀比" in core
+    assert "选择方案${scheme}" in core
+    assert "['json_artifact_id']" in sessions
+    assert "['jsonPath']" in sessions
+
+
 def test_gallery_deduplicates_api_and_sse_in_both_arrival_orders():
     visualization = _asset("visualization.js")
     progress = _asset("progress.js")
@@ -111,7 +123,8 @@ def test_gallery_deduplicates_api_and_sse_in_both_arrival_orders():
     assert "visualizationGenerationsWithImages.add(image.generationId)" in visualization
     assert "visualizationGenerationsWithImages.has(generationId)" in progress
     assert "generation_id: scheme.generation_id || ''" in progress
-    assert "{artifact_id: data.plot_artifact_id || data.artifact_id || ''}" in progress
+    assert "['plot_artifact_id', 'artifact_id']" in progress
+    assert "优化收敛曲线仅保留为 Artifact，不加入结果预览" in progress
 
 
 def test_simulation_monitor_replay_uses_activation_endpoint_not_historic_port():

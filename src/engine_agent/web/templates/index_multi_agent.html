@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LangGraph 数字孪生研究中心压气机设计多智能体系统</title>
+    <title>EngineAgent 航空发动机目标驱动生成式设计平台</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%23667eea%22/%3E%3Cpath d=%22M14 38C28 10 48 12 52 14C47 17 43 22 42 29C41 38 33 45 19 48Z%22 fill=%22white%22/%3E%3C/svg%3E">
     <!-- Three.js CDN -->
     <script
@@ -41,7 +41,7 @@
                 <div class="header-row">
                     <div class="header-left">
                         <div class="brand-row">
-                            <h1 data-i18n="page_title">压气机设计多智能体系统</h1>
+                            <h1>航空发动机目标驱动生成式设计平台</h1>
                             <span class="brand-logo-frame">
                                 <img
                                     class="brand-logo"
@@ -68,6 +68,12 @@
                         <button onclick="showSessionHistory()" title="历史会话"
                             style="padding:6px 12px;border:1px solid #ddd;border-radius:6px;background:white;cursor:pointer;font-size:13px;transition:all 0.2s;"
                             onmouseover="this.style.background='#e3f2fd'" onmouseout="this.style.background='white'">📂</button>
+                        <button type="button" id="fullAccessModeButton" class="full-access-mode-button"
+                            aria-pressed="false" data-i18n-title="full_access_mode_off_title"
+                            onclick="toggleFullAccessMode()">
+                            <span id="fullAccessModeIcon" aria-hidden="true">🔒</span>
+                            <span data-i18n="full_access_mode">完全访问</span>
+                        </button>
                         <div class="lang-switch">
                             <button class="lang-btn active" data-lang="zh" onclick="switchLanguage('zh')">中文</button>
                             <button class="lang-btn" data-lang="en" onclick="switchLanguage('en')">EN</button>
@@ -79,43 +85,45 @@
             <div class="chat-container" id="chatContainer">
                 <div class="message assistant welcome-message">
                     <div class="message-content">
-                        <div class="welcome-card">
-                            <h2 data-i18n="welcome">👋 欢迎使用</h2>
-                            <p data-i18n="welcome_desc">我拥有一个<strong>任务规划智能体</strong>和<strong>六个专家智能体</strong>为您服务，可以帮助您完成压气机叶片的设计、评估、优化和仿真任务。</p>
-
-                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px;">
-                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
-                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_coordinator">Task Planning Agent - Task Dispatch</span>
-                                </div>
-                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
-                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_design">Generative Design Agent - CDDPM</span>
-                                </div>
-                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
-                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_evaluate">Performance Evaluation Agent - TeM</span>
-                                </div>
-                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
-                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_optimize">Optimization Agent - LLM/GA/PSO</span>
-                                </div>
-                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
-                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_simulate">Physics Validation Agent - CFD/FEA</span>
-                                </div>
-                                <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);">
-                                    <span style="color: var(--accent-color);">●</span> <span data-i18n="agent_chat">Knowledge Synthesis Agent - Q&A</span>
-                                </div>
+                        <div class="welcome-card welcome-card-engine">
+                            <span class="engine-welcome-kicker" data-i18n="welcome_kicker">目标驱动整机协同设计</span>
+                            <h2 data-i18n="welcome">👋 从航空发动机整机设计开始</h2>
+                            <p data-i18n="welcome_desc">先定义总体飞行工况和推力目标；总体方案完成后，系统自动形成压气机、燃烧室和涡轮的设计目标及进出口条件。</p>
+                            <div class="engine-design-path" data-i18n-title="welcome_flow_label">
+                                <button type="button" class="engine-design-entry recommended" onclick="setEngineDesignHint('performance')">
+                                    <span class="engine-design-step">01</span>
+                                    <span class="engine-design-icon agent-component-icon agent-component-icon--overall" aria-hidden="true"></span>
+                                    <span class="engine-design-copy">
+                                        <strong><span data-i18n="welcome_overall_title">总体设计</span><span class="engine-design-badge" data-i18n="welcome_recommended">推荐起点</span></strong>
+                                        <small data-i18n="welcome_overall_desc">航空发动机总体生成式设计、性能计算及协同优化</small>
+                                    </span>
+                                </button>
+                                <button type="button" class="engine-design-entry" onclick="setEngineDesignHint('compressor')">
+                                    <span class="engine-design-step">02</span>
+                                    <span class="engine-design-icon agent-component-icon agent-component-icon--compressor" aria-hidden="true"></span>
+                                    <span class="engine-design-copy">
+                                        <strong data-i18n="welcome_compressor_title">压气机设计</strong>
+                                        <small data-i18n="welcome_compressor_desc">离心压气机生成式设计、建模、仿真及优化</small>
+                                    </span>
+                                </button>
+                                <button type="button" class="engine-design-entry" onclick="setEngineDesignHint('combustion')">
+                                    <span class="engine-design-step">03</span>
+                                    <span class="engine-design-icon agent-component-icon agent-component-icon--combustion" aria-hidden="true"></span>
+                                    <span class="engine-design-copy">
+                                        <strong data-i18n="welcome_combustion_title">燃烧室设计</strong>
+                                        <small data-i18n="welcome_combustion_desc">燃烧室生成式设计、建模、仿真及优化</small>
+                                    </span>
+                                </button>
+                                <button type="button" class="engine-design-entry" onclick="setEngineDesignHint('turbine')">
+                                    <span class="engine-design-step">04</span>
+                                    <span class="engine-design-icon agent-component-icon agent-component-icon--turbine" aria-hidden="true"></span>
+                                    <span class="engine-design-copy">
+                                        <strong data-i18n="welcome_turbine_title">涡轮设计</strong>
+                                        <small data-i18n="welcome_turbine_desc">涡轮生成式设计、建模、仿真及优化</small>
+                                    </span>
+                                </button>
                             </div>
-
-                            <div class="welcome-hints">
-                                <div class="welcome-hint" onclick="setHintText('design')" data-i18n="hint_design">
-                                    💡 帮我设计一个流量15kg/s、效率0.85的叶片
-                                </div>
-                                <div class="welcome-hint" onclick="setHintText('evaluate')" data-i18n="hint_evaluate">
-                                    📊 对当前设计进行性能评估
-                                </div>
-                                <div class="welcome-hint" onclick="setHintText('visualize')" data-i18n="hint_visualize">
-                                    🎨 可视化展示叶片几何结构
-                                </div>
-                            </div>
-
+                            <p class="engine-flow-note"><strong data-i18n="welcome_flow_label">推荐流程：</strong> <span data-i18n="welcome_flow_desc">先完成总体设计，再按总体派生的目标和边界开展三个部件设计。</span></p>
                             <p style="margin-top: 16px; font-size: 12px;" id="configHint" data-i18n="config_hint">请先在右侧配置API设置，然后开始提问。</p>
                         </div>
                     </div>
@@ -169,6 +177,20 @@
             </div>
 
             <div class="input-area">
+                <div class="planning-mode-bar" role="group" aria-label="规划模式">
+                    <span class="planning-mode-label" data-i18n="planning_mode_label">规划模式</span>
+                    <button type="button" class="planning-mode-button active" data-planning-mode="deep"
+                        data-i18n-title="planning_mode_deep_title" onclick="setPlanningMode('deep')">
+                        <span aria-hidden="true">🧠</span>
+                        <span data-i18n="planning_mode_deep">深度思考</span>
+                    </button>
+                    <button type="button" class="planning-mode-button" data-planning-mode="fast"
+                        data-i18n-title="planning_mode_fast_title" onclick="setPlanningMode('fast')">
+                        <span aria-hidden="true">⚡</span>
+                        <span data-i18n="planning_mode_fast">快速模式</span>
+                    </button>
+                    <span class="planning-mode-hint" id="planningModeHint" data-i18n="planning_mode_deep_hint">统一智能规划，适合复杂和多步骤任务</span>
+                </div>
                 <div class="input-wrapper">
                     <textarea id="userInput" data-i18n-placeholder="input_placeholder" placeholder="输入您的设计需求..." rows="1"></textarea>
                     <button id="sendButton">
@@ -187,8 +209,21 @@
         <!-- 图片展示面板 -->
         <div class="image-panel" id="imagePanel">
             <div class="header">
-                <h1 data-i18n="results_preview">结果预览</h1>
-                <p id="imageTaskInfo" style="font-size: 11px;" data-i18n="awaiting_task">等待任务执行</p>
+                <div class="workspace-header-row">
+                    <div>
+                        <h1 id="workspaceTitle">总体工作区</h1>
+                        <p id="imageTaskInfo" style="font-size: 11px;">等待任务执行</p>
+                    </div>
+                    <label class="component-selector-label" for="componentSelector">
+                        <span>部件</span>
+                        <select id="componentSelector" onchange="changeActiveComponent(this.value)">
+                            <option value="performance" selected>总体</option>
+                            <option value="compressor">压气机</option>
+                            <option value="combustion">燃烧室</option>
+                            <option value="turbine">涡轮</option>
+                        </select>
+                    </label>
+                </div>
             </div>
 
             <!-- 🆕 方案预览区域 -->
@@ -215,12 +250,12 @@
                 <div class="gallery-title" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                     <span id="galleryTitle" data-i18n="viz_results">可视化结果</span>
                     <span class="gallery-badge" id="galleryBadge" style="display: none;">0</span>
-                    <select id="historyFilter" onchange="filterHistoryByType(this.value)" style="font-size: 11px; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-secondary); display: none;">
-                        <option value="all">All</option>
-                        <option value="design">Design</option>
-                        <option value="visualization">Geometry</option>
-                        <option value="optimization">Optimization</option>
-                        <option value="flowfield_interactive">CFD/Structural</option>
+                    <select id="historyFilter" aria-label="结果类型筛选" onchange="filterHistoryByType(this.value)" style="font-size: 11px; padding: 1px 4px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-secondary);">
+                        <option value="all">All (0)</option>
+                        <option value="design">Design (0)</option>
+                        <option value="visualization">Geometry (0)</option>
+                        <option value="optimization">Optimization (0)</option>
+                        <option value="flowfield_interactive">CFD/Structural (0)</option>
                     </select>
                     <button onclick="exportCurrentImage()" title="Download current image" style="font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border-color); background: var(--bg-primary); color: var(--text-secondary); cursor: pointer; display: none;" id="exportBtn">⬇</button>
                 </div>
@@ -239,7 +274,42 @@
                             style="display: none; width: 100%; height: 100%; border: none;"></iframe>
                     <!-- Three.js 3D交互画布 -->
                     <canvas id="threejsCanvas"></canvas>
+                    <div class="whole-engine-four-panel" id="wholeEngineFourPanelOverlay" style="display: none;">
+                        <div class="whole-engine-panel" id="wholeEnginePanel-compressor">
+                            <span class="whole-engine-panel-label">压气机</span>
+                            <button type="button" onclick="toggleWholeEnginePanelMaximize('compressor', event)">放大</button>
+                        </div>
+                        <div class="whole-engine-panel" id="wholeEnginePanel-combustion">
+                            <span class="whole-engine-panel-label">燃烧室</span>
+                            <button type="button" onclick="toggleWholeEnginePanelMaximize('combustion', event)">放大</button>
+                        </div>
+                        <div class="whole-engine-panel" id="wholeEnginePanel-turbine">
+                            <span class="whole-engine-panel-label">涡轮</span>
+                            <button type="button" onclick="toggleWholeEnginePanelMaximize('turbine', event)">放大</button>
+                        </div>
+                        <div class="whole-engine-panel whole-engine-panel-assembly active" id="wholeEnginePanel-assembly">
+                            <span class="whole-engine-panel-label">三部件整机装配</span>
+                            <button type="button" onclick="toggleWholeEnginePanelMaximize('assembly', event)">放大</button>
+                        </div>
+                    </div>
                     <div class="threejs-hint" id="threejsHint" data-i18n="mouse_hint">🖱️ 拖拽旋转 | 滚轮缩放 | 右键平移</div>
+                    <div class="assembly-controls" id="assemblyControls" style="display: none;">
+                        <div class="assembly-controls-title">
+                            <span id="assemblyControlsTitle">离心压气机部件</span>
+                            <div class="assembly-controls-actions">
+                                <button type="button" onclick="resetAssemblyView()">整机视角</button>
+                                <button type="button" id="assemblyControlsCollapse" onclick="toggleAssemblyControls()">收起</button>
+                            </div>
+                        </div>
+                        <div class="assembly-controls-body" id="assemblyControlsBody">
+                            <div id="assemblyComponentList"></div>
+                            <div class="assembly-view-modes" id="wholeEngineViewModes" style="display: none;">
+                                <button type="button" id="wholeEngineFullMode" class="active" onclick="setWholeEngineCutaway(false)">完整整机</button>
+                                <button type="button" id="wholeEngineCutawayMode" onclick="setWholeEngineCutaway(true)">半剖视图</button>
+                                <button type="button" onclick="setWholeEngineSideView()">轴向侧视</button>
+                            </div>
+                        </div>
+                    </div>
                     <div class="image-label" id="imageLabel" style="display: none;">10%</div>
                     <div class="task-type-label" id="taskTypeLabel" style="display: none;" data-i18n="task_design_gen">设计生成</div>
                     <!-- 3D/2D 切换按钮 -->
@@ -267,12 +337,15 @@
         <!-- 分隔条2：图片面板 ↔ 侧边栏 -->
         <div class="resizer" id="resizer2"></div>
 
-        <!-- 侧边面板：配置 + 协作日志 -->
-        <div class="side-panel" id="sidePanel" style="width: 300px;">
-            <div class="header" style="padding: 14px 16px;">
-                <h1 style="font-size: 13px;" data-i18n="config_logs">配置与日志</h1>
-            </div>
-
+        <!-- 侧边面板：可折叠配置 + 智能体层级 + 始终可见运行日志 -->
+        <div class="side-panel" id="sidePanel">
+            <details class="side-details config-details" id="configDetails">
+                <summary class="side-details-summary">
+                    <span data-i18n="api_config">API 配置</span>
+                    <span class="side-details-hint side-details-expand" data-i18n="click_to_expand">点击展开</span>
+                    <span class="side-details-hint side-details-collapse" data-i18n="click_to_collapse">点击折叠</span>
+                </summary>
+                <div class="side-details-content">
             <!-- 配置区域 -->
             <div class="config-panel">
                 <div class="config-title" data-i18n="api_config">API 配置</div>
@@ -302,6 +375,34 @@
                     </div>
                     <button type="submit" id="saveConfigButton" data-i18n="btn_save_test">保存并测试连接</button>
                 </form>
+            </div>
+                </div>
+            </details>
+
+            <div class="agent-hierarchy-panel" aria-label="智能体运行状态">
+                <div class="chief-agent-node component-agent-node" id="node-chief-agent" data-role="chief">
+                    <span class="component-agent-icon" aria-hidden="true">🧭</span>
+                    <span data-i18n="chief_agent">总师智能体</span>
+                </div>
+                <div class="agent-hierarchy-branch" aria-hidden="true"></div>
+                <div class="component-agent-grid" id="componentAgentNodes">
+                    <div class="component-agent-node" id="node-component-performance" data-component="performance">
+                        <span class="component-agent-icon agent-component-icon agent-component-icon--overall" aria-hidden="true"></span>
+                        <span data-i18n="overall_agent">总体智能体</span>
+                    </div>
+                    <div class="component-agent-node" id="node-component-compressor" data-component="compressor">
+                        <span class="component-agent-icon agent-component-icon agent-component-icon--compressor" aria-hidden="true"></span>
+                        <span data-i18n="compressor_agent">压气机智能体</span>
+                    </div>
+                    <div class="component-agent-node" id="node-component-combustion" data-component="combustion">
+                        <span class="component-agent-icon agent-component-icon agent-component-icon--combustion" aria-hidden="true"></span>
+                        <span data-i18n="combustion_agent">燃烧室智能体</span>
+                    </div>
+                    <div class="component-agent-node" id="node-component-turbine" data-component="turbine">
+                        <span class="component-agent-icon agent-component-icon agent-component-icon--turbine" aria-hidden="true"></span>
+                        <span data-i18n="turbine_agent">涡轮智能体</span>
+                    </div>
+                </div>
             </div>
 
             <!-- 协作日志区域 - 增强版 -->

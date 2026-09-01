@@ -1,10 +1,10 @@
 {
   "baseline_commit": "7f23002edccb8416671917a71793c18fa4a73d5d",
   "counts": {
-    "replaced": 18,
+    "replaced": 26,
     "superseded_by_PLAN": 41,
     "total": 249,
-    "unchanged": 190
+    "unchanged": 182
   },
   "disposition_definitions": {
     "replaced": "The baseline intent moved to canonical current tests.",
@@ -1459,74 +1459,74 @@
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_canonical_blade_contract_has_stable_21d_order_and_bounds",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_canonical_blade_contract_has_stable_21d_order_and_bounds"
+        "tests/unit/test_blade_domain.py::test_canonical_centrifugal_contract_has_stable_22d_order_and_bounds"
       ]
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_validates_mapping_order_and_reports_dimension",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_blade_contract_validates_mapping_order_and_reports_dimension"
+        "tests/unit/test_blade_domain.py::test_contract_serializes_mapping_in_model_order_and_rejects_21d"
       ]
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[nan]",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[nan]"
+        "tests/unit/test_blade_domain.py::test_contract_rejects_non_finite_or_non_numeric_values[nan]"
       ]
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[inf]",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[inf]"
+        "tests/unit/test_blade_domain.py::test_contract_rejects_non_finite_or_non_numeric_values[inf]"
       ]
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[True]",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[True]"
+        "tests/unit/test_blade_domain.py::test_contract_rejects_non_finite_or_non_numeric_values[True]"
       ]
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[not-a-number]",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_blade_contract_rejects_non_finite_or_non_numeric_values[not-a-number]"
+        "tests/unit/test_blade_domain.py::test_contract_rejects_non_finite_or_non_numeric_values[not-a-number]"
       ]
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_blade_contract_can_validate_shape_without_training_bounds",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_blade_contract_can_validate_shape_without_training_bounds"
+        "tests/unit/test_blade_domain.py::test_contract_can_validate_shape_without_training_bounds"
       ]
     },
     {
       "baseline_id": "tests/unit/test_blade_domain.py::test_agent_parser_numeric_metadata_is_derived_from_domain_contract",
-      "disposition": "unchanged",
-      "reason": "The baseline behavior remains collected under the same node ID.",
-      "reason_code": "contract_preserved",
+      "disposition": "replaced",
+      "reason": "The axial 21D blade contract was deliberately replaced by the hub/tip centrifugal 22D contract.",
+      "reason_code": "centrifugal_22d_contract",
       "replacement_ids": [
-        "tests/unit/test_blade_domain.py::test_agent_parser_numeric_metadata_is_derived_from_domain_contract"
+        "tests/unit/test_blade_domain.py::test_agent_parser_metadata_is_derived_from_the_same_contract"
       ]
     },
     {

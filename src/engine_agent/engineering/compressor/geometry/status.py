@@ -4,51 +4,43 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from ..context import current_engineering_context
 from ..paths import current_versioned_paths as VersionedPaths
-from .atomic import (
-    _blade_geometry_bounds,
-    _find_cfx_seed_file,
-    _template_blade_section_count,
-    get_csv_scheme_count,
-)
+from .atomic import get_csv_scheme_count
 
 
 def is_geomturbo_based_on_cfx_seed(
     geomturbo_path: str,
     template_path: str | None = None,
 ) -> bool:
-    """Check that an existing geometry uses the configured CFX seed skeleton."""
+    """Validate the complete centrifugal component and periodicity contract."""
 
-    def normalized(lines: List[str]) -> List[str]:
-        return [line.rstrip("\r\n") for line in lines]
-
+    del template_path
     try:
-        resolved_template = template_path or _find_cfx_seed_file("1.5.geomTurbo")
-        with open(resolved_template, "r", encoding="utf-8") as handle:
-            template_lines = handle.readlines()
-        with open(geomturbo_path, "r", encoding="utf-8") as handle:
-            geometry_lines = handle.readlines()
-
-        template_start, template_end = _blade_geometry_bounds(template_lines)
-        geometry_start, geometry_end = _blade_geometry_bounds(geometry_lines)
-        template_sections = _template_blade_section_count(
-            template_lines,
-            template_start,
+        with open(geomturbo_path, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        required_names = (
+            "NAME hub",
+            "NAME shroud",
+            "NAME imp_main",
+            "NAME imp_spl",
+            "NAME diff_rad",
+            "NAME diff_ax",
         )
-        geometry_sections = _template_blade_section_count(
-            geometry_lines,
-            geometry_start,
-        )
-        return (
-            geometry_sections == template_sections
-            and normalized(geometry_lines[:geometry_start])
-            == normalized(template_lines[:template_start])
-            and normalized(geometry_lines[geometry_end:])
-            == normalized(template_lines[template_end:])
-        )
+        if any(name not in text for name in required_names):
+            return False
+        rows = {
+            name: int(periodicity)
+            for name, periodicity in re.findall(
+                r"NAME\s+(impeller|diffuser_radial|diffuser_axial)\s+"
+                r"TYPE\s+normal\s+PERIODICITY\s+(\d+)",
+                text,
+                flags=re.IGNORECASE,
+            )
+        }
+        return rows == {"impeller": 11, "diffuser_radial": 23, "diffuser_axial": 65}
     except (OSError, UnicodeError, ValueError):
         return False
 
@@ -56,7 +48,13 @@ def is_geomturbo_based_on_cfx_seed(
 # ================== 核心功能函数（供可视化智能体调用）==================
 
 
-def latest_manifest_status(kind: str, scheme_index: int) -> dict[str, Any] | None:
+def latest_manifest_status(
+    kind: str,
+    scheme_index: int,
+    *,
+    design_task_id: str | None = None,
+    design_version: int | None = None,
+) -> dict[str, Any] | None:
     """Return a checksum-verified, path-free status view for production tools.
 
     ``None`` means no repository was bound and lets explicit low-level
@@ -64,6 +62,22 @@ def latest_manifest_status(kind: str, scheme_index: int) -> dict[str, Any] | Non
     never falls back to directory discovery, including when no successful run
     exists.
     """
+
+    normalized_scheme_index = int(scheme_index)
+    if normalized_scheme_index < 1:
+        raise ValueError("scheme_index must be a positive integer")
+    normalized_task_id = None
+    if design_task_id is not None:
+        normalized_task_id = str(design_task_id).strip()
+        if not normalized_task_id:
+            raise ValueError("design_task_id must be a non-empty string")
+    normalized_version = None
+    if design_version is not None:
+        normalized_version = int(design_version)
+        if normalized_version < 1:
+            raise ValueError("design_version must be a positive integer")
+        if normalized_task_id is None:
+            raise ValueError("design_version requires design_task_id")
 
     context = current_engineering_context(required=False)
     if context is None:
@@ -86,7 +100,15 @@ def latest_manifest_status(kind: str, scheme_index: int) -> dict[str, Any] | Non
         run
         for run in list_runs(session_id=context.session_id, kind=kind)
         if run.get("status") in {"succeeded", "recovered"}
-        and run.get("scheme_index") == scheme_index
+        and int(run.get("scheme_index") or 0) == normalized_scheme_index
+        and (
+            normalized_task_id is None
+            or run.get("design_task_id") == normalized_task_id
+        )
+        and (
+            normalized_version is None
+            or run.get("design_version") == normalized_version
+        )
     ]
     runs.sort(
         key=lambda run: (
@@ -121,6 +143,10 @@ def latest_manifest_status(kind: str, scheme_index: int) -> dict[str, Any] | Non
                 }
             )
         if published:
+            metadata = run.get("metadata")
+            metadata = metadata if isinstance(metadata, Mapping) else {}
+            domain_status = str(metadata.get("domain_status") or "").strip().lower()
+            effective_status = domain_status or str(run.get("status") or "")
             return {
                 "source": "sqlite_manifest",
                 "available": True,
@@ -128,7 +154,9 @@ def latest_manifest_status(kind: str, scheme_index: int) -> dict[str, Any] | Non
                 "design_task_id": run.get("design_task_id"),
                 "design_version": run.get("design_version"),
                 "attempt": run.get("attempt"),
-                "run_status": run.get("status"),
+                "run_status": effective_status,
+                "publication_status": run.get("status"),
+                "domain_status": domain_status or None,
                 "artifacts": published,
             }
     return {

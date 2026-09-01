@@ -1,0 +1,16 @@
+COMMAND FILE:
+  CFX Post Version = 24.2
+END
+
+>readstate filename={{STATE_FILE}}, mode=append, load=false, keepexpressions=true
+> update
+
+TABLE:{{TABLE_NAME}}
+  Export Table Only = True
+  Table Export Lines = All
+  Table Export Trailing Separators = True
+  Table Export Separator = Comma
+END
+>table save={{OUTPUT_CSV}}, name={{TABLE_NAME}}
+
+>quit

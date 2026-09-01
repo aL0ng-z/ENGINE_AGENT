@@ -113,14 +113,18 @@ function endLLMStream() {
     console.log('[流式输出] 结束');
 }
 
-function addImage(artifactId) {
+function addImage(artifactId, label = '二维流场云图') {
     const imageUrl = artifactDownloadUrl(artifactId);
     if (!imageUrl) {
         console.warn('[Artifact] 忽略无效的图片 Artifact:', artifactId);
         return;
     }
+    if (chatContainer.querySelector(`[data-image-artifact-id="${artifactId}"]`)) {
+        return;
+    }
     const messageDiv = document.createElement('div');
     messageDiv.className = 'message assistant';
+    messageDiv.dataset.imageArtifactId = artifactId;
 
     const contentDiv = document.createElement('div');
     contentDiv.className = 'message-content';
@@ -128,7 +132,8 @@ function addImage(artifactId) {
     const img = document.createElement('img');
     img.src = imageUrl;
     img.className = 'viz-image';
-    img.alt = '叶片3D可视化';
+    img.alt = String(label || '二维流场云图');
+    img.title = String(label || '二维流场云图');
 
     contentDiv.appendChild(img);
     messageDiv.appendChild(contentDiv);

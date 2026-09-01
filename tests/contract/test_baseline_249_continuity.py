@@ -80,12 +80,12 @@ def test_baseline_249_manifest_and_dispositions_are_live():
     assert len(entries) == 249
     assert {entry["baseline_id"] for entry in entries} == set(baseline_ids)
     counts = Counter(entry["disposition"] for entry in entries)
-    assert counts == Counter({"unchanged": 190, "replaced": 18, "superseded_by_PLAN": 41})
+    assert counts == Counter({"unchanged": 182, "replaced": 26, "superseded_by_PLAN": 41})
     assert dispositions["counts"] == {
-        "replaced": 18,
+        "replaced": 26,
         "superseded_by_PLAN": 41,
         "total": 249,
-        "unchanged": 190,
+        "unchanged": 182,
     }
 
     current_ids = _collect_current_nonexternal_ids()

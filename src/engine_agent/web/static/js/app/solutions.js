@@ -289,7 +289,7 @@ const SolutionPreview = {
                             <span>v${escapeHtml(String(ver.version))}</span>
                             ${this.renderVersionLabels(ver)}
                         </td>
-                        ${this.renderParamCells(ver.params_21d)}
+                        ${this.renderParamCells(ver.params_22d)}
                     </tr>
                 `;
             });
@@ -304,30 +304,31 @@ const SolutionPreview = {
         return html;
     },
 
-    // 渲染表头（21维参数缩写）
+    // 渲染表头（22维参数缩写）
     renderTableHeaders() {
         const headers = [
-            ['root_Angle_in', 'Root inlet metal angle β₁ (°)'],
-            ['root_Angle_out', 'Root outlet metal angle β₂ (°)'],
-            ['root_Chord', 'Root chord length C (m)'],
-            ['root_THmax_CH', 'Root max relative thickness T (%)'],
-            ['root_THmaxP', 'Root thickness position TP'],
-            ['root_SWA', 'Root sweep SWA (m)'],
-            ['root_BOWA', 'Root bow BOWA (m)'],
-            ['mid_Angle_in', 'Mid inlet metal angle β₁ (°)'],
-            ['mid_Angle_out', 'Mid outlet metal angle β₂ (°)'],
-            ['mid_Chord', 'Mid chord length C (m)'],
-            ['mid_THmax_CH', 'Mid max relative thickness T (%)'],
-            ['mid_THmaxP', 'Mid thickness position TP'],
-            ['mid_SWA', 'Mid sweep SWA (m)'],
-            ['mid_BOWA', 'Mid bow BOWA (m)'],
-            ['tip_Angle_in', 'Tip inlet metal angle β₁ (°)'],
-            ['tip_Angle_out', 'Tip outlet metal angle β₂ (°)'],
-            ['tip_Chord', 'Tip chord length C (m)'],
-            ['tip_THmax_CH', 'Tip max relative thickness T (%)'],
-            ['tip_THmaxP', 'Tip thickness position TP'],
-            ['tip_SWA', 'Tip sweep SWA (m)'],
-            ['tip_BOWA', 'Tip bow BOWA (m)']
+            ['S0.Ain', 'span=0.angle_in_metal'],
+            ['S0.Aout', 'span=0.angle_out_metal'],
+            ['S0.Y', 'span=0.stack_offset_y'],
+            ['S0.Tmax', 'span=0.thickness.max_thickness'],
+            ['S0.Xt', 'span=0.thickness.max_thick_pos'],
+            ['S0.rLE', 'span=0.thickness.rcir_LE'],
+            ['S0.rTE', 'span=0.thickness.rcir_TE'],
+            ['S0.C1', 'span=0.camber.coefficient[1]'],
+            ['S0.C2', 'span=0.camber.coefficient[2]'],
+            ['S0.C3', 'span=0.camber.coefficient[3]'],
+            ['S0.C4', 'span=0.camber.coefficient[4]'],
+            ['S1.Ain', 'span=1.angle_in_metal'],
+            ['S1.Aout', 'span=1.angle_out_metal'],
+            ['S1.Y', 'span=1.stack_offset_y'],
+            ['S1.Tmax', 'span=1.thickness.max_thickness'],
+            ['S1.Xt', 'span=1.thickness.max_thick_pos'],
+            ['S1.rLE', 'span=1.thickness.rcir_LE'],
+            ['S1.rTE', 'span=1.thickness.rcir_TE'],
+            ['S1.C1', 'span=1.camber.coefficient[1]'],
+            ['S1.C2', 'span=1.camber.coefficient[2]'],
+            ['S1.C3', 'span=1.camber.coefficient[3]'],
+            ['S1.C4', 'span=1.camber.coefficient[4]']
         ];
 
         return headers.map(([short, full]) =>
@@ -337,9 +338,9 @@ const SolutionPreview = {
 
     // 渲染参数单元格
     renderParamCells(params) {
-        if (!params || params.length !== 21) {
+        if (!params || params.length !== 22) {
             const errorMsg = typeof t === 'function' ? t('param_error') : '参数错误';
-            return `<td colspan="21" style="color: red; font-size: 10px;">${errorMsg}</td>`;
+            return `<td colspan="22" style="color: red; font-size: 10px;">${errorMsg}</td>`;
         }
 
         return params.map(val => {

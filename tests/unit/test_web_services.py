@@ -16,8 +16,99 @@ from engine_agent.bootstrap import create_application_container
 from engine_agent.platform import Settings
 from engine_agent.platform.session_trash import SessionTrashError, SessionTrashManager
 from engine_agent.web.app import create_app
+from engine_agent.web.blueprints.sessions import _compressor_artifact_solution_state
 from engine_agent.web.services import WebServices
 from engine_agent.web.services.progress import ProgressBroker
+
+
+def test_compressor_solution_index_recovers_optimized_versions_from_artifacts() -> None:
+    task_id = "task_20260901_120000_compressor"
+    artifacts = [
+        {
+            "design_task_id": task_id,
+            "scheme_index": scheme,
+            "design_version": version,
+            "kind": "design_version",
+        }
+        for scheme, version in ((1, 1), (1, 2), (2, 1))
+    ]
+
+    rebuilt = _compressor_artifact_solution_state(
+        artifacts,
+        {
+            "component_state": {
+                "design_task_id": task_id,
+                "selected_scheme_index": 1,
+                "design_version": 2,
+                "overall_design_requirements": {
+                    "MassOut": 0.88,
+                    "PressRatio": 4.66,
+                    "IsEff2": 0.74,
+                },
+            }
+        },
+    )
+
+    assert rebuilt["design_tasks"][task_id]["scheme_count"] == 2
+    assert [
+        item["version"]
+        for item in rebuilt["scheme_versions"][f"{task_id}::1"]["versions"]
+    ] == [1, 2]
+    assert rebuilt["scheme_versions"][f"{task_id}::1"]["versions"][1][
+        "selected"
+    ] is True
+
+
+def test_current_solutions_reads_compressor_workspace_from_live_session_state(
+    tmp_path, monkeypatch
+) -> None:
+    from engine_agent.web.blueprints import sessions as sessions_blueprint
+
+    services = WebServices.from_container(_container(tmp_path))
+    session_id = "live-compressor-workspace"
+    task_id = "task_20260901_120001_compressor"
+    services.container.session_registry.save(session_id)
+    services.state.get_or_create_state(session_id)["state"] = {
+        "component_id": "performance",
+        "component_workspaces": {
+            "compressor": {
+                "design_tasks": {
+                    task_id: {
+                        "task_id": task_id,
+                        "timestamp": "2026-09-01T12:00:01",
+                        "targets": {"MassOut": 0.88},
+                        "scheme_count": 1,
+                    }
+                },
+                "scheme_versions": {
+                    f"{task_id}::1": {
+                        "current_version": 2,
+                        "versions": [
+                            {"version": 1, "source": "design"},
+                            {"version": 2, "source": "optimization"},
+                        ],
+                    }
+                },
+            }
+        },
+    }
+    monkeypatch.setattr(
+        sessions_blueprint,
+        "_read_design_version_params",
+        lambda *_args, **_kwargs: [float(index) for index in range(22)],
+    )
+    client = create_app(
+        {"TESTING": True}, services=services, initialize=False
+    ).test_client()
+
+    payload = client.get(
+        f"/api/solutions/current_session?session_id={session_id}"
+    ).get_json()
+
+    assert payload["status"] == "success"
+    assert payload["total_tasks"] == 1
+    assert payload["total_base_schemes"] == 1
+    assert payload["total_versions"] == 2
 
 
 def _container(tmp_path):
@@ -566,6 +657,114 @@ def test_main_stop_api_accepts_only_when_a_running_solver_handle_matches(
     }
 
 
+def test_main_stop_api_consults_live_controller_when_persisted_run_is_interrupted(
+    tmp_path,
+    monkeypatch,
+):
+    from engine_agent.web.blueprints import simulation as simulation_blueprint
+
+    container = _container(tmp_path)
+    services = WebServices.from_container(container)
+    session_id = "stop-interrupted-row"
+    turn_id = "turn-stop-interrupted-row"
+    container.session_registry.save(session_id)
+    container.session_repository.begin_turn(session_id, turn_id, status="running")
+    run = container.run_manager.start(
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id="exec-stop-interrupted-row",
+        design_task_id="task_20260831_120000",
+        scheme_index=3,
+        design_version=2,
+        kind="cfd",
+    )
+    container.run_manager.transition(
+        run.run_id,
+        "interrupted",
+        error="application_restart",
+    )
+    services.state.active_job_session_id = session_id
+    stop_requests = []
+
+    def request_stop(**kwargs):
+        stop_requests.append(kwargs)
+        return {
+            "matched_stop_handles": 1,
+            "matched_run_ids": [run.run_id],
+            "stop_state": "stop_requested",
+            "stop_confirm_timeout_seconds": 60.0,
+        }
+
+    monkeypatch.setattr(simulation_blueprint, "request_solve_stop", request_stop)
+    client = create_app(
+        {"TESTING": True},
+        services=services,
+        initialize=False,
+    ).test_client()
+
+    response = client.post(
+        "/api/simulation/stop",
+        json={"session_id": session_id, "scheme_index": 3, "run_id": run.run_id},
+    )
+
+    assert response.status_code == 202
+    assert stop_requests == [{"scheme_index": 3, "run_id": run.run_id}]
+    assert response.get_json()["matched_run_ids"] == [run.run_id]
+
+
+def test_main_stop_api_signals_real_live_controller_for_interrupted_row(tmp_path):
+    container = _container(tmp_path)
+    services = WebServices.from_container(container)
+    session_id = "stop-live-interrupted-row"
+    turn_id = "turn-stop-live-interrupted-row"
+    container.session_registry.save(session_id)
+    container.session_repository.begin_turn(session_id, turn_id, status="running")
+    run = container.run_manager.start(
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id="exec-stop-live-interrupted-row",
+        design_task_id="task_20260831_120001",
+        scheme_index=3,
+        design_version=2,
+        kind="cfd",
+    )
+    controller = container.component_runtime("compressor").simulation_controller
+    handle = controller.register(
+        session_id=session_id,
+        run_id=run.run_id,
+        scheme_index=3,
+        analysis_type="cfd",
+    )
+    container.run_manager.transition(
+        run.run_id,
+        "interrupted",
+        error="application_restart",
+    )
+    services.state.active_job_session_id = session_id
+    client = create_app(
+        {"TESTING": True},
+        services=services,
+        initialize=False,
+    ).test_client()
+
+    try:
+        response = client.post(
+            "/api/simulation/stop",
+            json={
+                "session_id": session_id,
+                "scheme_index": 3,
+                "run_id": run.run_id,
+            },
+        )
+    finally:
+        controller.unregister_run(run.run_id)
+
+    assert response.status_code == 202
+    assert handle.stop_event.is_set() is True
+    assert handle.stop_state == "stop_requested"
+    assert response.get_json()["matched_run_ids"] == [run.run_id]
+
+
 def test_main_stop_api_reports_idle_without_a_matched_handle(tmp_path, monkeypatch):
     from engine_agent.web.blueprints import simulation as simulation_blueprint
 
@@ -839,6 +1038,55 @@ def test_session_gallery_and_visualization_history_hide_staged_and_tampered(tmp_
     assert [item["artifact_id"] for item in restored["gallery_images"]] == [ready_image.artifact_id]
 
 
+def test_simulation_run_projection_recovers_component_structural_result_directory(
+    tmp_path,
+):
+    container = _container(tmp_path)
+    services = WebServices.from_container(container)
+    session_id = "turbine-structural-projection"
+    turn_id = "turn-turbine-structural"
+    container.session_registry.save(session_id)
+    container.session_repository.begin_turn(session_id, turn_id, status="running")
+    run = container.run_manager.start(
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id="exec-turbine-structural",
+        design_task_id="task_20260831_230000_turbine_structural",
+        scheme_index=1,
+        design_version=1,
+        kind="turbine_structural",
+        metadata={"component_id": "turbine"},
+    )
+    result_dir = run.result_path(container.runtime_paths, "structural-results")
+    result_dir.mkdir(parents=True)
+    (result_dir / "tecplot.plt").write_bytes(b"plot")
+    artifact = container.run_manager.register_existing(
+        result_dir,
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id="exec-turbine-structural",
+        run_context=run,
+        role="result",
+        kind="turbine_structural_results",
+        retention="successful_result",
+        status="ready",
+    )
+    container.run_manager.transition(run.run_id, "succeeded", stage="terminal")
+
+    client = create_app(
+        {"TESTING": True},
+        services=services,
+        initialize=False,
+    ).test_client()
+    payload = client.get(f"/api/sessions/{session_id}/simulation-runs").get_json()
+    projected = next(item for item in payload["simulation_runs"] if item["run_id"] == run.run_id)
+
+    assert projected["component_id"] == "turbine"
+    assert projected["analysis_type"] == "structural"
+    assert projected["presentation"]["status"] == "ready"
+    assert projected["presentation"]["artifact_id"] == artifact.artifact_id
+
+
 def test_simulation_run_projection_keeps_cfd_monitor_and_structural_viewer_independent(
     tmp_path,
 ):
@@ -937,7 +1185,7 @@ def test_simulation_run_projection_keeps_cfd_monitor_and_structural_viewer_indep
     cfd_dir.mkdir(parents=True)
     performance_file = cfd_dir / "performance.txt"
     performance_file.write_text(
-        "Flow Rate\tEfficiency\tPressure Ratio\n" "14.93 [kg/s]\t0.8608 [-]\t1.501 [-]\n",
+        "IsEff2\tMassOut\tPressRatio\n" "0.7608 [-]\t0.856 [kg/s]\t4.675 [-]\n",
         encoding="utf-8",
     )
     cfd_artifact = container.run_manager.register_existing(
@@ -993,9 +1241,9 @@ def test_simulation_run_projection_keeps_cfd_monitor_and_structural_viewer_indep
     }
     assert replayed[cfd.run_id]["monitor"]["status"] == "stopped"
     assert replayed[cfd.run_id]["performance"] == {
-        "flow_rate": 14.93,
-        "efficiency": 0.8608,
-        "pressure_ratio": 1.501,
+        "IsEff2": 0.7608,
+        "MassOut": 0.856,
+        "PressRatio": 4.675,
     }
     assert replayed[cfd.run_id]["presentation"]["artifact_id"] == cfd_artifact.artifact_id
     assert replayed[structural.run_id]["performance"] == {}
@@ -1395,6 +1643,162 @@ def test_chat_route_uses_injected_workflow_registry_and_progress(tmp_path):
         '"stage": "all_complete"' in event
         for event in services.progress.backlogs[("injected-chat", turn_id)]
     )
+
+
+def test_chat_planning_mode_is_validated_persisted_and_restored(tmp_path):
+    services = WebServices.from_container(_container(tmp_path))
+    observed_modes: list[str] = []
+
+    class Workflow:
+        def invoke(self, state):
+            observed_modes.append(state["planning_mode"])
+            return {
+                **state,
+                "messages": [*state["messages"], AIMessage(content="finished")],
+                "final_result": "finished",
+                "waiting_for_user": False,
+                "error_message": None,
+            }
+
+    class Callbacks:
+        @contextmanager
+        def bind(self, _session_id, _turn_id=None):
+            yield
+
+    services.runtime_config.workflow = Workflow()
+    services.callbacks = Callbacks()
+    application = create_app({"TESTING": True}, services=services, initialize=False)
+    client = application.test_client()
+
+    invalid = client.post(
+        "/api/chat",
+        json={
+            "session_id": "planning-mode-session",
+            "message": "hello",
+            "planning_mode": "unknown",
+        },
+    )
+    assert invalid.status_code == 400
+
+    deep = client.post(
+        "/api/chat",
+        json={
+            "session_id": "planning-mode-session",
+            "turn_id": "planning-mode-turn-1",
+            "message": "设计总体方案",
+            "component_id": "performance",
+            "planning_mode": "deep",
+        },
+    )
+    assert deep.status_code == 200
+    assert deep.get_json()["planning_mode"] == "deep"
+
+    fast = client.post(
+        "/api/chat",
+        json={
+            "session_id": "planning-mode-session",
+            "turn_id": "planning-mode-turn-2",
+            "message": "设计涡轮方案",
+            "component_id": "turbine",
+            "planning_mode": "fast",
+        },
+    )
+    assert fast.status_code == 200
+    assert fast.get_json()["planning_mode"] == "fast"
+    assert observed_modes == ["deep", "fast"]
+
+    restored = client.post("/api/sessions/planning-mode-session/restore")
+    assert restored.status_code == 200
+    assert restored.get_json()["planning_mode"] == "fast"
+    persisted = services.container.session_repository.load("planning-mode-session")
+    assert persisted["current_state"]["planning_mode"] == "fast"
+
+
+def test_full_access_mode_is_validated_persisted_and_restored(tmp_path):
+    services = WebServices.from_container(_container(tmp_path))
+    observed_modes: list[bool] = []
+
+    class Workflow:
+        def invoke(self, state):
+            observed_modes.append(state["full_access_mode"])
+            return {
+                **state,
+                "messages": [*state["messages"], AIMessage(content="finished")],
+                "final_result": "finished",
+                "waiting_for_user": False,
+                "error_message": None,
+            }
+
+    class Callbacks:
+        @contextmanager
+        def bind(self, _session_id, _turn_id=None):
+            yield
+
+    services.runtime_config.workflow = Workflow()
+    services.callbacks = Callbacks()
+    application = create_app({"TESTING": True}, services=services, initialize=False)
+    client = application.test_client()
+
+    invalid_chat = client.post(
+        "/api/chat",
+        json={
+            "session_id": "full-access-session",
+            "message": "hello",
+            "full_access_mode": "true",
+        },
+    )
+    assert invalid_chat.status_code == 400
+
+    invalid_save = client.post(
+        "/api/sessions/save",
+        json={
+            "session_id": "full-access-session",
+            "full_access_mode": 1,
+        },
+    )
+    assert invalid_save.status_code == 400
+
+    enabled = client.post(
+        "/api/sessions/save",
+        json={
+            "session_id": "full-access-session",
+            "full_access_mode": True,
+        },
+    )
+    assert enabled.status_code == 200
+    assert enabled.get_json()["full_access_mode"] is True
+
+    inherited = client.post(
+        "/api/chat",
+        json={
+            "session_id": "full-access-session",
+            "turn_id": "full-access-turn-1",
+            "message": "执行压气机设计点仿真",
+            "component_id": "compressor",
+        },
+    )
+    assert inherited.status_code == 200
+    assert inherited.get_json()["full_access_mode"] is True
+
+    disabled = client.post(
+        "/api/chat",
+        json={
+            "session_id": "full-access-session",
+            "turn_id": "full-access-turn-2",
+            "message": "执行涡轮设计点仿真",
+            "component_id": "turbine",
+            "full_access_mode": False,
+        },
+    )
+    assert disabled.status_code == 200
+    assert disabled.get_json()["full_access_mode"] is False
+    assert observed_modes == [True, False]
+
+    restored = client.post("/api/sessions/full-access-session/restore")
+    assert restored.status_code == 200
+    assert restored.get_json()["full_access_mode"] is False
+    persisted = services.container.session_repository.load("full-access-session")
+    assert persisted["current_state"]["full_access_mode"] is False
 
 
 def test_chat_route_does_not_duplicate_messages_recorded_by_workflow(tmp_path):

@@ -14,7 +14,7 @@ def geometry_preprocessing_tool(design_csv_path: str, output_folder: str = "") -
 
     **修改说明**：
     - 封装geometry_generate模块的前处理功能
-    - 将21维设计参数转换为CAD系统可用的几何数据
+    - 将22维设计参数转换为CAD系统可用的几何数据
 
     **为什么需要这个工具**：
     - 完整的设计流程：设计参数 → 几何文件 → CAD建模 → CFD分析

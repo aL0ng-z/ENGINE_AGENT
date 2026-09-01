@@ -10,57 +10,55 @@ from typing import Any
 from engine_agent.platform.design_identity import design_task_id_for_execution
 
 from ..session import get_memory
+from ..state import BLADE_22D_PARAM_NAMES
 from ..tool_execution import (
     current_tool_execution,
     invoke_component_operation,
 )
-from .planning import BLADE_21D_PARAMS_ORDER
+from .planning import BLADE_22D_PARAMS_ORDER
 
-DESIGN_PARAMETER_KEYS = (
-    "root_Angle_in（叶根进口金属角[°]）",
-    "root_Angle_out（叶根出口金属角[°]）",
-    "root_Chord（叶根弦长[m]）",
-    "root_THmax_CH（叶根最大相对厚度[%]）",
-    "root_THmaxP（叶根最大相对厚度位置[-]）",
-    "root_SWA（叶根掠[m]）",
-    "root_BOWA（叶根弯[m]）",
-    "mid_Angle_in（叶中进口金属角[°]）",
-    "mid_Angle_out（叶中出口金属角[°]）",
-    "mid_Chord（叶中弦长[m]）",
-    "mid_THmax_CH（叶中最大相对厚度[%]）",
-    "mid_THmaxP（叶中最大相对厚度位置[-]）",
-    "mid_SWA（叶中掠[m]）",
-    "mid_BOWA（叶中弯[m]）",
-    "tip_Angle_in（叶顶进口金属角[°]）",
-    "tip_Angle_out（叶顶出口金属角[°]）",
-    "tip_Chord（叶顶弦长[m]）",
-    "tip_THmax_CH（叶顶最大相对厚度[%]）",
-    "tip_THmaxP（叶顶最大相对厚度位置[-]）",
-    "tip_SWA（叶顶掠[m]）",
-    "tip_BOWA（叶顶弯[m]）",
-)
+DESIGN_PARAMETER_KEYS = BLADE_22D_PARAM_NAMES
 
 _PERFORMANCE_KEYS = {
-    "flow_rate": "mass flow rate（预测流量[kg/s]）",
-    "efficiency": "isentropic efficiency（预测等熵效率[-]）",
-    "pressure_ratio": "total pressure ratio（预测总压比[-]）",
+    "MassOut": "MassOut",
+    "IsEff2": "IsEff2",
+    "PressRatio": "PressRatio",
 }
+
+
+def invalidate_whole_engine_geometry(state: dict[str, Any]) -> None:
+    """Drop a saved assembly when the active compressor design changes."""
+
+    workspaces = state.get("component_workspaces")
+    if not isinstance(workspaces, dict):
+        return
+    performance = workspaces.get("performance")
+    if not isinstance(performance, dict):
+        return
+    performance.pop("visualization_path", None)
+    performance.pop("visualization_json_path", None)
+    nested = performance.get("component_state")
+    if isinstance(nested, dict):
+        nested.pop("visualization_path", None)
+        nested.pop("visualization_json_path", None)
+        nested.pop("geometry_readiness", None)
 
 
 def _finite_values(values: list[Any]) -> list[float]:
     normalized = [float(value) for value in values]
-    if len(normalized) != 21 or not all(math.isfinite(value) for value in normalized):
-        raise ValueError("manual design must contain exactly 21 finite parameters")
+    if len(normalized) != 22 or not all(math.isfinite(value) for value in normalized):
+        raise ValueError("manual design must contain exactly 22 finite parameters")
     return normalized
 
 
 def persist_manual_design(state: dict[str, Any], params: Mapping[str, Any]) -> dict[str, Any]:
     """Normalize complete direct input into one durable ``manual_input`` design."""
 
+    invalidate_whole_engine_geometry(state)
     execution = current_tool_execution()
     if execution is None:
         raise RuntimeError("manual design persistence requires an active execution")
-    values = _finite_values([params[key] for key in BLADE_21D_PARAMS_ORDER])
+    values = _finite_values([params[key] for key in BLADE_22D_PARAMS_ORDER])
     task_id = design_task_id_for_execution(
         execution.context.execution_id,
         int(state.get("current_task_index", 0)) + 1,
@@ -77,7 +75,8 @@ def persist_manual_design(state: dict[str, Any], params: Mapping[str, Any]) -> d
     design_ref = {"design_task_id": task_id, "schemes": [reference]}
     scheme = dict(zip(DESIGN_PARAMETER_KEYS, values, strict=True))
     design_params = {
-        "第1个设计结果": scheme,
+        "parameter_contract": "centrifugal-22d-v1",
+        "designs": [{"rank": 1, "params_22d": values, "params_by_name": scheme}],
         "task_id": task_id,
         "scheme_count": 1,
         "design_ref": design_ref,
@@ -130,6 +129,7 @@ def update_active_design_selection(
 ) -> dict[str, Any]:
     """Select exact versions and persist a safe active reference."""
 
+    invalidate_whole_engine_geometry(state)
     schemes = [
         invoke_component_operation(
             "compressor",
@@ -153,6 +153,7 @@ def update_design_ref_version(
 ) -> dict[str, Any]:
     """Replace one scheme reference after a successful immutable version write."""
 
+    invalidate_whole_engine_geometry(state)
     reference = invoke_component_operation(
         "compressor", "describe_design_version", task_id, scheme_index, version
     )
@@ -187,8 +188,9 @@ def record_evaluated_performance(
     """Store the latest evaluated metrics with their actual scheme identities."""
 
     performance: dict[str, dict[str, float]] = {}
+    predictions = list(result.get("predictions") or [])
     for ordinal, scheme_index in enumerate(scheme_indices, start=1):
-        item = result.get(f"第{ordinal}个设计性能结果", {})
+        item = predictions[ordinal - 1].get("performance", {}) if ordinal <= len(predictions) else {}
         if not isinstance(item, Mapping):
             continue
         metrics: dict[str, float] = {}
@@ -206,17 +208,17 @@ def record_evaluated_performance(
 
 def _predicted_performance(design_params: Mapping[str, Any]) -> dict[str, dict[str, float]]:
     result: dict[str, dict[str, float]] = {}
-    for key, scheme in design_params.items():
-        match = re.fullmatch(r"第(\d+)个设计结果", str(key))
-        if match is None or not isinstance(scheme, Mapping):
+    for ordinal, scheme in enumerate(design_params.get("designs") or [], start=1):
+        if not isinstance(scheme, Mapping):
             continue
+        performance = scheme.get("predicted_performance") or {}
         metrics: dict[str, float] = {}
         for name, field in _PERFORMANCE_KEYS.items():
-            value = scheme.get(field)
+            value = performance.get(field)
             if isinstance(value, (int, float)) and math.isfinite(float(value)):
                 metrics[name] = float(value)
         if metrics:
-            result[str(int(match.group(1)))] = metrics
+            result[str(ordinal)] = metrics
     return result
 
 
@@ -229,12 +231,12 @@ def select_performance_superlative(
 
     normalized = (text or "").lower()
     metric = None
-    if any(token in normalized for token in ("效率", "efficiency")):
-        metric = "efficiency"
-    elif any(token in normalized for token in ("流量", "flow")):
-        metric = "flow_rate"
-    elif any(token in normalized for token in ("压比", "pressure ratio")):
-        metric = "pressure_ratio"
+    if any(token in normalized for token in ("效率", "iseff2")):
+        metric = "IsEff2"
+    elif any(token in normalized for token in ("流量", "flow", "massout")):
+        metric = "MassOut"
+    elif any(token in normalized for token in ("压比", "pressure ratio", "pressratio")):
+        metric = "PressRatio"
     if metric is None:
         return None
     highest = any(

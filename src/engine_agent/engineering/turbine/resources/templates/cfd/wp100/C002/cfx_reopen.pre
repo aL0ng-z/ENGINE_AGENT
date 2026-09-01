@@ -1,0 +1,13 @@
+# WP100 CFX-Pre 21.2 CFX/DEF reopen-validation template.
+# Double-brace tokens are rendered by EngineAgent's turbine CFD adapter.
+
+COMMAND FILE:
+  CFX Pre Version = 21.2
+END
+
+> load filename={{CASE_PATH}}, mode=cfx, overwrite=On
+> exportccl filename={{VALIDATED_CASE_STATE_PATH}}
+> close deleteLibrary=On
+> load filename={{DEFINITION_PATH}}, mode=def, overwrite=On
+> exportccl filename={{VALIDATED_DEFINITION_STATE_PATH}}
+> close deleteLibrary=On

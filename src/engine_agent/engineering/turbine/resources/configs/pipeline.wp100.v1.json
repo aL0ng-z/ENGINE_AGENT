@@ -1,0 +1,9 @@
+{
+  "schema_version": "wp100_pipeline_resource_profile_v1",
+  "profile_id": "WP100_PIPELINE_V1",
+  "design_parameter_contract": "configs/design_parameter_contract.wp100.v1.json",
+  "baseline_package": "configs/baselines/wp100/B001_P001_D001_FINAL20260807",
+  "mesh_template": "templates/mesh/wp100/M003",
+  "cfx_template": "templates/cfd/wp100/C002",
+  "cfdpost_template": "templates/cfdpost/wp100/P001/WP100_turb_110_exp.cst"
+}

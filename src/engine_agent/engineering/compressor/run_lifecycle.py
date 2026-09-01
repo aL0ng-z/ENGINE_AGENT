@@ -26,6 +26,7 @@ from engine_agent.tooling.contracts import (
 )
 
 from .optimization.artifacts import FilesystemOptimizationArtifactWriter
+from .geometry.assembly import read_centrifugal_row_periodicities
 from .paths import (
     DesignVersionConflictError,
     design_storage_id,
@@ -50,6 +51,11 @@ _DEFERRED_PROGRESS_STAGES = frozenset(
         "visualization_pending",
     }
 )
+_CFD_FLOW_DOMAIN_ROWS = {
+    "impeller": "impeller",
+    "diffuser_radial": "diff_rad",
+    "diffuser_axial": "diff_ax",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -530,7 +536,8 @@ def _write_design_manifest(path: Path, identity: RunIdentity, manager: Any) -> N
             }
         )
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "parameter_contract": "centrifugal-22d-v1",
         "design_storage_id": design_storage_id(identity.design_task_id),
         "design_task_id": identity.design_task_id,
         "scheme_index": identity.scheme_index,
@@ -555,7 +562,8 @@ def _ensure_staged_design_identity(path: Path, identity: RunIdentity, manager: A
     payload = (
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": 2,
+                "parameter_contract": "centrifugal-22d-v1",
                 "design_storage_id": design_storage_id(identity.design_task_id),
                 "design_task_id": identity.design_task_id,
             },
@@ -1106,6 +1114,32 @@ def _write_presentation_manifest(
         raise ValueError("structural presentation requires at least one .plt file")
     if viz_type == "cfd" and (signature["flow_csv_count"] < 1 or not signature["has_performance"]):
         raise ValueError("CFD presentation requires *_flow.csv and performance.txt")
+    domain_periodicities: dict[str, int] = {}
+    blade_periodicity: int | None = None
+    if viz_type == "cfd":
+        mesh_directory = directory.parent / "mesh"
+        geomturbo_files = sorted(mesh_directory.glob("*.geomTurbo"))
+        if geomturbo_files:
+            row_periodicities = read_centrifugal_row_periodicities(geomturbo_files[0])
+            domain_periodicities = {
+                domain: row_periodicities[row]
+                for row, domain in _CFD_FLOW_DOMAIN_ROWS.items()
+                if row in row_periodicities
+            }
+    elif viz_type == "structural":
+        geomturbo_files = sorted(directory.glob("scheme*_scaled.geomTurbo"))
+        if not geomturbo_files:
+            geomturbo_files = sorted(directory.glob("*.geomTurbo"))
+        for geomturbo_file in geomturbo_files:
+            try:
+                candidate = read_centrifugal_row_periodicities(geomturbo_file).get(
+                    "impeller"
+                )
+            except (OSError, UnicodeError, ValueError):
+                continue
+            if candidate is not None:
+                blade_periodicity = int(candidate)
+                break
     payload = {
         "schema": _PRESENTATION_SCHEMA,
         "version": _PRESENTATION_SCHEMA_VERSION,
@@ -1120,13 +1154,19 @@ def _write_presentation_manifest(
         },
         "signature": signature,
     }
+    if domain_periodicities:
+        payload["domain_periodicities"] = domain_periodicities
+    if blade_periodicity is not None:
+        payload["blade_periodicity"] = int(blade_periodicity)
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     target = directory / _PRESENTATION_MANIFEST
     if target.exists():
         if target.read_text(encoding="utf-8") != encoded:
             raise RuntimeError(f"presentation manifest conflicts with existing file: {target}")
         return
-    temporary = directory / f".{_PRESENTATION_MANIFEST}.{uuid.uuid4().hex}.tmp"
+    # Keep the atomic sibling short enough for Windows workspaces that still
+    # enforce MAX_PATH; the destination name and exclusive create retain safety.
+    temporary = directory / f".p.{uuid.uuid4().hex[:8]}.tmp"
     try:
         with temporary.open("x", encoding="utf-8", newline="\n") as stream:
             stream.write(encoded)
@@ -1414,9 +1454,10 @@ def infer_run_identity(
         or metadata.get("version")
         or 1
     )
-    design_task_id = (
-        values.get("design_task_id") or values.get("task_id") or metadata.get("design_task_id")
-    )
+    payload_design_task_id = values.get("design_task_id")
+    if not payload_design_task_id and kind != "optimization":
+        payload_design_task_id = values.get("task_id")
+    design_task_id = payload_design_task_id or metadata.get("design_task_id")
     if not design_task_id:
         manager = metadata.get("run_manager")
         repository = getattr(manager, "repository", None)

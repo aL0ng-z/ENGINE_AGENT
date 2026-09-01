@@ -8,11 +8,16 @@ from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
+from engine_agent.engineering.turbomachinery_postprocess import (
+    is_b2b_postprocess_request,
+)
+
 from .prompts import get_lang_from_state, get_msg
 
 from ..shared import callbacks, task_results as task_result_contract
 from ..shared.callbacks import _send_task_result
 from ..session import get_memory
+from ..session.workspace import project_component_workspace
 from ..session.context_builder import ContextPurpose
 from ..session.context_compression import (
     ContextCompressionError,
@@ -21,6 +26,7 @@ from ..session.context_compression import (
 from ..session.context_projection import build_memory_context
 from ..state import (
     AgentNames,
+    BLADE_22D_PARAMETER_SPECS,
     CHARACTERISTIC_CONFIG_DEFAULTS,
     EdgeConditions,
     MultiAgentState,
@@ -33,213 +39,25 @@ import math
 import re
 import time
 
-BLADE_21D_PARAMS = {
-    # 叶根参数（root） - β₁/β₂/C/T/TP/RS/RB
-    "root_Angle_in": {
-        "name": "叶根前缘金属角(β₁)",
-        "unit": "°",
-        "range": (43, 63),
-        "default": 53,
-        "aliases": [
-            "root le angle",
-            "root leading edge",
-            "root inlet angle",
-            "root beta1",
-            "root β1",
-            "叶根进口角",
-            "叶根前缘角",
-        ],
-    },
-    "root_Angle_out": {
-        "name": "叶根尾缘金属角(β₂)",
-        "unit": "°",
-        "range": (-36, -16),
-        "default": -26,
-        "aliases": [
-            "root te angle",
-            "root trailing edge",
-            "root outlet angle",
-            "root beta2",
-            "root β2",
-            "叶根出口角",
-            "叶根尾缘角",
-        ],
-    },
-    "root_Chord": {
-        "name": "叶根弦长(C)",
-        "unit": "m",
-        "range": (0.13, 0.21),
-        "default": 0.17,
-        "aliases": ["root chord", "root chord length", "叶根弦长"],
-    },
-    "root_THmax_CH": {
-        "name": "叶根最大相对厚度(T)",
-        "unit": "%",
-        "range": (12, 18),
-        "default": 15,
-        "aliases": ["root thickness", "root max thickness", "root relative thickness", "叶根厚度"],
-    },
-    "root_THmaxP": {
-        "name": "叶根最大相对厚度位置(TP)",
-        "unit": "-",
-        "range": (0.35, 0.65),
-        "default": 0.5,
-        "aliases": ["root thickness position", "root max thickness position", "叶根厚度位置"],
-    },
-    "root_SWA": {
-        "name": "叶根掠(RS)",
-        "unit": "m",
-        "range": (-0.015, 0.015),
-        "default": 0.001,
-        "aliases": ["root sweep", "root rotor sweep", "叶根掠"],
-    },
-    "root_BOWA": {
-        "name": "叶根弯(RB)",
-        "unit": "m",
-        "range": (-0.015, 0.015),
-        "default": 0.001,
-        "aliases": ["root bend", "root rotor bend", "root lean", "叶根弯"],
-    },
-    # 叶中参数（mid） - β₁/β₂/C/T/TP/RS/RB
-    "mid_Angle_in": {
-        "name": "叶中前缘金属角(β₁)",
-        "unit": "°",
-        "range": (45, 65),
-        "default": 55,
-        "aliases": [
-            "mid le angle",
-            "mid leading edge",
-            "mid inlet angle",
-            "mid beta1",
-            "mid β1",
-            "叶中进口角",
-            "叶中前缘角",
-        ],
-    },
-    "mid_Angle_out": {
-        "name": "叶中尾缘金属角(β₂)",
-        "unit": "°",
-        "range": (23, 43),
-        "default": 33,
-        "aliases": [
-            "mid te angle",
-            "mid trailing edge",
-            "mid outlet angle",
-            "mid beta2",
-            "mid β2",
-            "叶中出口角",
-            "叶中尾缘角",
-        ],
-    },
-    "mid_Chord": {
-        "name": "叶中弦长(C)",
-        "unit": "m",
-        "range": (0.13, 0.21),
-        "default": 0.1675,
-        "aliases": ["mid chord", "mid chord length", "midspan chord", "叶中弦长"],
-    },
-    "mid_THmax_CH": {
-        "name": "叶中最大相对厚度(T)",
-        "unit": "%",
-        "range": (8, 12),
-        "default": 10,
-        "aliases": ["mid thickness", "mid max thickness", "mid relative thickness", "叶中厚度"],
-    },
-    "mid_THmaxP": {
-        "name": "叶中最大相对厚度位置(TP)",
-        "unit": "-",
-        "range": (0.42, 0.62),
-        "default": 0.52,
-        "aliases": ["mid thickness position", "mid max thickness position", "叶中厚度位置"],
-    },
-    "mid_SWA": {
-        "name": "叶中掠(RS)",
-        "unit": "m",
-        "range": (-0.015, 0.015),
-        "default": 0.002,
-        "aliases": ["mid sweep", "mid rotor sweep", "叶中掠"],
-    },
-    "mid_BOWA": {
-        "name": "叶中弯(RB)",
-        "unit": "m",
-        "range": (-0.015, 0.015),
-        "default": 0.003,
-        "aliases": ["mid bend", "mid rotor bend", "mid lean", "叶中弯"],
-    },
-    # 叶顶参数（tip） - β₁/β₂/C/T/TP/RS/RB
-    "tip_Angle_in": {
-        "name": "叶顶前缘金属角(β₁)",
-        "unit": "°",
-        "range": (60, 80),
-        "default": 70,
-        "aliases": [
-            "tip le angle",
-            "tip leading edge",
-            "tip inlet angle",
-            "tip beta1",
-            "tip β1",
-            "叶顶进口角",
-            "叶顶前缘角",
-        ],
-    },
-    "tip_Angle_out": {
-        "name": "叶顶尾缘金属角(β₂)",
-        "unit": "°",
-        "range": (50, 70),
-        "default": 60,
-        "aliases": [
-            "tip te angle",
-            "tip trailing edge",
-            "tip outlet angle",
-            "tip beta2",
-            "tip β2",
-            "叶顶出口角",
-            "叶顶尾缘角",
-        ],
-    },
-    "tip_Chord": {
-        "name": "叶顶弦长(C)",
-        "unit": "m",
-        "range": (0.13, 0.21),
-        "default": 0.167,
-        "aliases": ["tip chord", "tip chord length", "blade tip chord", "叶顶弦长"],
-    },
-    "tip_THmax_CH": {
-        "name": "叶顶最大相对厚度(T)",
-        "unit": "%",
-        "range": (3, 7),
-        "default": 5,
-        "aliases": ["tip thickness", "tip max thickness", "tip relative thickness", "叶顶厚度"],
-    },
-    "tip_THmaxP": {
-        "name": "叶顶最大相对厚度位置(TP)",
-        "unit": "-",
-        "range": (0.4, 0.6),
-        "default": 0.5,
-        "aliases": ["tip thickness position", "tip max thickness position", "叶顶厚度位置"],
-    },
-    "tip_SWA": {
-        "name": "叶顶掠(RS)",
-        "unit": "m",
-        "range": (-0.015, 0.015),
-        "default": 0.002,
-        "aliases": ["tip sweep", "tip rotor sweep", "叶顶掠"],
-    },
-    "tip_BOWA": {
-        "name": "叶顶弯(RB)",
-        "unit": "m",
-        "range": (-0.015, 0.015),
-        "default": 0.002,
-        "aliases": ["tip bend", "tip rotor bend", "tip lean", "叶顶弯"],
-    },
+# The agent-level metadata is rebuilt from the single packaged centrifugal
+# contract.  This assignment deliberately makes the model-column order the
+# only executable parameter definition used by parsing, sweeps and prompts.
+BLADE_22D_PARAMS = {
+    spec.name: {
+        "name": spec.name,
+        "unit": spec.unit,
+        "range": (spec.minimum, spec.maximum),
+        "default": spec.default,
+        "aliases": [spec.name],
+    }
+    for spec in BLADE_22D_PARAMETER_SPECS
 }
-
-BLADE_21D_PARAMS_ORDER = list(BLADE_21D_PARAMS)
+BLADE_22D_PARAMS_ORDER = list(BLADE_22D_PARAMS)
 
 
 def parse_user_blade_params(user_input: str, llm: ChatOpenAI = None) -> Dict[str, float]:
     """
-    从用户输入中解析21维叶片参数
+    从用户输入中解析22维叶片参数
 
     返回: Dict[param_name, value] - 用户提供的参数
     """
@@ -252,7 +70,7 @@ def parse_user_blade_params(user_input: str, llm: ChatOpenAI = None) -> Dict[str
 
 用户说："{user_input}"
 
-叶片有21个几何参数：{', '.join(BLADE_21D_PARAMS_ORDER)}
+离心压气机设计有22个正式参数：{', '.join(BLADE_22D_PARAMS_ORDER)}
 
 请识别用户明确提到的参数和数值，返回JSON格式：{{"参数名": 数值, ...}}
 
@@ -272,8 +90,8 @@ def parse_user_blade_params(user_input: str, llm: ChatOpenAI = None) -> Dict[str
     if not extracted_params:
         print(f"[ParameterExtraction] 尝试关键词匹配...")
         number_pattern = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
-        # 尝试匹配“叶根弦长为0.17m”“root_Angle_out=-26”等格式。
-        for param_key, param_info in BLADE_21D_PARAMS.items():
+        # 支持“span=0.angle_in_metal=-43.2”等正式参数名与数值格式。
+        for param_key, param_info in BLADE_22D_PARAMS.items():
             labels = [param_key, param_info["name"], *param_info.get("aliases", [])]
             for label in labels:
                 pattern = rf"{re.escape(label)}\s*(?:为|是|=|:)\s*({number_pattern})"
@@ -287,17 +105,17 @@ def parse_user_blade_params(user_input: str, llm: ChatOpenAI = None) -> Dict[str
 
 def validate_blade_params(params: Dict[str, float]) -> tuple[bool, list]:
     """
-    验证21维参数是否在合理范围内
+    验证22维参数是否在合理范围内
 
     返回: (is_valid, error_messages)
     """
     errors = []
     for param_key, value in params.items():
-        if param_key not in BLADE_21D_PARAMS:
+        if param_key not in BLADE_22D_PARAMS:
             errors.append(f"未知参数：{param_key}")
             continue
 
-        param_info = BLADE_21D_PARAMS[param_key]
+        param_info = BLADE_22D_PARAMS[param_key]
         min_val, max_val = param_info["range"]
 
         try:
@@ -330,58 +148,38 @@ def format_missing_params_question(
     Returns:
         格式化的问题字符串
     """
-    missing_params = [key for key in BLADE_21D_PARAMS_ORDER if key not in provided_params]
+    missing_params = [key for key in BLADE_22D_PARAMS_ORDER if key not in provided_params]
 
-    question = f"❓ **{task_type}需要21维叶片几何参数。**\n\n"
+    question = f"❓ **{task_type}需要离心压气机正式22维参数。**\n\n"
 
     if provided_params:
         question += "✅ **已提供的参数：**\n"
         for key, value in provided_params.items():
-            if key in BLADE_21D_PARAMS:
-                param_info = BLADE_21D_PARAMS[key]
+            if key in BLADE_22D_PARAMS:
+                param_info = BLADE_22D_PARAMS[key]
                 question += f"  • {param_info['name']}（{key}）= {value} {param_info['unit']}\n"
         question += "\n"
 
     if missing_params:
         question += f"⚠️ **缺失的参数（共{len(missing_params)}个）：**\n"
 
-        # 分组显示：叶根、叶中、叶顶
-        root_missing = [k for k in missing_params if k.startswith("root_")]
-        mid_missing = [k for k in missing_params if k.startswith("mid_")]
-        tip_missing = [k for k in missing_params if k.startswith("tip_")]
-
-        if root_missing:
-            question += "\n**叶根参数（root）：**\n"
-            for key in root_missing:
-                param_info = BLADE_21D_PARAMS[key]
+        for span, label in (("span=0.", "Span 0"), ("span=1.", "Span 1")):
+            span_missing = [key for key in missing_params if key.startswith(span)]
+            if not span_missing:
+                continue
+            question += f"\n**{label}：**\n"
+            for key in span_missing:
+                param_info = BLADE_22D_PARAMS[key]
                 question += (
-                    f"  • {param_info['name']}（{key}）"
-                    f"- 范围：{param_info['range']}，单位：{param_info['unit']}\n"
-                )
-
-        if mid_missing:
-            question += "\n**叶中参数（mid）：**\n"
-            for key in mid_missing:
-                param_info = BLADE_21D_PARAMS[key]
-                question += (
-                    f"  • {param_info['name']}（{key}）"
-                    f"- 范围：{param_info['range']}，单位：{param_info['unit']}\n"
-                )
-
-        if tip_missing:
-            question += "\n**叶顶参数（tip）：**\n"
-            for key in tip_missing:
-                param_info = BLADE_21D_PARAMS[key]
-                question += (
-                    f"  • {param_info['name']}（{key}）"
-                    f"- 范围：{param_info['range']}，单位：{param_info['unit']}\n"
+                    f"  • {key} - 范围：{param_info['range']}，"
+                    f"单位：{param_info['unit']}\n"
                 )
 
         question += "\n💡 **建议：**\n"
         question += (
-            "1. 如果您没有具体的参数，可以说「我需要设计一个叶片」，系统会根据性能目标自动生成\n"
+            "1. 如果您没有完整参数，可以先按性能目标生成离心压气机方案\n"
         )
-        question += "2. 如果您有部分参数，请逐个提供，例如：「叶根弦长为0.6m，叶根进口角为57度」\n"
+        question += "2. 部分参数请使用正式字段名，例如：span=0.angle_in_metal=-43.2\n"
 
     return question
 
@@ -569,7 +367,13 @@ def format_missing_required_params_message(
     return question
 
 
-def create_llm(temperature: float = 0.5) -> ChatOpenAI:
+def create_llm(
+    temperature: float = 0.5,
+    *,
+    timeout_seconds: float | None = None,
+    max_retries: int | None = None,
+    max_tokens: int | None = None,
+) -> ChatOpenAI:
     """创建LLM实例（与单智能体一致）"""
     settings = current_execution_settings()
     api_key = settings.openai_api_key
@@ -591,13 +395,35 @@ def create_llm(temperature: float = 0.5) -> ChatOpenAI:
         "temperature": temperature,
         "timeout": max(
             1.0,
-            float(settings.environment_value("ENGINE_AGENT_LLM_TIMEOUT_SECONDS", "120") or "120"),
+            float(
+                timeout_seconds
+                if timeout_seconds is not None
+                else settings.environment_value(
+                    "ENGINE_AGENT_LLM_TIMEOUT_SECONDS", "120"
+                )
+                or "120"
+            ),
         ),
         "max_retries": max(
             0,
-            int(settings.environment_value("ENGINE_AGENT_LLM_MAX_RETRIES", "2") or "2"),
+            int(
+                max_retries
+                if max_retries is not None
+                else settings.environment_value("ENGINE_AGENT_LLM_MAX_RETRIES", "2")
+                or "2"
+            ),
         ),
     }
+    if max_tokens is not None:
+        bounded_tokens = max(128, int(max_tokens))
+        # DeepSeek's OpenAI-compatible endpoint consumes ``max_tokens``.  The
+        # installed ChatOpenAI maps its public ``max_tokens`` argument to
+        # ``max_completion_tokens``, which this endpoint may ignore.  Supplying
+        # it through extra_body preserves the server's native field name.
+        if base_url and "deepseek.com" in base_url.casefold():
+            kwargs["extra_body"] = {"max_tokens": bounded_tokens}
+        else:
+            kwargs["max_tokens"] = bounded_tokens
 
     # 只在有配置时传入
     if api_key:
@@ -1083,11 +909,8 @@ def get_available_scheme_count(design_params: Dict) -> int:
     if not design_params:
         return 0
 
-    count = 0
-    for key in design_params.keys():
-        if key.startswith("第") and "个设计结果" in key:
-            count += 1
-    return count
+    native_designs = design_params.get("designs")
+    return len(native_designs) if isinstance(native_designs, list) else 0
 
 
 _ALLOWED_TASK_TYPES = frozenset({"design", "evaluate", "visualize", "optimize", "simulate", "chat"})
@@ -1226,7 +1049,7 @@ _SPEED_PERCENT_CONTEXT_AFTER_RE = re.compile(
 )
 _NON_SPEED_PERCENT_CONTEXT_BEFORE_RE = re.compile(
     r"(?:效率|压比|压力比|质量流量|流量|喘振裕度|裕度|温度|背压|压力|功率|"
-    r"损失|efficiency|pressure\s+ratio|mass\s+flow|flow\s+rate|margin|"
+    r"损失|IsEff2|pressure\s+ratio|mass\s+flow|flow\s+rate|margin|"
     r"temperature|back\s+pressure|power|loss)"
     r"\s*(?:目标\s*(?:为|是|达到)?|提升|提高|增加|降低|下降|改善|达到|"
     r"需达到|要求达到|为|是|至|到|约)?\s*$",
@@ -1235,7 +1058,7 @@ _NON_SPEED_PERCENT_CONTEXT_BEFORE_RE = re.compile(
 _NON_SPEED_PERCENT_CONTEXT_AFTER_RE = re.compile(
     r"^\s*(?:的\s*)?(?:目标\s*)?"
     r"(?:效率|压比|压力比|质量流量|流量|喘振裕度|裕度|温度|背压|压力|功率|"
-    r"损失|efficiency|pressure\s+ratio|mass\s+flow|flow\s+rate|margin|"
+    r"损失|IsEff2|pressure\s+ratio|mass\s+flow|flow\s+rate|margin|"
     r"temperature|back\s+pressure|power|loss)",
     re.IGNORECASE,
 )
@@ -1653,11 +1476,18 @@ def _normalize_task_subtype(task_type: str, subtype: Any, context: str) -> str:
         "strength": "structural",
         "characteristic": "characteristic",
         "characteristic_line": "characteristic",
+        "postprocess": "postprocess",
+        "post_process": "postprocess",
+        "b2b": "postprocess",
+        "contour": "postprocess",
     }
     if normalized in aliases:
         return aliases[normalized]
     if task_type != "simulate":
         return normalized
+
+    if is_b2b_postprocess_request(context):
+        return "postprocess"
 
     lowered = context.lower()
     if any(
@@ -1686,6 +1516,18 @@ def _legacy_value_for_instance(
     return None
 
 
+def _is_optimization_configuration_fragment(text: str) -> bool:
+    """Identify a split optimizer setting that is not a second optimization stage."""
+
+    normalized = re.sub(r"[\s，,；;。.!！]+", "", str(text or "").casefold())
+    return bool(
+        re.fullmatch(
+            r"(?:优化|迭代)?\d{1,6}(?:轮|代|次|次迭代|generations?)",
+            normalized,
+        )
+    )
+
+
 def normalize_task_plan(plan: Dict[str, Any], user_input: str = "") -> Dict[str, Any]:
     """Normalize new and legacy planner payloads into stable task instances.
 
@@ -1711,6 +1553,32 @@ def normalize_task_plan(plan: Dict[str, Any], user_input: str = "") -> Dict[str,
     else:
         raw_tasks = payload.get("tasks", payload.get("task_queue", []))
         candidates = raw_tasks[:20] if isinstance(raw_tasks, list) else []
+
+    # Punctuation splitting can turn "...优化，优化100轮" into two optimizer
+    # instances.  Keep true repeated stages (for example GA then PSO), while
+    # folding a generations-only fragment into the surrounding optimizer task.
+    if use_instances:
+        has_substantive_optimizer = any(
+            isinstance(candidate, dict)
+            and task_base_type(_bounded_text(candidate.get("type"), 80)) == "optimize"
+            and not _is_optimization_configuration_fragment(
+                _bounded_text(candidate.get("context"))
+            )
+            for candidate in candidates
+        )
+        if has_substantive_optimizer:
+            candidates = [
+                candidate
+                for candidate in candidates
+                if not (
+                    isinstance(candidate, dict)
+                    and task_base_type(_bounded_text(candidate.get("type"), 80))
+                    == "optimize"
+                    and _is_optimization_configuration_fragment(
+                        _bounded_text(candidate.get("context"))
+                    )
+                )
+            ]
 
     counts: Dict[str, int] = {}
     task_queue: List[str] = []
@@ -1878,6 +1746,268 @@ def normalize_task_plan(plan: Dict[str, Any], user_input: str = "") -> Dict[str,
     }
 
 
+_SIMULATION_SUBTYPE_PATTERNS = {
+    # Do not require a trailing word boundary: Chinese requests commonly use
+    # compact forms such as "CFD仿真" where both sides are Unicode word chars.
+    "cfd": re.compile(r"cfd|numeca|cfx|流场|气动仿真", re.IGNORECASE),
+    "structural": re.compile(
+        r"结构(?:强度|分析|校核)?|应力|变形|\bstructural\b|\bstrength\b",
+        re.IGNORECASE,
+    ),
+    "characteristic": re.compile(
+        r"特性线|特性图|多转速|性能映射|\bcharacteristic\b|performance\s+map",
+        re.IGNORECASE,
+    ),
+}
+_SIMULATION_NEGATION_PATTERN = re.compile(
+    r"不做|不要|不进行|不执行|不启动|无需|不需要|跳过|别做|禁止|\bno\b|\bwithout\b|\bskip\b",
+    re.IGNORECASE,
+)
+_GENERIC_SIMULATION_PATTERN = re.compile(
+    r"仿真|求解|数值模拟|高保真|\bsimulat(?:e|ion)\b|\bsolver\b",
+    re.IGNORECASE,
+)
+
+
+def _simulation_subtype_directives(user_input: str) -> tuple[list[str], set[str]]:
+    """Extract authoritative positive/negative simulation requests from one turn."""
+
+    requested: list[tuple[int, str]] = []
+    negated: set[str] = set()
+    raw_input = str(user_input or "")
+    # Keep a negated Chinese list together.  Splitting ``不启动CFD、结构或特性线``
+    # at punctuation used to make only CFD negative and accidentally treat the
+    # following structural/characteristic items as positive requests.
+    masked = list(raw_input)
+    negative_clause_pattern = re.compile(
+        r"(?:不做|不要|不进行|不执行|不启动|无需|不需要|跳过|别做|禁止)"
+        r"\s*(?:启动|执行|进行|做)?\s*(?P<subjects>[^，,；;。\n]*)",
+        re.IGNORECASE,
+    )
+    for negative_match in negative_clause_pattern.finditer(raw_input):
+        subjects = negative_match.group("subjects")
+        matched_subtypes = [
+            subtype
+            for subtype, pattern in _SIMULATION_SUBTYPE_PATTERNS.items()
+            if pattern.search(subjects) is not None
+        ]
+        if not matched_subtypes:
+            continue
+        negated.update(matched_subtypes)
+        for index in range(negative_match.start(), negative_match.end()):
+            masked[index] = " "
+    clauses = re.split(
+        r"[，,；;。\n]+|(?:但是|不过|而是|改为|改做|然后|随后)|\b(?:but|instead|then)\b",
+        "".join(masked),
+        flags=re.IGNORECASE,
+    )
+    offset = 0
+    for clause in clauses:
+        text = clause.strip()
+        if not text:
+            offset += len(clause) + 1
+            continue
+        mentioned = [
+            (match.start(), subtype)
+            for subtype, pattern in _SIMULATION_SUBTYPE_PATTERNS.items()
+            if (match := pattern.search(text)) is not None
+        ]
+        mentioned.sort()
+        is_negative = _SIMULATION_NEGATION_PATTERN.search(text) is not None
+        if is_negative:
+            negated.update(subtype for _position, subtype in mentioned)
+        else:
+            for position, subtype in mentioned:
+                requested.append((offset + position, subtype))
+            if not mentioned and _GENERIC_SIMULATION_PATTERN.search(text):
+                requested.append((offset, "cfd"))
+        offset += len(clause) + 1
+
+    ordered_requested: list[str] = []
+    for _position, subtype in sorted(requested):
+        if subtype not in ordered_requested:
+            ordered_requested.append(subtype)
+    # An explicit positive request in another clause wins, for example:
+    # "不做结构，但是执行特性线".
+    negated.difference_update(ordered_requested)
+    return ordered_requested, negated
+
+
+def _enforce_simulation_directives(
+    plan: Dict[str, Any], user_input: str
+) -> Dict[str, Any]:
+    """Prevent a planner result from contradicting explicit simulation wording."""
+
+    requested, negated = _simulation_subtype_directives(user_input)
+    if not requested and not negated:
+        return plan
+
+    task_contexts = plan.get("task_contexts") or {}
+    task_subtypes = plan.get("task_subtypes") or {}
+    task_conditions = plan.get("task_conditions") or {}
+    task_parameters = plan.get("task_parameters") or {}
+    instances: list[dict[str, Any]] = []
+    retained_simulation_subtypes: set[str] = set()
+
+    for task_id in plan.get("tasks") or []:
+        task_type = task_base_type(task_id)
+        subtype = task_subtypes.get(task_id)
+        if task_type == "simulate":
+            subtype = subtype or "cfd"
+            if subtype in negated:
+                continue
+            # When the user names analyses explicitly, an unrelated subtype
+            # invented by the LLM is outside the request.
+            if requested and subtype not in requested:
+                continue
+            retained_simulation_subtypes.add(subtype)
+        instance = {
+            "type": task_type,
+            "subtype": subtype,
+            "context": task_contexts.get(task_id) or user_input,
+            "condition": task_conditions.get(task_id),
+        }
+        if task_id in task_parameters:
+            instance["parameters"] = task_parameters[task_id]
+        instances.append(instance)
+
+    for subtype in requested:
+        if subtype not in retained_simulation_subtypes:
+            instances.append(
+                {
+                    "type": "simulate",
+                    "subtype": subtype,
+                    "context": user_input,
+                    "condition": None,
+                }
+            )
+
+    thinking = str(plan.get("thinking") or "")
+    if negated:
+        labels = {
+            "cfd": "CFD",
+            "structural": "结构强度",
+            "characteristic": "特性线",
+        }
+        excluded = "、".join(labels[subtype] for subtype in sorted(negated))
+        thinking = f"{thinking}；已按用户要求排除{excluded}".strip("；")
+
+    return normalize_task_plan(
+        {"task_instances": instances, "thinking": thinking},
+        user_input,
+    )
+
+
+_NON_SIMULATION_ACTION_PATTERNS = {
+    "design": re.compile(
+        r"生成\s*(?:\d+|[一二两三四五六七八九十]+)?\s*(?:个|套|组)?\s*"
+        r"(?:压气机|叶片)?\s*(?:设计)?\s*(?:方案|候选)|"
+        r"(?:重新设计|重新生成|创建新?方案|帮我设计|帮我生成)|"
+        r"\b(?:design|generate|create)\b",
+        re.IGNORECASE,
+    ),
+    "evaluate": re.compile(r"性能评估|代理模型评估|评估|预测性能|\bevaluat(?:e|ion)\b|\bpredict\b", re.IGNORECASE),
+    "visualize": re.compile(r"几何可视化|可视化|三维|3d|\bvisuali[sz]e\b", re.IGNORECASE),
+    "optimize": re.compile(r"优化|改进|\boptimi[sz](?:e|ation)\b", re.IGNORECASE),
+}
+
+
+def _enforce_non_simulation_directives(
+    plan: Dict[str, Any], user_input: str
+) -> Dict[str, Any]:
+    """Honor explicit compressor action verbs and their Chinese negated list."""
+
+    raw_input = str(user_input or "")
+    masked = list(raw_input)
+    negated: set[str] = set()
+    negative_clause_pattern = re.compile(
+        r"(?:不做|不要|不进行|不执行|不启动|无需|不需要|跳过|别做|禁止)"
+        r"\s*(?:启动|执行|进行|做)?\s*(?P<subjects>[^；;。\n]*)",
+        re.IGNORECASE,
+    )
+    for match in negative_clause_pattern.finditer(raw_input):
+        subjects = match.group("subjects")
+        negated.update(
+            action
+            for action, pattern in _NON_SIMULATION_ACTION_PATTERNS.items()
+            if pattern.search(subjects)
+        )
+        for index in range(match.start(), match.end()):
+            masked[index] = " "
+    positive_text = "".join(masked)
+    positive = {
+        action
+        for action, pattern in _NON_SIMULATION_ACTION_PATTERNS.items()
+        if pattern.search(positive_text)
+    }
+    negated.difference_update(positive)
+    existing_tasks = list(plan.get("tasks") or [])
+    needs_design = "design" in positive and not any(
+        task_base_type(task_id) == "design" for task_id in existing_tasks
+    )
+    simulation_exclusions = _simulation_subtype_directives(raw_input)[1]
+    if not negated and not needs_design and not simulation_exclusions:
+        return plan
+
+    contexts = plan.get("task_contexts") or {}
+    subtypes = plan.get("task_subtypes") or {}
+    conditions = plan.get("task_conditions") or {}
+    parameters = plan.get("task_parameters") or {}
+    instances: list[dict[str, Any]] = []
+    if needs_design:
+        instances.append(
+            {
+                "type": "design",
+                "subtype": None,
+                "context": raw_input,
+                "condition": None,
+            }
+        )
+    for task_id in existing_tasks:
+        task_type = task_base_type(task_id)
+        if task_type in negated:
+            continue
+        instance = {
+            "type": task_type,
+            "subtype": subtypes.get(task_id),
+            "context": contexts.get(task_id) or raw_input,
+            "condition": conditions.get(task_id),
+        }
+        if task_id in parameters:
+            instance["parameters"] = parameters[task_id]
+        instances.append(instance)
+    thinking = str(plan.get("thinking") or "")
+    final_types = [str(instance["type"]) for instance in instances]
+    if final_types == ["design", "evaluate"]:
+        thinking = "用户需要设计并验证性能：先生成叶片几何，再用代理模型快速预测"
+    excluded_labels: list[str] = []
+    if negated or simulation_exclusions:
+        action_labels = {
+            "design": "设计",
+            "evaluate": "性能评估",
+            "visualize": "几何可视化",
+            "optimize": "优化",
+        }
+        simulation_labels = {
+            "cfd": "CFD",
+            "structural": "结构强度",
+            "characteristic": "特性线",
+        }
+        excluded_labels.extend(action_labels[action] for action in sorted(negated))
+        excluded_labels.extend(
+            simulation_labels[subtype] for subtype in sorted(simulation_exclusions)
+        )
+    if excluded_labels:
+        thinking = (
+            f"{thinking}；已按用户要求排除"
+            + "、".join(dict.fromkeys(excluded_labels))
+        ).strip("；")
+    return normalize_task_plan(
+        {"task_instances": instances, "thinking": thinking},
+        raw_input,
+    )
+
+
 def normalize_task_state(state: MultiAgentState) -> MultiAgentState:
     """In-place normalization for legacy checkpoints before task dispatch."""
 
@@ -1889,6 +2019,10 @@ def normalize_task_state(state: MultiAgentState) -> MultiAgentState:
             "task_conditions": state.get("task_conditions", {}),
             "task_parameters": state.get("task_parameters", {}),
         },
+        state.get("original_user_input") or state.get("user_input", ""),
+    )
+    normalized = _enforce_simulation_directives(
+        normalized,
         state.get("original_user_input") or state.get("user_input", ""),
     )
     state["task_queue"] = normalized["tasks"]
@@ -1925,6 +2059,7 @@ def task_display_name(state: Dict[str, Any], task_id: str, lang: str | None = No
             "cfd": "task_name_simulate_cfd",
             "structural": "task_name_simulate_structural",
             "characteristic": "task_name_simulate_characteristic",
+            "postprocess": "task_name_simulate_postprocess",
         }
         return get_msg(subtype_keys.get(subtype, "task_name_simulate"), language)
     task_keys = {
@@ -2009,6 +2144,67 @@ def parse_task_sequence(
     }
     """
 
+    normalized_input = str(user_input or "").casefold()
+    if is_b2b_postprocess_request(normalized_input):
+        return normalize_task_plan(
+            {
+                "task_instances": [
+                    {
+                        "type": "simulate",
+                        "subtype": "postprocess",
+                        "context": user_input,
+                        "condition": None,
+                    }
+                ],
+                "thinking": "读取当前方案已有CFD结果并生成指定叶高二维云图，不重新求解",
+            },
+            user_input,
+        )
+    has_saved_design = bool(
+        isinstance(state, dict)
+        and (
+            state.get("design_params")
+            or state.get("task_results", {}).get("design")
+            or state.get("performance_by_scheme")
+            or state.get("evaluation_results")
+        )
+    )
+    saved_result_query = bool(
+        re.search(
+            r"哪个设计|哪(?:个|一).*方案|最接近|已有|当前|刚才|上次|"
+            r"方案\s*\d+.{0,10}(?:参数|性能)|"
+            r"(?:它|这个方案|该方案|当前方案).{0,8}(?:参数|性能)|"
+            r"(?:列出|显示|给出).*(?:设计参数|22\s*维参数|预测性能)|"
+            r"(?:设计参数|22\s*维参数|预测性能).*(?:列出|显示|给出|表格)|"
+            r"比较.*(?:参数|性能)|对比.*(?:参数|性能)|"
+            r"(?:参数|性能).*(?:比较|对比)|哪个更好|哪个好|孰优|区别|差异",
+            normalized_input,
+        )
+    )
+    starts_new_engineering_task = bool(
+        re.search(
+            r"重新(?:设计|生成|评估|预测)|生成(?:新)?方案|创建(?:新)?方案|"
+            r"帮我(?:设计|生成|评估|预测)|执行(?:评估|预测)|"
+            r"优化|可视化|仿真|求解|cfd|numeca|cfx",
+            normalized_input,
+        )
+    )
+    if re.search(
+        r"(?:不要|无需|不需要|不再|别|禁止)\s*(?:重新)?\s*"
+        r"(?:设计|生成|评估|预测|优化|可视化|仿真|求解|启动)",
+        normalized_input,
+    ):
+        starts_new_engineering_task = False
+    if has_saved_design and saved_result_query and not starts_new_engineering_task:
+        return normalize_task_plan(
+            {
+                "tasks": ["chat"],
+                "task_contexts": {"chat": user_input},
+                "thinking": "读取并比较已有压气机方案，不重新设计或评估",
+            },
+            user_input,
+        )
+
     # ==================== 1. 获取上下文（与 Chat 智能体相同方式）====================
     # Planner/Chat/Rewrite 共享统一窗口：ContextBuilder 生成无裁剪投影，
     # 完整 LLM 请求组装后由 ContextCompressionService 在超窗时压缩并重建。
@@ -2026,30 +2222,30 @@ def parse_task_sequence(
         eval_results = state.get("evaluation_results", {})
         if eval_results:
             performances = []
-            for key, result in eval_results.items():
-                if "设计性能结果" in key:
-                    match = re.search(r"第(\d+)个", key)
-                    idx = int(match.group(1)) if match else 0
-                    perf = {
-                        "index": idx,
-                        "flow_rate": result.get("mass flow rate（预测流量[kg/s]）", 0),
-                        "efficiency": result.get("isentropic efficiency（预测等熵效率[-]）", 0),
-                        "pressure_ratio": result.get("total pressure ratio（预测总压比[-]）", 0),
-                    }
-                    performances.append(perf)
+            for idx, result in enumerate(eval_results.get("predictions") or [], start=1):
+                performance = result.get("performance") if isinstance(result, dict) else None
+                if isinstance(performance, dict):
+                    performances.append(
+                        {
+                            "index": idx,
+                            "MassOut": performance.get("MassOut", 0),
+                            "IsEff2": performance.get("IsEff2", 0),
+                            "PressRatio": performance.get("PressRatio", 0),
+                        }
+                    )
 
             if performances:
-                sorted_by_flow = sorted(performances, key=lambda x: x["flow_rate"], reverse=True)
-                sorted_by_eff = sorted(performances, key=lambda x: x["efficiency"], reverse=True)
-                sorted_by_pr = sorted(performances, key=lambda x: x["pressure_ratio"], reverse=True)
+                sorted_by_flow = sorted(performances, key=lambda x: x["MassOut"], reverse=True)
+                sorted_by_eff = sorted(performances, key=lambda x: x["IsEff2"], reverse=True)
+                sorted_by_pr = sorted(performances, key=lambda x: x["PressRatio"], reverse=True)
 
                 eval_analysis = f"""
 ## 评估结果分析（用于智能决策）
-- 流量最大: 方案{sorted_by_flow[0]['index']} ({sorted_by_flow[0]['flow_rate']:.3f} kg/s)
-- 流量最小: 方案{sorted_by_flow[-1]['index']} ({sorted_by_flow[-1]['flow_rate']:.3f} kg/s)
-- 效率最高: 方案{sorted_by_eff[0]['index']} ({sorted_by_eff[0]['efficiency']:.4f})
-- 效率最低: 方案{sorted_by_eff[-1]['index']} ({sorted_by_eff[-1]['efficiency']:.4f})
-- 压比最高: 方案{sorted_by_pr[0]['index']} ({sorted_by_pr[0]['pressure_ratio']:.3f})
+- 流量最大: 方案{sorted_by_flow[0]['index']} ({sorted_by_flow[0]['MassOut']:.3f} kg/s)
+- 流量最小: 方案{sorted_by_flow[-1]['index']} ({sorted_by_flow[-1]['MassOut']:.3f} kg/s)
+- 效率最高: 方案{sorted_by_eff[0]['index']} ({sorted_by_eff[0]['IsEff2']:.4f})
+- 效率最低: 方案{sorted_by_eff[-1]['index']} ({sorted_by_eff[-1]['IsEff2']:.4f})
+- 压比最高: 方案{sorted_by_pr[0]['index']} ({sorted_by_pr[0]['PressRatio']:.3f})
 """
                 # 检查目标达成情况
                 targets = state.get("performance_targets", {})
@@ -2058,13 +2254,13 @@ def parse_task_sequence(
                     above_target = []
                     for p in performances:
                         reasons = []
-                        if targets.get("flow_rate") and p["flow_rate"] < targets["flow_rate"]:
+                        if targets.get("MassOut") and p["MassOut"] < targets["MassOut"]:
                             reasons.append("流量")
-                        if targets.get("efficiency") and p["efficiency"] < targets["efficiency"]:
+                        if targets.get("IsEff2") and p["IsEff2"] < targets["IsEff2"]:
                             reasons.append("效率")
                         if (
-                            targets.get("pressure_ratio")
-                            and p["pressure_ratio"] < targets["pressure_ratio"]
+                            targets.get("PressRatio")
+                            and p["PressRatio"] < targets["PressRatio"]
                         ):
                             reasons.append("压比")
                         if reasons:
@@ -2094,10 +2290,10 @@ def parse_task_sequence(
 | 评估专家 | evaluate | 评估、性能、测试 | 评估性能指标 |
 | 优化专家 | optimize | 优化、改进、提升 | 迭代优化设计 |
 | 可视化专家 | visualize | 可视化、画、3D图 | 叶片几何可视化 |
-| 仿真专家 | simulate | CFD、结构强度、特性线、特性图 | CFD流场、结构强度或 characteristic 分析 |
+| 仿真专家 | simulate | CFD、结构强度、特性线、叶高云图 | CFD流场、结构强度、characteristic 或已有结果后处理 |
 | 闲聊专家 | chat | 讨论、修改参数、问答 | 对话和参数修改 |
 
-**注意**："仿真可视化"、"仿真分析"默认指CFD流场分析；"结构强度/应力分析"指结构分析；"特性线/特性图/多转速/性能映射"必须使用 characteristic subtype。
+**注意**："仿真可视化"、"仿真分析"默认指CFD流场分析；"结构强度/应力分析"指结构分析；"特性线/特性图/多转速/性能映射"必须使用 characteristic subtype；"指定叶高/span 的云图、等值线或二维流场提取"必须使用 postprocess subtype，并且只读取已有 .res。
 
 ## 当前会话上下文
 {{__CONTEXT_BLOCK__}}
@@ -2138,7 +2334,7 @@ def parse_task_sequence(
    - 设计专家内置参数扫描模式：会自动基于已有方案生成多个变体，逐一评估性能
    - 正确规划：tasks=["design"]（单任务即可，设计专家会内联完成评估）
    - 错误规划：tasks=["chat", "evaluate"] ← 这样只会聊天+评估现有方案，不会做参数扫描
-   - task_context示例："研究叶根进口金属角对性能的影响，基于现有方案进行参数扫描"
+   - task_context示例："研究 span=0.angle_in_metal 对性能的影响，基于现有方案进行参数扫描"
    - 注意：不需要加 evaluate 和 visualize，设计专家的参数扫描模式会自动内联评估并输出结果表格
 
 7. **⚠️ 分析已有数据（关键规则）**：
@@ -2173,7 +2369,7 @@ def parse_task_sequence(
     "task_instances": [
         {{
             "type": "design/evaluate/visualize/optimize/simulate/chat",
-            "subtype": "仅 simulate 使用 cfd/structural/characteristic，其他为 null",
+            "subtype": "仅 simulate 使用 cfd/structural/characteristic/postprocess，其他为 null",
             "context": "具体、明确、后续专家可直接执行的描述",
             "condition": "仅明确条件任务填写条件，否则为 null",
             "parameters": "optimize 时填写 algorithms 数组；characteristic 时填写本轮明确给出的 canonical 参数对象，其他为 null"
@@ -2192,7 +2388,7 @@ def parse_task_sequence(
 - 无条件的显式优化即使描述里出现“目标、达到、满足”，condition 也必须为 null。
 
 **条件任务示例**：
-用户说: "Design a compressor with efficiency 0.89, evaluate it, optimize if not meeting targets"
+用户说: "Design a compressor with IsEff2 0.89, evaluate it, optimize if not meeting targets"
 正确输出:
 ```json
 {{
@@ -2224,53 +2420,56 @@ def parse_task_sequence(
 
     # ==================== 5. 调用 LLM ====================
     llm_result = None
-    try:
+    if llm is not None:
+        try:
 
-        def _build_planning_messages(context_text: str):
-            context_block = (
-                f"{context_text}\n{eval_analysis}" if context_text else f"{eval_analysis}"
-            )
-            if not context_block.strip():
-                context_block = "（暂无历史上下文）"
-            return [
-                SystemMessage(content=system_prompt.replace("__CONTEXT_BLOCK__", context_block)),
-                HumanMessage(content=user_prompt),
-            ]
+            def _build_planning_messages(context_text: str):
+                context_block = (
+                    f"{context_text}\n{eval_analysis}" if context_text else f"{eval_analysis}"
+                )
+                if not context_block.strip():
+                    context_block = "（暂无历史上下文）"
+                return [
+                    SystemMessage(content=system_prompt.replace("__CONTEXT_BLOCK__", context_block)),
+                    HumanMessage(content=user_prompt),
+                ]
 
-        # Planner 与 Chat/Rewrite 共用统一窗口：完整历史进入投影，仅超窗时压缩。
-        if state:
-            response, _compression_outcome = run_contextual_llm_call(
-                llm,
-                get_memory(),
-                state,
-                ContextPurpose.PLANNER,
-                build_messages=_build_planning_messages,
-                invoke=lambda messages: track_llm_call(
-                    llm, messages, "coordinator", "task_planning"
-                ),
-            )
-        else:
-            response = track_llm_call(
-                llm,
-                _build_planning_messages(""),
-                "coordinator",
-                "task_planning",
-            )
-        result = extract_json_from_text(response.content)
+            # Planner 与 Chat/Rewrite 共用统一窗口：完整历史进入投影，仅超窗时压缩。
+            if state:
+                response, _compression_outcome = run_contextual_llm_call(
+                    llm,
+                    get_memory(),
+                    state,
+                    ContextPurpose.PLANNER,
+                    build_messages=_build_planning_messages,
+                    invoke=lambda messages: track_llm_call(
+                        llm, messages, "coordinator", "task_planning"
+                    ),
+                )
+            else:
+                response = track_llm_call(
+                    llm,
+                    _build_planning_messages(""),
+                    "coordinator",
+                    "task_planning",
+                )
+            result = extract_json_from_text(response.content)
 
-        thinking = result.get("thinking", "无") if result else "解析失败"
-        print(f"[TaskPlanner] 思考: {thinking[:150]}...")
+            thinking = result.get("thinking", "无") if result else "解析失败"
+            print(f"[TaskPlanner] 思考: {thinking[:150]}...")
 
-        if result and ("task_instances" in result or "tasks" in result):
-            preview = result.get("task_instances", result.get("tasks"))
-            print(f"[TaskPlanner] 规划结果: {preview}")
-            llm_result = result
-    except Exception as e:
-        print(f"[TaskPlanner] LLM解析失败: {e}")
+            if result and ("task_instances" in result or "tasks" in result):
+                preview = result.get("task_instances", result.get("tasks"))
+                print(f"[TaskPlanner] 规划结果: {preview}")
+                llm_result = result
+        except Exception as e:
+            print(f"[TaskPlanner] LLM解析失败: {e}")
 
     # ==================== 6. 处理 LLM 结果 ====================
     if llm_result:
         normalized = normalize_task_plan(llm_result, user_input)
+        normalized = _enforce_simulation_directives(normalized, user_input)
+        normalized = _enforce_non_simulation_directives(normalized, user_input)
         final_tasks = normalized["tasks"]
         task_contexts = normalized["task_contexts"]
 
@@ -2286,7 +2485,11 @@ def parse_task_sequence(
             return normalized
 
     # ==================== Fallback：关键词匹配（仅当LLM失败时）====================
-    print(f"[TaskPlanner] LLM解析失败，使用关键词匹配...")
+    print(
+        "[TaskPlanner] 使用快速关键词规划..."
+        if llm is None
+        else "[TaskPlanner] LLM解析失败，使用关键词匹配..."
+    )
 
     # 定义 user_lower 用于关键词匹配
     user_lower = user_input.lower()
@@ -2566,6 +2769,8 @@ def parse_task_sequence(
         return min(positions) if positions else None
 
     fallback_instances = []
+    pending_context_segments: list[str] = []
+    last_segment_instance_indices: list[int] = []
     for segment in segments:
         segment_lower = segment.lower()
         detected = []
@@ -2602,16 +2807,41 @@ def parse_task_sequence(
             ):
                 detected.append((generic_position, simulation_order, "simulate", "cfd"))
 
-        condition = _extract_explicit_legacy_condition(segment) or None
+        # Commas commonly separate an action from its parameters, for example
+        # "设计压气机，三个方案，流量0.88，效率0.75，压比4.68".  Such
+        # parameter-only clauses belong to the preceding action and must not be
+        # discarded merely because they do not repeat the action keyword.
+        if not detected:
+            if last_segment_instance_indices:
+                for instance_index in last_segment_instance_indices:
+                    instance = fallback_instances[instance_index]
+                    combined = f"{instance['context']}，{segment}"
+                    instance["context"] = combined
+                    if not instance.get("condition"):
+                        instance["condition"] = (
+                            _extract_explicit_legacy_condition(combined) or None
+                        )
+            else:
+                pending_context_segments.append(segment)
+            continue
+
+        effective_segment = "，".join([*pending_context_segments, segment])
+        pending_context_segments.clear()
+
+        condition = _extract_explicit_legacy_condition(effective_segment) or None
+        first_instance_index = len(fallback_instances)
         for _position, _order, task_type, subtype in sorted(detected):
             fallback_instances.append(
                 {
                     "type": task_type,
                     "subtype": subtype,
-                    "context": segment,
+                    "context": effective_segment,
                     "condition": condition,
                 }
             )
+        last_segment_instance_indices = list(
+            range(first_instance_index, len(fallback_instances))
+        )
 
     # 参数敏感性分析检测：如果用户提到"影响/敏感性/impact/investigate"但没有 design 任务，强制加入
     sensitivity_kws = [
@@ -2676,13 +2906,15 @@ def parse_task_sequence(
     else:
         thinking = "多任务协作流程：" + " → ".join(tasks)
 
-    return normalize_task_plan(
+    normalized = normalize_task_plan(
         {
             "task_instances": fallback_instances,
             "thinking": thinking,
         },
         user_input,
     )
+    normalized = _enforce_simulation_directives(normalized, user_input)
+    return _enforce_non_simulation_directives(normalized, user_input)
 
 
 def analyze_intent_type(state: MultiAgentState, user_input: str, llm: ChatOpenAI) -> Dict[str, Any]:
@@ -2696,6 +2928,13 @@ def analyze_intent_type(state: MultiAgentState, user_input: str, llm: ChatOpenAI
         "reason": "判断理由"
     }
     """
+    if is_b2b_postprocess_request(user_input):
+        return {
+            "intent_type": "use_existing",
+            "use_existing_result": True,
+            "reason": "叶高二维云图读取已有CFD结果，不创建新的求解任务",
+        }
+
     # 获取上下文信息
     last_task = state.get("last_task")
     has_design = (
@@ -2749,6 +2988,8 @@ def analyze_intent_type(state: MultiAgentState, user_input: str, llm: ChatOpenAI
 }}"""
 
     try:
+        if llm is None:
+            raise LookupError("deterministic intent analysis requested")
         response = track_llm_call(
             llm, [HumanMessage(content=analyze_prompt)], "coordinator", "intent_analysis"
         )
@@ -2760,7 +3001,8 @@ def analyze_intent_type(state: MultiAgentState, user_input: str, llm: ChatOpenAI
             )
             return result
     except Exception as e:
-        print(f"[IntentAnalyzer] LLM分析失败: {e}")
+        if llm is not None:
+            print(f"[IntentAnalyzer] LLM分析失败: {e}")
 
     # Fallback：基于规则判断
     user_lower = user_input.lower()
@@ -2816,54 +3058,33 @@ def analyze_intent_type(state: MultiAgentState, user_input: str, llm: ChatOpenAI
     return {"intent_type": "new", "use_existing_result": False, "reason": "默认为新任务"}
 
 
-def extract_21d_from_design_result(design_result: Dict) -> Dict[str, float]:
+def extract_22d_from_design_result(design_result: Dict) -> Dict[str, float]:
     """
-    从设计结果中提取21维参数
+    从设计结果中提取22维参数
 
     Args:
         design_result: 设计工具返回的结果
 
     Returns:
-        21维参数字典
+        22维参数字典
     """
     if not design_result:
         return {}
 
-    first_design = design_result.get("第1个设计结果", {})
-    if not first_design:
+    designs = design_result.get("designs")
+    if not isinstance(designs, list) or not designs:
         return {}
-
-    # 键名映射：设计结果键 → 标准键
-    key_mapping = {
-        "root_Angle_in（叶根进口金属角[°]）": "root_Angle_in",
-        "root_Angle_out（叶根出口金属角[°]）": "root_Angle_out",
-        "root_Chord（叶根弦长[m]）": "root_Chord",
-        "root_THmax_CH（叶根最大相对厚度[%]）": "root_THmax_CH",
-        "root_THmaxP（叶根最大相对厚度位置[-]）": "root_THmaxP",
-        "root_SWA（叶根掠[m]）": "root_SWA",
-        "root_BOWA（叶根弯[m]）": "root_BOWA",
-        "mid_Angle_in（叶中进口金属角[°]）": "mid_Angle_in",
-        "mid_Angle_out（叶中出口金属角[°]）": "mid_Angle_out",
-        "mid_Chord（叶中弦长[m]）": "mid_Chord",
-        "mid_THmax_CH（叶中最大相对厚度[%]）": "mid_THmax_CH",
-        "mid_THmaxP（叶中最大相对厚度位置[-]）": "mid_THmaxP",
-        "mid_SWA（叶中掠[m]）": "mid_SWA",
-        "mid_BOWA（叶中弯[m]）": "mid_BOWA",
-        "tip_Angle_in（叶顶进口金属角[°]）": "tip_Angle_in",
-        "tip_Angle_out（叶顶出口金属角[°]）": "tip_Angle_out",
-        "tip_Chord（叶顶弦长[m]）": "tip_Chord",
-        "tip_THmax_CH（叶顶最大相对厚度[%]）": "tip_THmax_CH",
-        "tip_THmaxP（叶顶最大相对厚度位置[-]）": "tip_THmaxP",
-        "tip_SWA（叶顶掠[m]）": "tip_SWA",
-        "tip_BOWA（叶顶弯[m]）": "tip_BOWA",
+    first_design = designs[0]
+    if not isinstance(first_design, dict):
+        return {}
+    params = first_design.get("params_by_name")
+    if not isinstance(params, dict):
+        return {}
+    return {
+        name: float(params[name])
+        for name in BLADE_22D_PARAMS_ORDER
+        if name in params
     }
-
-    result = {}
-    for long_key, short_key in key_mapping.items():
-        if long_key in first_design:
-            result[short_key] = first_design[long_key]
-
-    return result
 
 
 def store_task_result(state: MultiAgentState, task: str) -> None:
@@ -2895,6 +3116,23 @@ def store_task_result(state: MultiAgentState, task: str) -> None:
     state["last_task_time"] = time.time()
 
     print(f"[ResultStore] 存储 {task_id} 结果, last_task={task}")
+
+
+def _compressor_workspace_update(state: MultiAgentState) -> dict[str, Any]:
+    """Synchronize the active legacy compressor graph with the shared Web workspace."""
+
+    snapshot = project_component_workspace(state)
+    workspaces = deepcopy(state.get("component_workspaces") or {})
+    workspaces["compressor"] = deepcopy(snapshot)
+    state["component_workspaces"] = workspaces
+    design_params = state.get("design_params")
+    return {
+        "component_id": "compressor",
+        "component_state": snapshot,
+        "design_params": (
+            deepcopy(design_params) if isinstance(design_params, dict) else None
+        ),
+    }
 
 
 def _handle_next_task(
@@ -2981,6 +3219,8 @@ def _handle_next_task(
             task_type=current_task_type,
             subtype=current_subtype,
             phase=phase,
+            component_id="compressor",
+            workspace_update=_compressor_workspace_update(state),
         )
     else:
         print(f"[_handle_next_task] 跳过 _send_task_result（已通过LLM流式输出）")
@@ -3114,17 +3354,17 @@ def _handle_next_task(
 
 
 _CONDITION_METRICS = {
-    "efficiency": (
-        r"(?:效率|efficiency)",
-        "isentropic efficiency（预测等熵效率[-]）",
+    "IsEff2": (
+        r"(?:效率|IsEff2|efficiency)",
+        "IsEff2",
     ),
-    "flow_rate": (
+    "MassOut": (
         r"(?:流量|flow(?:\s*rate)?)",
-        "mass flow rate（预测流量[kg/s]）",
+        "MassOut",
     ),
-    "pressure_ratio": (
+    "PressRatio": (
         r"(?:压比|pressure\s*ratio)",
-        "total pressure ratio（预测总压比[-]）",
+        "PressRatio",
     ),
 }
 _CONDITION_OPERATOR_RE = (
@@ -3145,16 +3385,15 @@ def _performance_evidence(state: MultiAgentState) -> Dict[int, Dict[str, float]]
     evidence: Dict[int, Dict[str, float]] = {}
     eval_results = state.get("evaluation_results", {}) or {}
     if isinstance(eval_results, dict):
-        ordinal = 0
-        for key, item in eval_results.items():
-            if not isinstance(item, dict) or "设计性能结果" not in str(key):
+        for scheme_index, item in enumerate(eval_results.get("predictions") or [], start=1):
+            if not isinstance(item, dict):
                 continue
-            ordinal += 1
-            match = re.search(r"第(\d+)个", str(key))
-            scheme_index = int(match.group(1)) if match else ordinal
+            performance = item.get("performance")
+            if not isinstance(performance, dict):
+                continue
             metrics = evidence.setdefault(scheme_index, {})
             for metric, (_, field) in _CONDITION_METRICS.items():
-                value = _finite_float(item.get(field))
+                value = _finite_float(performance.get(field))
                 if value is not None:
                     metrics[metric] = value
 
@@ -3570,7 +3809,7 @@ __all__ = [
     "get_current_task_context",
     "parse_task_sequence",
     "analyze_intent_type",
-    "extract_21d_from_design_result",
+    "extract_22d_from_design_result",
     "store_task_result",
     "_handle_next_task",
     "evaluate_task_condition",

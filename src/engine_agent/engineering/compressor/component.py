@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
 from importlib import import_module
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -486,6 +487,149 @@ def build_compressor_operations(
             ),
         )
 
+    def render_b2b_contour(
+        execution: ExecutionContext,
+        *,
+        task_id: str,
+        scheme_index: int,
+        version: int,
+        variable_keys: Iterable[str],
+        spans: Iterable[float],
+        source_text: str = "",
+    ) -> dict[str, Any]:
+        """Render span contours from the latest trusted CFD result only."""
+
+        from engine_agent.engineering.turbomachinery_postprocess import (
+            public_image_payloads,
+            render_b2b_contours,
+            request_from_payload,
+        )
+
+        manager = run_manager(execution)
+        source_identity = resolve_published_cfd_source_identity(
+            execution,
+            task_id,
+            int(scheme_index),
+            int(version),
+        )
+        if not isinstance(source_identity, Mapping):
+            raise RuntimeError("当前方案版本没有已发布的 CFD .res 结果，请先完成设计点求解")
+        artifact_id = source_identity.get("artifact_id")
+        result_name = source_identity.get("result_file")
+        if not isinstance(artifact_id, str) or not isinstance(result_name, str):
+            raise RuntimeError("已发布 CFD 结果缺少可信的 Artifact 身份")
+        artifact = manager.repository.get_artifact(artifact_id)
+        if artifact is None:
+            raise RuntimeError("CFD 来源 Artifact 已不存在")
+        source_root = Path(manager.verify_artifact_record(artifact)).resolve()
+        result_path = (source_root / result_name).resolve()
+        try:
+            result_path.relative_to(source_root)
+        except ValueError as exc:
+            raise RuntimeError("CFD 结果文件超出已发布 Artifact 范围") from exc
+        if not result_path.is_file() or result_path.suffix.casefold() != ".res":
+            raise RuntimeError("已发布 CFD Artifact 中未找到请求的 .res 文件")
+
+        request = request_from_payload(
+            variable_keys=tuple(variable_keys),
+            spans=tuple(spans),
+            source_text=source_text,
+        )
+        identity = {
+            "design_task_id": task_id,
+            "scheme_index": int(scheme_index),
+            "design_version": int(version),
+        }
+
+        def operation(managed: ExecutionContext) -> dict[str, Any]:
+            managed.report(
+                type="simulation_progress",
+                stage="simulation_step",
+                progress=10,
+                message="正在读取已有 CFX 结果并生成二维叶高云图",
+                component_id=COMPONENT_ID,
+                analysis_type="postprocess",
+                target_task="b2b_postprocess",
+                source_run_id=source_identity.get("run_id"),
+            )
+            scratch = Path(managed.metadata["run_scratch_root"]) / "b2b_postprocess"
+            rendered = render_b2b_contours(
+                component_id=COMPONENT_ID,
+                result_file=result_path,
+                output_dir=scratch,
+                request=request,
+                cfx_post_executable=Path(
+                    runtime.settings.cfx_post_executable
+                    or r"C:\Program Files\ANSYS Inc\v212\CFX\bin\cfx5post.exe"
+                ),
+                command_runner=runtime.command_runner,
+                timeout_seconds=runtime.settings.command_timeout_seconds,
+            )
+            entries: list[dict[str, Any]] = []
+            public_metadata = public_image_payloads(rendered.images)
+            for image, image_metadata in zip(rendered.images, public_metadata, strict=True):
+                image_url = managed.publish_artifact(
+                    image.path,
+                    category="b2b_contour",
+                    name=image.path.name,
+                )
+                label = f"方案{scheme_index} · {image.span * 100:g}%叶高 · {image.label_zh}"
+                entry = {
+                    **image_metadata,
+                    "image_path": image_url,
+                    "label": label,
+                    "scheme_index": int(scheme_index),
+                    "version": int(version),
+                }
+                entries.append(entry)
+                managed.report(
+                    type="visualization",
+                    stage="visualization_image",
+                    progress=90,
+                    message=f"{label}已生成",
+                    component_id=COMPONENT_ID,
+                    analysis_type="postprocess",
+                    target_task="b2b_postprocess",
+                    image_path=image_url,
+                    label=label,
+                    display_target="chat_only",
+                    scheme_index=int(scheme_index),
+                    version=int(version),
+                    source_run_id=source_identity.get("run_id"),
+                )
+            manifest_url = managed.publish_artifact(
+                rendered.manifest_path,
+                category="b2b_contour_metadata",
+                name=rendered.manifest_path.name,
+            )
+            return {
+                "status": "success",
+                "component_id": COMPONENT_ID,
+                "run_id": managed.run_context.run_id if managed.run_context else None,
+                "source_run_id": source_identity.get("run_id"),
+                "source_result_name": rendered.source_result_name,
+                "scheme_index": int(scheme_index),
+                "version": int(version),
+                "analysis_type": "postprocess",
+                "target_task": "b2b_postprocess",
+                "solver_started": False,
+                "elapsed_seconds": rendered.elapsed_seconds,
+                "images": entries,
+                "visualization_path": entries[0]["image_path"],
+                "result_image_path": entries[0]["image_path"],
+                "metadata_path": manifest_url,
+                "message": f"已从现有 CFD 结果生成 {len(entries)} 张二维叶高云图。",
+            }
+
+        return invoke_managed_operation(
+            runtime,
+            execution,
+            name="render_b2b_contour",
+            kind="b2b_postprocess",
+            identity=identity,
+            operation=operation,
+        )
+
     return MappingProxyType(
         {
             "write_versioned_scheme_csv": write_versioned_scheme_csv,
@@ -496,6 +640,7 @@ def build_compressor_operations(
             "describe_design_version": describe_design_version,
             "visualize_schemes_versioned": visualize_schemes_versioned,
             "visualize_schemes_from_csv": visualize_schemes_from_csv,
+            "render_b2b_contour": render_b2b_contour,
         }
     )
 

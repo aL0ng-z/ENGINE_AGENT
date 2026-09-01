@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import platform
 from pathlib import Path
+from types import SimpleNamespace
 
 from pydantic import BaseModel
 import pytest
@@ -24,11 +25,11 @@ from engine_agent.tooling import ExecutionContext, TaskResult, TaskStatus, ToolS
     [
         ("", "至少需要表头和一行数据"),
         (
-            "MassFlow\tEfficiency\n15.0 [kg/s]\t0.86 [-]\n",
-            "缺少字段: pressure_ratio",
+            "IsEff2\tMassOut\n0.76 [-]\t0.83 [kg/s]\n",
+            "缺少字段: PressRatio",
         ),
         (
-            "MassFlow\tEfficiency\tPressureRatio\n" "15.0 [kg/s]\tNaN [-]\t1.5 [-]\n",
+            "IsEff2\tMassOut\tPressRatio\n" "NaN [-]\t0.83 [kg/s]\t4.67 [-]\n",
             "必须为有限数",
         ),
     ],
@@ -71,9 +72,12 @@ def test_post_processing_publishes_canonical_finite_performance(
 
     def export(*, output_dir, **_kwargs):
         output = Path(output_dir)
-        (output / "0.5_flow.csv").write_text("flow", encoding="utf-8")
+        for span in atomic_post.CFD_SPANS:
+            atomic_post._write_dry_run_flow(
+                output / atomic_post.flow_filename(span), span
+            )
         (output / "performance.txt").write_text(
-            "MassFlow\tEfficiency\tPressureRatio\n" "14.93 [kg s^-1]\t0.8608 [-]\t1.501 [-]\n",
+            "IsEff2\tMassOut\tPressRatio\n" "0.7608 [-]\t0.8293 [kg s^-1]\t4.671 [-]\n",
             encoding="utf-8",
         )
 
@@ -91,10 +95,107 @@ def test_post_processing_publishes_canonical_finite_performance(
 
     assert result["status"] == "success"
     assert result["performance"] == {
-        "flow_rate": 14.93,
-        "efficiency": 0.8608,
-        "pressure_ratio": 1.501,
+        "IsEff2": 0.7608,
+        "MassOut": 0.8293,
+        "PressRatio": 4.671,
     }
+
+
+def test_post_processing_uses_centrifugal_default_flow_variables(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    container = _container(tmp_path)
+    runtime = container.component_runtime("compressor")
+    context = container.execution_context(
+        session_id="session_post_variables",
+        execution_id="exec_post_variables",
+        turn_id="turn_post_variables",
+    )
+    result_file = tmp_path / "case.res"
+    result_file.write_text("result", encoding="utf-8")
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    captured: dict[str, object] = {}
+
+    def export(*, output_dir, **kwargs):
+        captured.update(kwargs)
+        output = Path(output_dir)
+        for span in atomic_post.CFD_SPANS:
+            atomic_post._write_dry_run_flow(
+                output / atomic_post.flow_filename(span), span
+            )
+        (output / "performance.txt").write_text(
+            "IsEff2\tMassOut\tPressRatio\n0.76\t0.86\t4.67\n",
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(atomic_post, "run_cfx_post_export", export)
+
+    result = step_post.run_post_processing(
+        str(result_file),
+        scheme_index=1,
+        task_timestamp="20260826_120000",
+        task_id="task_20260826_120000",
+        version=1,
+        runtime=runtime,
+        context=context,
+    )
+
+    assert result["status"] == "success"
+    assert "variables" not in captured
+    assert "Wall Distance" not in atomic_post.DEFAULT_POST_VARIABLES
+
+
+def test_cfx_post_rejects_semantic_failure_and_clears_stale_outputs(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    container = _container(tmp_path)
+    runtime = container.component_runtime("compressor")
+    context = container.execution_context(
+        session_id="session_post_semantic_failure",
+        execution_id="exec_post_semantic_failure",
+        turn_id="turn_post_semantic_failure",
+    )
+    result_file = tmp_path / "case.res"
+    result_file.write_text("result", encoding="utf-8")
+    output = tmp_path / "post"
+    output.mkdir()
+    stale_outputs = [
+        output / "performance.txt",
+        *(output / atomic_post.flow_filename(span) for span in atomic_post.CFD_SPANS),
+    ]
+    for path in stale_outputs:
+        path.write_text("stale", encoding="utf-8")
+
+    class SemanticFailureRunner:
+        def __init__(self, **_kwargs):
+            pass
+
+        def run_batch(self, *_args, expected_outputs=(), **_kwargs):
+            assert all(not Path(path).exists() for path in expected_outputs)
+            for path in expected_outputs:
+                Path(path).write_text("new but invalid", encoding="utf-8")
+            return SimpleNamespace(
+                succeeded=True,
+                stdout=(
+                    'Batch run of "case.cse" failed due to the following errors:\n'
+                    "semantic export failure"
+                ),
+                stderr="",
+                launch_error=None,
+            )
+
+    monkeypatch.setattr(atomic_post, "CfxRunner", SemanticFailureRunner)
+
+    with runtime.bind(context), pytest.raises(
+        RuntimeError, match="semantic export failure"
+    ):
+        atomic_post.run_cfx_post_export(
+            str(result_file),
+            str(output),
+            cfx_post_exe="cfx5post",
+        )
 
 
 def test_post_processing_missing_performance_file_is_an_error(
@@ -240,7 +341,7 @@ def test_managed_cfd_keeps_structured_performance_and_publishes_trusted_file(
         flowfield.mkdir(parents=True)
         performance_file = flowfield / "performance.txt"
         performance_file.write_text(
-            "MassFlow\tEfficiency\tPressureRatio\n" "14.93 [kg/s]\t0.8608 [-]\t1.501 [-]\n",
+            "IsEff2\tMassOut\tPressRatio\n" "0.7608 [-]\t0.8293 [kg/s]\t4.671 [-]\n",
             encoding="utf-8",
         )
         return TaskResult(
@@ -251,9 +352,9 @@ def test_managed_cfd_keeps_structured_performance_and_publishes_trusted_file(
                     "post": {
                         "status": "success",
                         "performance": {
-                            "flow_rate": 14.93,
-                            "efficiency": 0.8608,
-                            "pressure_ratio": 1.501,
+                            "IsEff2": 0.7608,
+                            "MassOut": 0.8293,
+                            "PressRatio": 4.671,
                         },
                         "performance_file": str(performance_file),
                     }
@@ -282,9 +383,9 @@ def test_managed_cfd_keeps_structured_performance_and_publishes_trusted_file(
 
     post = result.data["results"]["post"]
     assert post["performance"] == {
-        "flow_rate": 14.93,
-        "efficiency": 0.8608,
-        "pressure_ratio": 1.501,
+        "IsEff2": 0.7608,
+        "MassOut": 0.8293,
+        "PressRatio": 4.671,
     }
     assert post["performance_file"].startswith("/api/artifacts/a_")
     manager = context.metadata["run_manager"]

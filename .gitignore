@@ -7,7 +7,9 @@
 *~
 
 # Local project documentation
-/docs/
+/docs/*
+!/docs/DevLog.md
+!/docs/BugLog.md
 
 # Secrets and local environment overrides
 .env
@@ -62,3 +64,6 @@ Thumbs.db
 
 # Local diagnostic and scratch files
 /tmp/
+/cleanup-fluent-*.bat
+/fluent-*.log
+/fluent-*.trn

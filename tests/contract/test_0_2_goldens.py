@@ -255,11 +255,11 @@ def test_minimal_session_json_and_schema_golden():
     assert ConversationMemory.from_dict(expected).to_dict() == expected
 
 
-def test_21d_blade_parameter_order_golden():
+def test_centrifugal_22d_blade_parameter_order_golden():
     from engine_agent.engineering.compressor.contracts.blade import BLADE_PARAMETER_SPECS
 
     actual = {
-        "contract": "engine-agent-0.1-blade-parameters",
+        "contract": "centrifugal-22d-v1",
         "dimension": len(BLADE_PARAMETER_SPECS),
         "ordered_parameters": [
             {
@@ -278,35 +278,34 @@ def test_21d_blade_parameter_order_golden():
 
 def test_model_state_dict_key_goldens_without_loading_weights():
     torch = pytest.importorskip("torch")
-    from engine_agent.engineering.compressor.models.diffusion_unet import (
-        UNet1D as DiffusionUNet,
+    from engine_agent.engineering.compressor.models.centrifugal_vit import (
+        CentrifugalViT,
     )
-    from engine_agent.engineering.compressor.models.prior_unet import UNet1D as PriorUNet
-    from engine_agent.engineering.compressor.models.vit import ViT
+    from engine_agent.engineering.compressor.models.flow_matching import (
+        ConditionalFlowMatching,
+    )
 
     with torch.device("meta"):
         models = {
-            "diffusion_unet": DiffusionUNet(
-                input_dim=42,
-                time_embed_dim=256,
-                condition_dim=3,
+            "fm_cfg": ConditionalFlowMatching(
+                geom_dim=22,
+                cond_dim=3,
+                hidden_dim=64,
+                n_blocks=2,
             ),
-            "prior_unet": PriorUNet(input_dim=3),
-            "performance_vit": ViT(
-                lenth=1,
-                channels=21,
-                num_classes=3,
-                dim=256,
-                depth=14,
-                heads=12,
-                mlp_dim=256,
-                dropout=0.085,
-                emb_dropout=0.072,
-                dim_head=256,
+            "performance_vit": CentrifugalViT(
+                channels=22,
+                config={
+                    "dim": 64,
+                    "depth": 2,
+                    "heads": 4,
+                    "mlp_dim": 128,
+                    "dim_head": 16,
+                },
             ),
         }
     actual = {
-        "contract": "engine-agent-0.1-model-state-dict-keys",
+        "contract": "engine-agent-0.3-centrifugal-model-state-dict-keys",
         "models": {
             name: {
                 "key_count": len(model.state_dict()),

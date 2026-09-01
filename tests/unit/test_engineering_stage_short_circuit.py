@@ -259,6 +259,38 @@ def test_cfd_partition_is_forwarded_to_solver_step():
     assert received["partition"] == 16
 
 
+def test_cfd_iteration_override_is_forwarded_to_mesh_step():
+    received = {}
+
+    def mesh(*_args, **kwargs):
+        received.update(kwargs)
+        return {"status": "success", "def_path": "blade.def"}
+
+    steps = _cfd_steps([])
+    steps = CfdStageSteps(
+        geometry=steps.geometry,
+        mesh=mesh,
+        solve=steps.solve,
+        post=steps.post,
+        visualization=steps.visualization,
+    )
+
+    result = execute_cfd_tasks(
+        ("mesh_pre",),
+        csv_path="design.csv",
+        scheme_index=1,
+        task_timestamp="20260720_120000",
+        task_id=None,
+        version=None,
+        initial_state={"geomturbo_path": "blade.geomTurbo"},
+        max_iterations=10,
+        steps=steps,
+    )
+
+    assert result["status"] == "success"
+    assert received["max_iterations"] == 10
+
+
 def test_cfd_convergence_gate_stops_automatic_downstream_steps():
     calls = []
     steps = _cfd_steps(
@@ -594,7 +626,9 @@ def test_execution_cancellation_stops_active_cfx_before_return(monkeypatch, tmp_
 
     runtime = SimpleNamespace(
         command_runner=command_runner,
+        paths=SimpleNamespace(cfx_seed_dir=tmp_path),
         settings=SimpleNamespace(
+            cfd_dry_run=False,
             cfx_solve_timeout_seconds=0,
             cfx_stop_confirm_timeout_seconds=60.0,
             cfx_stop_executable=None,

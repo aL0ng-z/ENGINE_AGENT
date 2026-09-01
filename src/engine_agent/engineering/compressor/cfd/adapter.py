@@ -17,19 +17,30 @@ from engine_agent.platform import (
     RunningCommand,
 )
 
-_CFX_PRE_FAILURE_MARKERS = (
+_CFX_BATCH_FAILURE_MARKERS = (
     re.compile(r"failed due to the following errors:", re.IGNORECASE),
     re.compile(r"^\s*--\s*ERROR\s*--\s*$", re.IGNORECASE | re.MULTILINE),
 )
 
+_CFX_SOLVE_FATAL_PATTERNS = (
+    re.compile(
+        r"forrtl:\s*severe\s*\(\d+\):\s*[^,\r\n]+",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"The ANSYS CFX [^\r\n|]+? exited with return code \d+\.",
+        re.IGNORECASE,
+    ),
+)
 
-def cfx_pre_error_detail(result: CommandResult, *, limit: int = 8000) -> str:
-    """Return a CFX-Pre semantic error even when the process exits with code zero."""
+
+def _cfx_batch_error_detail(result: CommandResult, *, limit: int = 8000) -> str:
+    """Return a CFX batch semantic error even when the process exits with code zero."""
 
     output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
     starts = [
         match.start()
-        for marker in _CFX_PRE_FAILURE_MARKERS
+        for marker in _CFX_BATCH_FAILURE_MARKERS
         if (match := marker.search(output)) is not None
     ]
     if not starts:
@@ -37,7 +48,51 @@ def cfx_pre_error_detail(result: CommandResult, *, limit: int = 8000) -> str:
     detail = output[min(starts) :].strip()
     if len(detail) <= limit:
         return detail
-    return detail[:limit].rstrip() + "\n... [CFX-Pre error output truncated]"
+    return detail[:limit].rstrip() + "\n... [CFX batch error output truncated]"
+
+
+def cfx_pre_error_detail(result: CommandResult, *, limit: int = 8000) -> str:
+    """Return a CFX-Pre semantic error even when the process exits with code zero."""
+
+    return _cfx_batch_error_detail(result, limit=limit)
+
+
+def cfx_post_error_detail(result: CommandResult, *, limit: int = 8000) -> str:
+    """Return a CFX-Post semantic error even when the process exits with code zero."""
+
+    return _cfx_batch_error_detail(result, limit=limit)
+
+
+def cfx_solve_error_detail(
+    output_file: str | os.PathLike[str],
+    *,
+    tail_bytes: int = 128 * 1024,
+) -> str:
+    """Extract a bounded, path-free fatal diagnostic from a CFX ``.out`` file."""
+
+    if tail_bytes < 1:
+        raise ValueError("tail_bytes must be positive")
+    path = Path(output_file)
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            length = stream.tell()
+            stream.seek(max(0, length - tail_bytes))
+            text = stream.read(tail_bytes).decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+    matches: list[tuple[int, str]] = []
+    for pattern in _CFX_SOLVE_FATAL_PATTERNS:
+        for match in pattern.finditer(text):
+            detail = " ".join(match.group(0).split())
+            matches.append((match.start(), detail))
+
+    details: list[str] = []
+    for _, detail in sorted(matches):
+        if detail not in details:
+            details.append(detail)
+    return "; ".join(details)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,10 +110,10 @@ class CfxCommandFactory:
         env: dict[str, str] | None = None,
         expected_outputs: Sequence[str | os.PathLike[str]] = (),
     ) -> CommandSpec:
-        """Build CFX-Pre with its CGNS/HDF5 runtime libraries enabled."""
+        """Build the CFX-Pre 21.2 batch-session invocation."""
 
         return CommandSpec(
-            [executable, "-cgns", "-batch", script],
+            [executable, "-batch", script],
             cwd=cwd,
             env=env,
             timeout=self.timeout_seconds,
@@ -180,6 +235,11 @@ class CfxCommandFactory:
             env=env,
             timeout=self.timeout_seconds,
             capture_output=capture_output,
+            # The web server may run without inheritable console handles.
+            # CFX still writes its full solver transcript to ``<fullname>.out``;
+            # writable NUL handles keep its internal stdout/stderr duplication
+            # valid without introducing PIPE back-pressure during long solves.
+            discard_output=not capture_output,
             expected_outputs=expected_outputs,
         )
 

@@ -1,82 +1,153 @@
-from pathlib import Path
+from __future__ import annotations
 
-from engine_agent.engineering.compressor.geometry.atomic import (
-    copy_files_to_new_folder,
-    generate_geomturbo,
+import csv
+import json
+
+import numpy as np
+import pytest
+
+from engine_agent.engineering.compressor.contracts import (
+    BLADE_22D_BASELINE,
+    BLADE_22D_PARAM_NAMES,
+    params_to_csv_row,
 )
-from engine_agent.engineering.compressor.geometry.status import (
-    is_geomturbo_based_on_cfx_seed,
+from engine_agent.engineering.compressor.geometry.step import (
+    _parameter_row_index,
+    _parameterized_template,
+    _write_parameter_bundle,
+)
+from engine_agent.engineering.compressor.geometry.assembly import (
+    _displayed_section_indices as compressor_displayed_section_indices,
+    _section_plane_coordinates,
+)
+from engine_agent.engineering.turbine.geometry_preview import (
+    _displayed_section_indices as turbine_displayed_section_indices,
+    _section_profile_coordinates as turbine_section_profile_coordinates,
 )
 
 
-def test_geometry_executable_control_file_uses_working_directory_relative_paths(
-    tmp_path,
-):
-    dependencies = tmp_path / "dependencies"
-    dependencies.mkdir()
-    for name in ("geometry.exe", "rotor.txt"):
-        (dependencies / name).write_text(name, encoding="utf-8")
+def _span_template():
+    return {
+        "angle_in_metal": 0.0,
+        "angle_out_metal": 0.0,
+        "stack_offset_y": 0.0,
+        "thickness": {
+            "max_thickness": 0.0,
+            "max_thick_pos": 0.0,
+            "rcir_LE": 0.0,
+            "rcir_TE": 0.0,
+        },
+        "camber": {
+            "angle_in_metal": 0.0,
+            "angle_out_metal": 0.0,
+            "coefficient": [0.0, 0.0, 0.0, 0.0, 0.0],
+        },
+    }
 
-    destination = tmp_path / ("long-working-directory-" * 8) / "folder_7"
-    copy_files_to_new_folder(
-        dependencies,
-        destination,
-        ["geometry.exe", "rotor.txt"],
-        7,
-    )
 
-    assert (destination / "BGin.dat").read_text(encoding="utf-8").splitlines() == [
-        "processed_data.txt",
-        "7.prt",
+def test_parameterized_geometry_json_maps_all_22_model_columns():
+    template = [_span_template(), _span_template()]
+    values = params_to_csv_row(BLADE_22D_BASELINE)
+
+    result = _parameterized_template(template, values)
+
+    assert result[0]["angle_in_metal"] == values["span=0.angle_in_metal"]
+    assert result[0]["camber"]["angle_in_metal"] == values["span=0.angle_in_metal"]
+    assert result[0]["thickness"]["rcir_TE"] == values["span=0.thickness.rcir_TE"]
+    assert result[1]["camber"]["coefficient"][4] == values[
+        "span=1.camber.coefficient[4]"
     ]
+    assert template[0]["angle_in_metal"] == 0.0
 
 
-def test_generate_geomturbo_uses_template_section_count(tmp_path):
-    template = tmp_path / "template.geomTurbo"
-    template.write_text(
-        "HEADER\n"
-        "NI_BEGIN nibladegeometry\n"
-        "blade_tangential_definition 1\n"
-        "suction\nSECTIONAL\n2\n"
-        "old blade data\n"
-        "NI_END nibladegeometry\n"
-        "TAIL\n",
-        encoding="utf-8",
-    )
-    case_dir = tmp_path / "output" / "folder_1"
-    case_dir.mkdir(parents=True)
-    dat_rows = [
-        "ROW NO 1",
-        "2 2 2 1 0.001 0.0",
-        "0 10 100",
-        "1 11 101",
-        "2 12 102",
-        "3 13 103",
-        "10 20 200",
-        "11 21 201",
-        "12 22 202",
-        "13 23 203",
-    ]
-    (case_dir / "1_BladeIn_SM.dat").write_text(
-        "\n".join(dat_rows) + "\n",
-        encoding="utf-8",
+def test_geometry_parameter_bundle_uses_one_authoritative_22d_order(tmp_path):
+    csv_path, json_path, sampling_path = _write_parameter_bundle(
+        tmp_path, BLADE_22D_BASELINE
     )
 
-    output = Path(generate_geomturbo(1, template, tmp_path / "output"))
-    content = output.read_text(encoding="utf-8")
-
-    assert "suction\nSECTIONAL\n2\n" in content
-    assert "pressure\nSECTIONAL\n2\n" in content
-    assert content.count("# section") == 4
-    assert "100.000000 10.000000 0.000000" in content
-    assert "old blade data" not in content
-    assert "NI_END nibladegeometry\nTAIL" in content
-    assert output.with_name("1_scaled.geomTurbo").is_file()
-    assert is_geomturbo_based_on_cfx_seed(output, template)
-
-    mixed_geometry = tmp_path / "mixed.geomTurbo"
-    mixed_geometry.write_text(
-        content.replace("HEADER\n", "OTHER TEMPLATE\n", 1),
-        encoding="utf-8",
+    with csv_path.open("r", encoding="utf-8", newline="") as stream:
+        row = next(csv.DictReader(stream))
+    assert tuple(row) == BLADE_22D_PARAM_NAMES
+    assert [float(row[name]) for name in BLADE_22D_PARAM_NAMES] == list(
+        BLADE_22D_BASELINE
     )
-    assert not is_geomturbo_based_on_cfx_seed(mixed_geometry, template)
+
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert tuple(payload) == BLADE_22D_PARAM_NAMES
+    sampling_header = sampling_path.read_text(encoding="utf-8").splitlines()[0].split("\t")
+    assert sampling_header == ["Index", *BLADE_22D_PARAM_NAMES]
+
+
+def test_geometry_scheme_row_selection_never_falls_back_to_first_csv_row():
+    assert _parameter_row_index(1, row_count=2, versioned_input=False) == 0
+    assert _parameter_row_index(2, row_count=2, versioned_input=False) == 1
+    assert _parameter_row_index(7, row_count=1, versioned_input=True) == 0
+
+    with pytest.raises(ValueError, match="exceeds CSV row count"):
+        _parameter_row_index(3, row_count=2, versioned_input=False)
+    with pytest.raises(ValueError, match="positive integer"):
+        _parameter_row_index(0, row_count=2, versioned_input=False)
+
+
+def test_section_views_follow_each_components_real_parameterized_sections():
+    expected_two = [(0, "叶根"), (1, "叶尖")]
+    expected_three = [(0, "叶根"), (1, "叶中"), (2, "叶尖")]
+
+    assert compressor_displayed_section_indices(2) == expected_two
+    assert compressor_displayed_section_indices(3) == [(0, "叶根"), (2, "叶尖")]
+    assert turbine_displayed_section_indices(2) == expected_two
+    assert turbine_displayed_section_indices(3) == expected_three
+
+
+def test_centrifugal_radial_section_uses_reference_radial_tangential_plane():
+    suction_xyz = np.asarray(
+        [[0.0, 10.0, 0.0], [1.0, 11.0, 0.0], [2.0, 12.0, 0.0]]
+    )
+    pressure_xyz = np.asarray(
+        [[0.0, 10.0, 0.0], [-1.0, 11.0, 0.0], [-2.0, 12.0, 0.0]]
+    )
+
+    suction, pressure = _section_plane_coordinates(
+        suction_xyz,
+        pressure_xyz,
+        radial=True,
+    )
+
+    np.testing.assert_allclose(suction, [[12.0, 2.0], [11.0, 1.0], [10.0, 0.0]])
+    np.testing.assert_allclose(pressure, [[10.0, 0.0], [11.0, -1.0], [12.0, -2.0]])
+
+
+def test_centrifugal_mixed_section_uses_reference_mt_projection_without_normalizing():
+    suction_xyz = np.asarray(
+        [[0.0, 10.0, 0.0], [-1.0, 11.0, 1.0], [-2.0, 12.0, 2.0], [-3.0, 13.0, 3.0]]
+    )
+    pressure_xyz = np.asarray(
+        [[0.0, 10.0, 0.0], [1.0, 11.0, 1.0], [2.0, 12.0, 2.0], [3.0, 13.0, 3.0]]
+    )
+
+    suction, pressure = _section_plane_coordinates(suction_xyz, pressure_xyz)
+
+    assert suction[-1] == pytest.approx(pressure[0])
+    assert np.ptp(np.vstack((suction, pressure))[:, 0]) > 3.0
+    assert np.ptp(np.vstack((suction, pressure))[:, 1]) > 5.0
+
+
+def test_turbine_section_uses_the_same_mt_projection_in_millimetres():
+    suction_internal = np.asarray(
+        [[0.0, 0.0, 0.010], [0.001, -0.001, 0.011], [0.002, -0.002, 0.012], [0.003, -0.003, 0.013]]
+    )
+    pressure_internal = np.asarray(
+        [[0.0, 0.0, 0.010], [0.001, 0.001, 0.011], [0.002, 0.002, 0.012], [0.003, 0.003, 0.013]]
+    )
+    expected_suction, expected_pressure = _section_plane_coordinates(
+        suction_internal[:, [1, 2, 0]] * 1000.0,
+        pressure_internal[:, [1, 2, 0]] * 1000.0,
+    )
+
+    profile = turbine_section_profile_coordinates(
+        suction_internal,
+        pressure_internal,
+    )
+
+    expected = np.vstack((expected_suction, expected_pressure[1:]))
+    np.testing.assert_allclose(profile, expected)

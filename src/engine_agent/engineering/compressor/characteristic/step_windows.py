@@ -68,9 +68,9 @@ def _log_windows_search_event(event: str, details: Dict[str, Any]) -> None:
         result = details["result"]
         print("  [失速] ✓ 计算成功")
         print(
-            f"    流量: {result.get('MassFlow', 'N/A')}, "
-            f"压比: {result.get('PressureRatio', 'N/A')}, "
-            f"效率: {result.get('Efficiency', 'N/A')}"
+            f"    流量: {result.get('MassOut', 'N/A')}, "
+            f"压比: {result.get('PressRatio', 'N/A')}, "
+            f"效率: {result.get('IsEff2', 'N/A')}"
         )
     elif event == "stall_pressure_ratio_drop":
         print(
@@ -97,7 +97,7 @@ def _log_windows_search_event(event: str, details: Dict[str, Any]) -> None:
         print("  [失速] ✗ 计算失败")
     elif event == "stall_bisection_point_succeeded":
         result = details["result"]
-        print(f"  [失速] ✓ 计算成功 - 流量: {result.get('MassFlow', 'N/A')}")
+        print(f"  [失速] ✓ 计算成功 - 流量: {result.get('MassOut', 'N/A')}")
         if details.get("drop") is not None:
             relation = ">" if details["stalled"] else "<"
             conclusion = "判定为失速" if details["stalled"] else "未失速"
@@ -127,9 +127,9 @@ def _log_windows_search_event(event: str, details: Dict[str, Any]) -> None:
         result = details["result"]
         print("  [堵点] ✓ 计算成功")
         print(
-            f"    流量: {result.get('MassFlow', 0)}, "
-            f"压比: {result.get('PressureRatio', 0)}, "
-            f"效率: {result.get('Efficiency', 0)}"
+            f"    流量: {result.get('MassOut', 0)}, "
+            f"压比: {result.get('PressRatio', 0)}, "
+            f"效率: {result.get('IsEff2', 0)}"
         )
     elif event == "choke_flow_plateau":
         changes = [f"{change:.2f}" for change in details["changes"]]
@@ -167,7 +167,7 @@ def search_stall_point(
     max_pressure: int = 100000,
     pr_drop_threshold: float = 0.1,
     angular_velocity: float = None,
-    design_angular_velocity: float = 22080.0,
+    design_angular_velocity: float = 61000.0,
     stop_event: threading.Event = None,
     solve_point=None,
     record_success=None,
@@ -235,7 +235,7 @@ def search_choke_point(
     success_results_lock: Any,
     min_pressure: int = -100000,
     angular_velocity: float = None,
-    design_angular_velocity: float = 22080.0,
+    design_angular_velocity: float = 61000.0,
     stop_event: threading.Event = None,
     solve_point=None,
     record_success=None,
@@ -810,7 +810,7 @@ def calculate_full_characteristic_line(
     min_choke_pressure: int = -10000,
     max_stall_pressure: int = 20000,
     stall_pr_drop_threshold: float = 0.02,
-    design_angular_velocity: float = 22080.0,
+    design_angular_velocity: float = 61000.0,
     speed_fractions: List[float] = None,
     generate_plots: bool = True,
     progress_callback=None,
@@ -864,7 +864,7 @@ def calculate_full_characteristic_line(
     stall_pr_drop_threshold : float
         失速点压比下降阈值，默认 0.02
     design_angular_velocity : float
-        CCL模板中的设计转速 (rev/min)，默认 22080
+        CCL模板中的设计转速 (rev/min)，默认 61000
     speed_fractions : list of float, optional
         转速百分比列表，如 [1.0, 0.9, 0.8] 表示 100%/90%/80% 转速。
         默认 None 表示只算设计转速（等价于 [1.0]）。
@@ -887,8 +887,8 @@ def calculate_full_characteristic_line(
                 1.0: {                           # 转速百分比作为 key
                     "success": bool,
                     "data": [                    # 按背压从小到大排序
-                        {"BackPressure": int, "MassFlow": str/float,
-                         "PressureRatio": str/float, "Efficiency": str/float},
+                        {"BackPressure": int, "MassOut": str/float,
+                         "PressRatio": str/float, "IsEff2": str/float},
                         ...
                     ],
                     "num_points": int,
@@ -1130,9 +1130,9 @@ def calculate_full_characteristic_line(
                 success_results[seed_pressure] = seed_result_path
         print(
             f"  ✓ 收敛种子: 背压={seed_pressure} Pa, "
-            f"流量={initial_result.get('MassFlow', 'N/A')}, "
-            f"压比={initial_result.get('PressureRatio', 'N/A')}, "
-            f"效率={initial_result.get('Efficiency', 'N/A')}"
+            f"流量={initial_result.get('MassOut', 'N/A')}, "
+            f"压比={initial_result.get('PressRatio', 'N/A')}, "
+            f"效率={initial_result.get('IsEff2', 'N/A')}"
         )
         print("\n并行搜索失速点和堵点")
 
@@ -1416,10 +1416,10 @@ def calculate_full_characteristic_line(
         )
         stall_point = design_data[-1] if design_data else None
         if work_point is not None and stall_point is not None:
-            pr_work = parse_value_to_float(work_point.get("PressureRatio", 0))
-            m_work = parse_value_to_float(work_point.get("MassFlow", 0))
-            pr_stall = parse_value_to_float(stall_point.get("PressureRatio", 0))
-            m_stall = parse_value_to_float(stall_point.get("MassFlow", 0))
+            pr_work = parse_value_to_float(work_point.get("PressRatio", 0))
+            m_work = parse_value_to_float(work_point.get("MassOut", 0))
+            pr_stall = parse_value_to_float(stall_point.get("PressRatio", 0))
+            m_stall = parse_value_to_float(stall_point.get("MassOut", 0))
             if m_stall > 0 and m_work > 0 and pr_work > 0:
                 surge_margin = ((pr_stall / m_stall) / (pr_work / m_work) - 1.0) * 100.0
 

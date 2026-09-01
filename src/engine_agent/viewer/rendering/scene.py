@@ -81,14 +81,20 @@ def resolve_color_limits(
     return float(finite.min()), float(finite.max())
 
 
-def repeat_rotated_mesh(base_mesh: Any, blade_count: int, total_blades: int = 16) -> Any:
+def repeat_rotated_mesh(
+    base_mesh: Any,
+    blade_count: int,
+    total_blades: int | None = None,
+) -> Any:
     """Return one mesh or a merged circumferential set without mutating the source."""
 
-    count = max(1, min(int(blade_count), int(total_blades)))
+    resolved_total = int(total_blades if total_blades is not None else blade_count)
+    resolved_total = max(1, resolved_total)
+    count = max(1, min(int(blade_count), resolved_total))
     if count == 1:
         return base_mesh
     copies = [base_mesh]
-    angle_step = 360.0 / float(total_blades)
+    angle_step = 360.0 / float(resolved_total)
     for index in range(1, count):
         rotated = base_mesh.copy()
         rotated.rotate_z(index * angle_step, inplace=True)
@@ -109,7 +115,11 @@ def add_scalar_meshes(
 
     locations = list(settings.get("locations", []))
     variable = str(settings.get("variable", scalar_variables[0] if scalar_variables else ""))
-    blade_count = max(1, min(int(settings.get("blade_count", 1)), 16))
+    total_blades = max(
+        1,
+        int(settings.get("total_blades", settings.get("blade_count", 1))),
+    )
+    blade_count = max(1, min(int(settings.get("blade_count", 1)), total_blades))
     clim = resolve_color_limits(
         settings=settings,
         meshes=meshes,
@@ -131,7 +141,11 @@ def add_scalar_meshes(
         base_mesh = meshes.get(location)
         if base_mesh is None:
             continue
-        display_mesh = repeat_rotated_mesh(base_mesh, blade_count)
+        display_mesh = repeat_rotated_mesh(
+            base_mesh,
+            blade_count,
+            total_blades=total_blades,
+        )
         if surface_transform is not None:
             display_mesh = surface_transform(display_mesh)
         plotter.add_mesh(

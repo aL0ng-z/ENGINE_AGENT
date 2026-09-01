@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import csv
 import json
 import math
 import os
@@ -15,6 +16,7 @@ from engine_agent.tooling.contracts import ExecutionCancelled
 
 from ..context import current_compressor_runtime, current_engineering_context
 from ..cfd.monitoring import CfxPipelineMonitor, MonitorGroupKey
+from ..cfd.centrifugal import render_centrifugal_ccl
 from ..paths import current_cfd_paths as CFDPaths
 from ..paths import current_versioned_paths as VersionedPaths
 from .contracts import (
@@ -23,6 +25,13 @@ from .contracts import (
     CharacteristicValidationError,
 )
 from .monitoring import CharacteristicMonitorBridge
+
+
+_ORIGINAL_DESIGN_PERFORMANCE = {
+    "IsEff2": 0.754687190055847,
+    "MassOut": 0.879786372184753,
+    "PressRatio": 4.68271732330322,
+}
 
 
 def _latest_file_with_suffix(root: str | Path, suffix: str) -> str | None:
@@ -280,7 +289,7 @@ def _find_ccl_template(*roots: str | Path) -> str | None:
         directory = Path(root)
         if not directory.is_dir():
             continue
-        for candidate in directory.rglob("liansuan1.ccl"):
+        for candidate in directory.rglob("centrifugal_template.ccl"):
             try:
                 if candidate.is_file():
                     named.append((candidate.stat().st_mtime_ns, candidate.as_posix(), candidate))
@@ -859,17 +868,17 @@ def characteristic_line_tool(
     task_id: str = None,
     version: int = None,
     initial_pressure: int | None = None,
-    pressure_step: int = 1000,
+    pressure_step: int = 5000,
     max_iterations: int = 50,
     speed_fractions: list[float] | str | None = None,
-    design_angular_velocity: float = 22080.0,
+    design_angular_velocity: float = 61000.0,
     generate_plots: bool = True,
     mode: str | None = None,
     initial_back_pressure: int | None = None,
     design_speed_rpm: float | None = None,
-    min_choke_pressure: int = -10000,
-    max_stall_pressure: int = 20000,
-    binary_search_tolerance: int = 100,
+    min_choke_pressure: int = 100000,
+    max_stall_pressure: int = 250000,
+    binary_search_tolerance: int = 500,
 ) -> dict:
     """
     执行完整特性线计算（从初始工况点向失速和堵塞方向搜索）
@@ -893,8 +902,8 @@ def characteristic_line_tool(
     - csv_path (str): CSV文件路径（用于定位方案文件）
     - task_id (str): 设计任务ID，用于版本化路径管理
     - version (int): 方案版本号
-    - initial_pressure (int): 兼容别名；未传时优先采用来源 CFD 出口压力，最终回退6000
-    - pressure_step (int): 背压步长(Pa)，默认1000
+    - initial_pressure (int): 兼容别名；绝对背压(Pa)，默认设计点182496
+    - pressure_step (int): 绝对背压步长(Pa)，默认5000
     - max_iterations (int): 每个方向最大搜索次数，默认50
     - mode (str): line 为单转速、map 为多转速；兼容调用未传时按转速数推断
     - speed_fractions: 转速比例列表，或兼容逗号分隔字符串
@@ -1006,9 +1015,18 @@ def characteristic_line_tool(
             for frac in speed_list:
                 rpm = parameters.design_speed_rpm * frac
                 # 模拟12个工况点（从堵塞到失速）
-                base_flow = (1.85 + scheme_offset * 0.5) * frac
-                base_pr = (1.42 + scheme_offset * 0.3) * frac
-                base_eff = 0.88 - scheme_offset * 0.2
+                base_flow = (
+                    _ORIGINAL_DESIGN_PERFORMANCE["MassOut"]
+                    * frac
+                    * (1.0 + scheme_offset * 0.01)
+                )
+                base_pr = 1.0 + (
+                    _ORIGINAL_DESIGN_PERFORMANCE["PressRatio"] - 1.0
+                ) * frac**2 + scheme_offset * 0.01
+                base_eff = (
+                    _ORIGINAL_DESIGN_PERFORMANCE["IsEff2"] * (0.92 + 0.08 * frac)
+                    - scheme_offset * 0.01
+                )
                 mock_data = []
                 pressures = list(
                     range(
@@ -1018,29 +1036,38 @@ def characteristic_line_tool(
                     )
                 )
                 for i, bp in enumerate(pressures):
-                    t = i / max(len(pressures) - 1, 1)  # 0→1
+                    pressure_offset = (
+                        (bp - parameters.initial_back_pressure)
+                        / parameters.pressure_step
+                        / 6.0
+                    )
                     mock_data.append(
                         {
                             "BackPressure": bp,
-                            "MassFlow": round(base_flow - 0.4 * t, 4),
-                            "PressureRatio": round(base_pr + 0.15 * t - 0.3 * t * t, 4),
-                            "Efficiency": round(base_eff - 0.12 * (t - 0.3) ** 2, 4),
+                            "MassOut": round(base_flow * (1.0 - 0.08 * pressure_offset), 6),
+                            "PressRatio": round(
+                                base_pr
+                                + 0.16 * pressure_offset
+                                - 0.09 * pressure_offset**2,
+                                6,
+                            ),
+                            "IsEff2": round(base_eff - 0.05 * pressure_offset**2, 6),
                         }
                     )
 
                 # ★ 计算性能范围（和真实求解器输出一致）
-                all_flows = [d["MassFlow"] for d in mock_data]
-                all_prs = [d["PressureRatio"] for d in mock_data]
-                all_effs = [d["Efficiency"] for d in mock_data]
+                all_flows = [d["MassOut"] for d in mock_data]
+                all_prs = [d["PressRatio"] for d in mock_data]
+                all_effs = [d["IsEff2"] for d in mock_data]
 
                 mock_speed_results[frac] = {
                     "success": True,
                     "data": mock_data,
                     "num_points": len(mock_data),
                     "pressure_range": [pressures[0], pressures[-1]],
-                    "mass_flow_range": [round(min(all_flows), 4), round(max(all_flows), 4)],
-                    "efficiency_range": [round(min(all_effs), 4), round(max(all_effs), 4)],
-                    "pressure_ratio_range": [round(min(all_prs), 4), round(max(all_prs), 4)],
+                    "MassOut_range": [round(min(all_flows), 4), round(max(all_flows), 4)],
+                    "IsEff2_range": [round(min(all_effs), 4), round(max(all_effs), 4)],
+                    "PressRatio_range": [round(min(all_prs), 4), round(max(all_prs), 4)],
                     "txt_file": None,
                     "csv_file": None,
                     "plot_file": None,
@@ -1057,8 +1084,8 @@ def characteristic_line_tool(
                         break
                 stall_pt = data_100[-1]
                 if work_pt and stall_pt:
-                    pr_w, m_w = work_pt["PressureRatio"], work_pt["MassFlow"]
-                    pr_s, m_s = stall_pt["PressureRatio"], stall_pt["MassFlow"]
+                    pr_w, m_w = work_pt["PressRatio"], work_pt["MassOut"]
+                    pr_s, m_s = stall_pt["PressRatio"], stall_pt["MassOut"]
                     if m_s > 0 and m_w > 0 and pr_w > 0:
                         mock_surge_margin = round(((pr_s / m_s) / (pr_w / m_w) - 1.0) * 100.0, 2)
 
@@ -1154,12 +1181,16 @@ def characteristic_line_tool(
             if requested_initial_pressure is not None
             else source_cfd.get("outlet_pressure")
         )
+        if effective_initial_pressure is not None:
+            effective_initial_pressure = float(effective_initial_pressure)
+            if 0.0 < effective_initial_pressure < 20.0:
+                effective_initial_pressure = round(effective_initial_pressure * 101325.0)
         parameters = CharacteristicParameters.from_inputs(
             mode=mode,
             speed_fractions=speed_fractions,
             design_speed_rpm=requested_design_speed,
             initial_back_pressure=(
-                effective_initial_pressure if effective_initial_pressure is not None else 6000
+                effective_initial_pressure if effective_initial_pressure is not None else 182496
             ),
             pressure_step=pressure_step,
             min_choke_pressure=min_choke_pressure,
@@ -1172,7 +1203,7 @@ def characteristic_line_tool(
         speed_list = list(parameters.speed_fractions)
 
         # CCL 模板优先使用配置的可信 seed；缺失时只在已选择的输入根中回退。
-        trusted_ccl = Path(CFDPaths.CFD_DEPENDENT_DIR) / "liansuan1.ccl"
+        trusted_ccl = Path(CFDPaths.CFD_DEPENDENT_DIR) / "centrifugal_template.ccl"
         ccl_template = (
             str(trusted_ccl) if trusted_ccl.is_file() else _find_ccl_template(*ccl_search_roots)
         )
@@ -1189,6 +1220,91 @@ def characteristic_line_tool(
         # 标准 ENGINE_AGENT_* 配置优先；旧 CFX_* 仅由 Settings 兼容解析。
         runtime = current_compressor_runtime()
         runtime_settings = runtime.settings
+        if runtime_settings.cfd_dry_run:
+            output = Path(char_dir)
+            cases_dir = output / "cases"
+            cases_dir.mkdir(parents=True, exist_ok=True)
+            rows: list[dict[str, float]] = []
+            speed_results: dict[float, dict[str, Any]] = {}
+            for speed_fraction in speed_list:
+                rpm = parameters.design_speed_rpm * speed_fraction
+                design_efficiency = _ORIGINAL_DESIGN_PERFORMANCE["IsEff2"] * (
+                    0.92 + 0.08 * speed_fraction
+                )
+                design_mass_out = (
+                    _ORIGINAL_DESIGN_PERFORMANCE["MassOut"] * speed_fraction
+                )
+                design_pressure_ratio = 1.0 + (
+                    _ORIGINAL_DESIGN_PERFORMANCE["PressRatio"] - 1.0
+                ) * speed_fraction**2
+                point_rows: list[dict[str, float]] = []
+                for point_index, pressure_pa in enumerate(
+                    (
+                        parameters.initial_back_pressure - parameters.pressure_step,
+                        parameters.initial_back_pressure,
+                        parameters.initial_back_pressure + parameters.pressure_step,
+                    )
+                ):
+                    offset = float(point_index - 1)
+                    row = {
+                        "SpeedPercent": speed_fraction * 100.0,
+                        "RotationSpeedRPM": rpm,
+                        "BackPressure": float(pressure_pa),
+                        "IsEff2": design_efficiency - 0.01 * offset * offset,
+                        "MassOut": design_mass_out - 0.035 * offset,
+                        "PressRatio": design_pressure_ratio + 0.08 * offset,
+                    }
+                    point_rows.append(row)
+                    rows.append(row)
+                    ccl_path = cases_dir / (
+                        f"speed_{speed_fraction:g}_pressure_{pressure_pa}.ccl"
+                    )
+                    ccl_path.write_text(
+                        render_centrifugal_ccl(
+                            ccl_template,
+                            outlet_pressure_atm=float(pressure_pa) / 101325.0,
+                            rotation_speed_rpm=rpm,
+                            inlet_total_pressure_atm=runtime_settings.cfx_inlet_total_pressure_atm,
+                            inlet_total_temperature_k=runtime_settings.cfx_inlet_total_temperature_k,
+                            minimum_iterations=runtime_settings.cfx_min_iterations,
+                            maximum_iterations=runtime_settings.cfx_max_iterations,
+                        ),
+                        encoding="utf-8",
+                    )
+                speed_results[speed_fraction] = {
+                    "success": True,
+                    "data": point_rows,
+                    "num_points": len(point_rows),
+                    "search_strategy": {
+                        "directions": "parallel",
+                        "within_direction": "serial-continuation",
+                        "accepted_point_reuse": True,
+                        "pressure_adaptation": True,
+                    },
+                }
+            csv_path = output / "centrifugal_characteristic_dry_run.csv"
+            with csv_path.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+            return _result_payload(
+                status="success",
+                scheme_index=scheme_index,
+                version=resolved_version,
+                task_id=resolved_task_id,
+                characteristic_dir=str(output),
+                speed_results=speed_results,
+                surge_margin=5.0,
+                multi_speed_csv=str(csv_path),
+                completed_steps=["characteristic_line"],
+                parameters=parameters.to_dict(),
+                execution_plan=execution_plan_payload,
+                source_cfd_identity=source_cfd,
+                successful_speeds=len(speed_list),
+                actual_points=len(rows),
+                point_attempts=len(rows),
+                message="离心压气机双方向自适应特性线 dry-run 完成",
+            )
         solver_exe = runtime_settings.cfx_solve_executable or CFDPaths.CFX_SOLVE_EXE
         cfx_post_exe = runtime_settings.cfx_post_executable or CFDPaths.CFX_POST_EXE
         solve_timeout = runtime_settings.cfx_solve_timeout_seconds or None

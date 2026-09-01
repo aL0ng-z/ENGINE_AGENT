@@ -102,6 +102,234 @@ function hideProgress() {
 
 let activeAgentUpdateGroup = null;
 
+// ==================== 阶段结果渐进展示 ====================
+
+const TASK_RESULT_REVEAL_DELAY_MS = 220;
+const TASK_RESULT_TABLE_ROW_BATCH_SIZE = 4;
+let taskResultRevealQueue = [];
+let activeTaskResultReveal = null;
+let taskResultRevealTimer = null;
+let taskResultRevealGeneration = 0;
+let taskResultRevealIdleResolvers = [];
+
+function isMarkdownTableSeparator(line) {
+    const normalized = String(line || '').trim().replace(/^\|/, '').replace(/\|$/, '');
+    const cells = normalized.split('|').map(cell => cell.trim());
+    return cells.length >= 2 && cells.every(cell => /^:?-{3,}:?$/.test(cell));
+}
+
+function appendTaskResultRevealFrame(frames, current, fragment, separator = '\n\n') {
+    const text = String(fragment || '').trimEnd();
+    if (!text) return current;
+    const next = current ? `${current}${separator}${text}` : text;
+    if (frames[frames.length - 1] !== next) frames.push(next);
+    return next;
+}
+
+// 工程结果按段落、代码块和 Markdown 表格拆分；表格按行批次增长，避免逐字渲染破坏结构。
+function buildTaskResultRevealFrames(markdown) {
+    const source = String(markdown || '').replace(/\r\n?/g, '\n').trim();
+    if (!source) return [''];
+
+    const lines = source.split('\n');
+    const frames = [];
+    let current = '';
+    let index = 0;
+
+    while (index < lines.length) {
+        while (index < lines.length && !lines[index].trim()) index += 1;
+        if (index >= lines.length) break;
+
+        const line = lines[index];
+        if (/^\s*```/.test(line)) {
+            const codeLines = [line];
+            index += 1;
+            while (index < lines.length) {
+                codeLines.push(lines[index]);
+                const closesFence = /^\s*```\s*$/.test(lines[index]);
+                index += 1;
+                if (closesFence) break;
+            }
+            current = appendTaskResultRevealFrame(frames, current, codeLines.join('\n'));
+            continue;
+        }
+
+        const startsTable = (
+            index + 1 < lines.length
+            && line.includes('|')
+            && isMarkdownTableSeparator(lines[index + 1])
+        );
+        if (startsTable) {
+            const tableHeader = [line, lines[index + 1]];
+            index += 2;
+            const tableRows = [];
+            while (index < lines.length && lines[index].trim() && lines[index].includes('|')) {
+                tableRows.push(lines[index]);
+                index += 1;
+            }
+
+            const firstRows = tableRows.slice(0, TASK_RESULT_TABLE_ROW_BATCH_SIZE);
+            current = appendTaskResultRevealFrame(
+                frames,
+                current,
+                [...tableHeader, ...firstRows].join('\n')
+            );
+            for (
+                let rowIndex = TASK_RESULT_TABLE_ROW_BATCH_SIZE;
+                rowIndex < tableRows.length;
+                rowIndex += TASK_RESULT_TABLE_ROW_BATCH_SIZE
+            ) {
+                current = appendTaskResultRevealFrame(
+                    frames,
+                    current,
+                    tableRows
+                        .slice(rowIndex, rowIndex + TASK_RESULT_TABLE_ROW_BATCH_SIZE)
+                        .join('\n'),
+                    '\n'
+                );
+            }
+            continue;
+        }
+
+        const blockLines = [];
+        while (index < lines.length && lines[index].trim()) {
+            blockLines.push(lines[index]);
+            index += 1;
+        }
+        current = appendTaskResultRevealFrame(frames, current, blockLines.join('\n'));
+    }
+
+    return frames.length ? frames : [source];
+}
+
+function currentTaskResultRevealSession() {
+    return typeof sessionId === 'undefined' ? '' : String(sessionId || '');
+}
+
+function taskResultRevealBelongsToCurrentSession(job) {
+    return !job.sessionId || job.sessionId === currentTaskResultRevealSession();
+}
+
+function resolveTaskResultRevealIdle() {
+    if (activeTaskResultReveal || taskResultRevealQueue.length || taskResultRevealTimer !== null) {
+        return;
+    }
+    const resolvers = taskResultRevealIdleResolvers;
+    taskResultRevealIdleResolvers = [];
+    resolvers.forEach(resolve => resolve());
+}
+
+function renderTaskResultRevealFrame(job, frame, isFinal) {
+    if (!job.messageElement) {
+        job.messageElement = addMessage('assistant', frame);
+        if (job.messageElement) {
+            job.messageElement.dataset.turnId = job.turnId || '';
+            job.messageElement.dataset.presentation = 'task-result';
+        }
+    } else {
+        const contentElement = job.messageElement.querySelector('.message-content');
+        if (contentElement) {
+            contentElement.innerHTML = renderMarkdownSafe(frame);
+            if (contentElement.querySelector('table')) {
+                contentElement.classList.add('has-data-table');
+            } else {
+                contentElement.classList.remove('has-data-table');
+            }
+        }
+    }
+
+    if (job.messageElement) {
+        if (isFinal) {
+            job.messageElement.classList.remove('task-result-revealing');
+        } else {
+            job.messageElement.classList.add('task-result-revealing');
+        }
+    }
+    chatContainer.scrollTop = chatContainer.scrollHeight;
+}
+
+function processTaskResultRevealQueue() {
+    taskResultRevealTimer = null;
+    if (!activeTaskResultReveal) {
+        activeTaskResultReveal = taskResultRevealQueue.shift() || null;
+    }
+    const job = activeTaskResultReveal;
+    if (!job) {
+        resolveTaskResultRevealIdle();
+        return;
+    }
+    if (
+        job.generation !== taskResultRevealGeneration
+        || !taskResultRevealBelongsToCurrentSession(job)
+    ) {
+        activeTaskResultReveal = null;
+        processTaskResultRevealQueue();
+        return;
+    }
+
+    const frame = job.frames[job.frameIndex];
+    const isFinal = job.frameIndex >= job.frames.length - 1;
+    renderTaskResultRevealFrame(job, frame, isFinal);
+    job.frameIndex += 1;
+
+    if (isFinal) activeTaskResultReveal = null;
+    taskResultRevealTimer = setTimeout(
+        processTaskResultRevealQueue,
+        isFinal ? Math.min(80, TASK_RESULT_REVEAL_DELAY_MS) : TASK_RESULT_REVEAL_DELAY_MS
+    );
+}
+
+function enqueueTaskResultReveal(markdown, options = {}) {
+    const frames = buildTaskResultRevealFrames(markdown);
+    taskResultRevealQueue.push({
+        frames,
+        frameIndex: 0,
+        messageElement: null,
+        sessionId: currentTaskResultRevealSession(),
+        turnId: String(options.turnId || activeProgressTurnId || ''),
+        generation: taskResultRevealGeneration
+    });
+    if (!activeTaskResultReveal && taskResultRevealTimer === null) {
+        processTaskResultRevealQueue();
+    }
+}
+
+function waitForTaskResultReveals() {
+    if (!activeTaskResultReveal && !taskResultRevealQueue.length && taskResultRevealTimer === null) {
+        return Promise.resolve();
+    }
+    return new Promise(resolve => taskResultRevealIdleResolvers.push(resolve));
+}
+
+function flushTaskResultReveals() {
+    if (taskResultRevealTimer !== null) {
+        clearTimeout(taskResultRevealTimer);
+        taskResultRevealTimer = null;
+    }
+    const jobs = [activeTaskResultReveal, ...taskResultRevealQueue].filter(Boolean);
+    activeTaskResultReveal = null;
+    taskResultRevealQueue = [];
+    jobs.forEach(job => {
+        if (!taskResultRevealBelongsToCurrentSession(job)) return;
+        renderTaskResultRevealFrame(job, job.frames[job.frames.length - 1], true);
+    });
+    resolveTaskResultRevealIdle();
+}
+
+function cancelTaskResultReveals() {
+    if (taskResultRevealTimer !== null) {
+        clearTimeout(taskResultRevealTimer);
+        taskResultRevealTimer = null;
+    }
+    taskResultRevealGeneration += 1;
+    if (activeTaskResultReveal?.messageElement) {
+        activeTaskResultReveal.messageElement.classList.remove('task-result-revealing');
+    }
+    activeTaskResultReveal = null;
+    taskResultRevealQueue = [];
+    resolveTaskResultRevealIdle();
+}
+
 function resetAgentUpdateGroup() {
     activeAgentUpdateGroup = null;
 }
@@ -258,6 +486,15 @@ function connectProgressStream(turnId = null) {
                     return;
                 }
 
+                // 同一对话框由后端识别当前部件；任务开始前同步右侧工作区。
+                if (
+                    data.stage === 'init'
+                    && data.component_id
+                    && typeof syncRoutedComponent === 'function'
+                ) {
+                    syncRoutedComponent(data.component_id);
+                }
+
                 // ✅ 处理Agent协作状态更新
                 if (data.stage === 'agent_status') {
                     console.log('[SSE] ✅ Agent状态更新:', data.from_agent, '→', data.to_agent, data.action);
@@ -290,7 +527,7 @@ function connectProgressStream(turnId = null) {
                 }
 
                 // ✅ 交互式可视化只接受 Artifact 身份与后端生成的 Viewer URL。
-                if (data.stage === 'visualization_interactive') {
+                if (data.stage === 'visualization_interactive' && eventTargetsActiveWorkspace(data)) {
                     const visualizationUrl = visualizationUrlForArtifact(data);
                     if (!visualizationUrl) {
                         console.warn('[SSE] 忽略缺少有效 Artifact 身份的交互式可视化事件');
@@ -310,7 +547,14 @@ function connectProgressStream(turnId = null) {
                 }
 
                 // ✅ 处理可视化开始信号（清空图库准备接收新图片）
-                if (data.stage === 'visualization_start') {
+                if (
+                    data.stage === 'visualization_start'
+                    && data.component_id
+                    && typeof clearLiveComponentGallery === 'function'
+                ) {
+                    clearLiveComponentGallery(data.component_id);
+                }
+                if (data.stage === 'visualization_start' && eventTargetsActiveWorkspace(data)) {
                     if (['cfd', 'structural'].includes(data.analysis_type)) {
                         upsertSimulationRun(data, {
                             analysisType: data.analysis_type,
@@ -333,7 +577,7 @@ function connectProgressStream(turnId = null) {
                     }
                 }
 
-                if (data.stage === 'visualization_unavailable') {
+                if (data.stage === 'visualization_unavailable' && eventTargetsActiveWorkspace(data)) {
                     upsertSimulationRun(data, {
                         analysisType: data.viz_type || data.analysis_type || 'cfd',
                         viewerStatus: 'unavailable',
@@ -342,7 +586,7 @@ function connectProgressStream(turnId = null) {
                         retryable: Boolean(data.retryable),
                         presentationMessage: data.message || ''
                     });
-                    renderSimulationRunCards();
+                    filterHistoryByType('flowfield_interactive');
                 }
 
                 // ✅ 处理可视化图片（多方案/单方案均通过此事件接收）
@@ -362,12 +606,31 @@ function connectProgressStream(turnId = null) {
                     console.log('[SSE] ✅ 收到可视化图片:', label, imagePath);
 
                     if (imagePath) {
+                        const chatOnly = data.display_target === 'chat_only';
+                        if (chatOnly && typeof addImage === 'function') {
+                            const artifactMatch = imagePath.match(
+                                /^\/api\/artifacts\/(a_[0-9a-f]{16})$/
+                            );
+                            if (artifactMatch) addImage(artifactMatch[1], label);
+                        }
                         const generationId = String(data.generation_id || '');
-                        if (generationId) {
+                        const imageItem = {
+                            path: imagePath,
+                            label,
+                            type: 'visualization',
+                            jsonPath,
+                            artifact_id: data.artifact_id || data.image_artifact_id || '',
+                            event_id: data.event_id || '',
+                            generation_id: generationId
+                        };
+                        if (!chatOnly && data.component_id && typeof rememberLiveComponentGalleryItem === 'function') {
+                            rememberLiveComponentGalleryItem(data.component_id, imageItem);
+                        }
+                        if (!chatOnly && generationId) {
                             activeVisualizationGenerationId = generationId;
                             visualizationGenerationsWithImages.add(generationId);
                         }
-                        const added = addImageToGallery(
+                        const added = !chatOnly && eventTargetsActiveWorkspace(data) && addImageToGallery(
                             imagePath,
                             label,
                             'visualization',
@@ -382,11 +645,20 @@ function connectProgressStream(turnId = null) {
                             added ? '[SSE] ✅ 图片已添加到图库' : '[SSE] ⚠️ 图片已去重',
                             imagePath
                         );
+                        if (
+                            data.display_target === 'chat_and_gallery'
+                            && typeof addImage === 'function'
+                        ) {
+                            const artifactMatch = imagePath.match(
+                                /^\/api\/artifacts\/(a_[0-9a-f]{16})$/
+                            );
+                            if (artifactMatch) addImage(artifactMatch[1], label);
+                        }
                     }
                 }
 
                 // ✅ 处理仿真进度开始
-                if (data.stage === 'simulation_start') {
+                if (data.stage === 'simulation_start' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ✅ CFD仿真开始, target:', data.target_task);
                     currentSimulationTargetTask = data.target_task || 'cfd_visualization';
                     upsertSimulationRun(data, {
@@ -401,17 +673,17 @@ function connectProgressStream(turnId = null) {
                     if (!hasRunningSimulationSolves()) {
                         showSimulationProgress(currentSimulationTargetTask);
                     }
-                    renderSimulationRunCards();
+                    filterHistoryByType('flowfield_interactive');
                 }
 
                 // ✅ 处理仿真步骤更新
-                if (data.stage === 'simulation_step') {
+                if (data.stage === 'simulation_step' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ✅ 仿真步骤:', data.message);
                     updateSimulationStep(data.message, data.progress);
                 }
 
                 // 统一 CFX 监控按 monitor_id 复用；设计点和后续特性工况更新同一卡片。
-                if (data.stage === 'solver_monitor_ready') {
+                if (data.stage === 'solver_monitor_ready' && eventTargetsActiveWorkspace(data)) {
                     showSimulationSolveUI(
                         data.web_monitor_port,
                         data.scheme_index,
@@ -424,7 +696,7 @@ function connectProgressStream(turnId = null) {
                 }
 
                 // ✅ 处理仿真求解开始（显示暂停按钮和Web监控，支持按方案区分）
-                if (data.stage === 'simulation_solve_start') {
+                if (data.stage === 'simulation_solve_start' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ✅ CFD求解开始，方案:', data.scheme_index, '端口:', data.web_monitor_port);
                     showSimulationSolveUI(
                         data.web_monitor_port,
@@ -438,7 +710,7 @@ function connectProgressStream(turnId = null) {
                 }
 
                 // 求解结束后移除停止按钮；统一 Dashboard 入口在 TTL 内继续保留。
-                if (data.stage === 'simulation_solve_end') {
+                if (data.stage === 'simulation_solve_end' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ✅ CFD求解结束，方案:', data.scheme_index, '状态:', data.solve_status);
                     const solveSucceeded = data.solve_status === 'success';
                     const solveUsable = solveSucceeded || data.solve_status === 'partial';
@@ -466,7 +738,7 @@ function connectProgressStream(turnId = null) {
                 }
 
                 // ✅ 处理特性线计算进度
-                if (data.stage === 'characteristic_progress') {
+                if (data.stage === 'characteristic_progress' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ✅ 特性线进度:', data.event, '方案:', data.scheme_index);
                     const charEvent = data.event;
                     const charScheme = data.scheme_index || 1;
@@ -593,13 +865,13 @@ function connectProgressStream(turnId = null) {
                 }
 
                 // ✅ 处理仿真执行计划
-                if (data.stage === 'simulation_plan') {
+                if (data.stage === 'simulation_plan' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ✅ 仿真执行计划:', data.message);
                     document.getElementById('simulationProgressTitle').textContent = data.message;
                 }
 
                 // ✅ 处理仿真完成
-                if (data.stage === 'simulation_complete') {
+                if (data.stage === 'simulation_complete' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ✅ CFD仿真完成');
                     hideSimulationProgress();
                     hideSimulationSolveUI(data.run_id || data.scheme_index);
@@ -610,12 +882,14 @@ function connectProgressStream(turnId = null) {
                     renderSimulationRunCards();
 
                     // 🆕 仿真完成后，刷新方案预览（可能生成了新版本）
-                    console.log('[SolutionPreview] 检测到仿真完成，重新加载方案预览');
-                    SolutionPreview.loadCurrentSession();
+                    if (activeComponentId === 'compressor') {
+                        console.log('[SolutionPreview] 检测到仿真完成，重新加载方案预览');
+                        SolutionPreview.loadCurrentSession();
+                    }
                 }
 
                 // ✅ 处理仿真错误
-                if (data.stage === 'simulation_error') {
+                if (data.stage === 'simulation_error' && eventTargetsActiveWorkspace(data)) {
                     console.log('[SSE] ❌ CFD仿真错误:', data.message);
                     hideSimulationProgress();
                     if (data.run_id || data.scheme_index) {
@@ -693,27 +967,38 @@ function connectProgressStream(turnId = null) {
                     }
 
                     // 显示结果到聊天窗口
-                    addMessage('assistant', resultMessage);
+                    enqueueTaskResultReveal(resultMessage, {turnId: streamTurnId});
 
-                    // 优化曲线必须由 Artifact 清单提供，不根据文件名推导公开路径。
+                    // 优化收敛曲线属于优化结果，写入对应部件工作区。
                     const plotUrl = artifactUrlFromPayload(
                         data,
                         ['plot_artifact_id', 'artifact_id'],
                         ['plot_url', 'plot_path']
                     );
                     if (plotUrl) {
-                        const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
-                        const label = isEn 
-                            ? `Scheme ${data.scheme_index} Optimization Curve` 
-                            : `方案${data.scheme_index} 优化曲线`;
-                        console.log('[Gallery] 添加优化曲线 Artifact:', plotUrl);
-                        addImageToGallery(
-                            plotUrl,
-                            label,
-                            'optimization',
-                            null,
-                            {artifact_id: data.plot_artifact_id || data.artifact_id || ''}
-                        );
+                        const optimizationItem = {
+                            path: plotUrl,
+                            label: data.label || '优化收敛曲线',
+                            type: 'optimization',
+                            artifact_id: data.plot_artifact_id || data.artifact_id || ''
+                        };
+                        const optimizationComponent = data.component_id || activeComponentId;
+                        if (typeof rememberLiveComponentGalleryItem === 'function') {
+                            rememberLiveComponentGalleryItem(
+                                optimizationComponent,
+                                optimizationItem,
+                                {replace: false}
+                            );
+                        }
+                        if (eventTargetsActiveWorkspace({...data, component_id: optimizationComponent})) {
+                            addImageToGallery(
+                                plotUrl,
+                                optimizationItem.label,
+                                'optimization',
+                                null,
+                                {artifact_id: optimizationItem.artifact_id}
+                            );
+                        }
                     }
 
                     // 🆕 单个方案优化完成，更新方案预览
@@ -783,7 +1068,9 @@ function connectProgressStream(turnId = null) {
                     // 🆕 设计或优化完成时，重新加载方案预览
                     if (data.stage === 'design_complete') {
                         console.log('[SolutionPreview] 检测到设计完成，重新加载方案预览');
-                        SolutionPreview.loadCurrentSession({force: true});
+                        void SolutionPreview.loadCurrentSession({force: true}).then(refreshed => {
+                            if (refreshed) SolutionPreview.render();
+                        });
                     } else if (data.stage === 'optimization_complete') {
                         console.log('[SolutionPreview] 优化服务阶段完成，等待版本提交事件');
                     }
@@ -802,6 +1089,8 @@ function connectProgressStream(turnId = null) {
                         'visualize': '🎨 可视化任务',
                         'optimize': '🔧 优化任务',
                         'simulate': '🔬 仿真任务',
+                        'structural': '🧱 结构强度校核',
+                        'report': '📄 设计报告',
                         'chat': '💬 知识问答'
                     };
                     const taskNamesEn = {
@@ -810,10 +1099,55 @@ function connectProgressStream(turnId = null) {
                         'visualize': '🎨 Visualization Task',
                         'optimize': '🔧 Optimization Task',
                         'simulate': '🔬 Simulation Task',
+                        'structural': '🧱 Structural Check',
+                        'report': '📄 Design Report',
                         'chat': '💬 Q&A'
                     };
                     const taskNames = isEn ? taskNamesEn : taskNamesZh;
-                    const taskLabel = taskNames[data.task] || data.task;
+                    const taskLabelBase = taskNames[data.task] || data.task;
+                    const componentNames = isEn
+                        ? {
+                            performance: 'Overall',
+                            compressor: 'Compressor',
+                            turbine: 'Turbine',
+                            combustion: 'Combustor'
+                        }
+                        : {
+                            performance: '总体',
+                            compressor: '压气机',
+                            turbine: '涡轮',
+                            combustion: '燃烧室'
+                        };
+                    const componentLabel = componentNames[data.component_id] || '';
+                    const taskLabel = componentLabel
+                        ? `${componentLabel} · ${taskLabelBase}`
+                        : taskLabelBase;
+
+                    const workspaceUpdate = data.workspace_update;
+                    if (workspaceUpdate && typeof workspaceUpdate === 'object') {
+                        const routedComponent = String(
+                            workspaceUpdate.component_id || data.component_id || ''
+                        ).trim().toLowerCase();
+                        if (routedComponent && typeof rememberLiveComponentWorkspace === 'function') {
+                            rememberLiveComponentWorkspace(routedComponent, workspaceUpdate);
+                        }
+                        if (routedComponent && typeof syncRoutedComponent === 'function') {
+                            syncRoutedComponent(routedComponent);
+                        }
+                        const liveState = workspaceUpdate.component_state;
+                        const liveDesignParams = workspaceUpdate.design_params;
+                        if (routedComponent !== activeComponentId) {
+                            console.log('[Workspace] 结果已缓存，保留用户当前查看的工作区:', activeComponentId);
+                        } else if (activeComponentId === 'compressor') {
+                            renderComponentDesignPreview(
+                                liveDesignParams,
+                                liveState || {},
+                                {allowCompressorTable: true}
+                            );
+                        } else {
+                            renderComponentDesignPreview(liveDesignParams, liveState || {});
+                        }
+                    }
 
                     // 显示中间结果到聊天窗口
                     const taskPhase = String(data.phase || 'completed').toLowerCase();
@@ -850,9 +1184,16 @@ function connectProgressStream(turnId = null) {
                     addMessage('assistant', resultMessage);
 
                     // 🆕 如果是设计任务完成，刷新方案预览
-                    if (isCompletedPhase && data.task === 'design') {
+                    if (
+                        isCompletedPhase
+                        && data.task === 'design'
+                        && data.component_id === 'compressor'
+                        && activeComponentId === 'compressor'
+                    ) {
                         console.log('[SolutionPreview] 检测到设计任务完成，重新加载方案预览');
-                        SolutionPreview.loadCurrentSession();
+                        void SolutionPreview.loadCurrentSession({force: true}).then(refreshed => {
+                            if (refreshed) SolutionPreview.render();
+                        });
                     }
 
                     // 如果有图片，添加到图库
@@ -863,27 +1204,60 @@ function connectProgressStream(turnId = null) {
                         ['image_artifact_id', 'artifact_id'],
                         ['image_url', 'image_path']
                     );
-                    if (taskImageUrl) {
+                    const simulationTaskImage = ['simulate', 'structural'].includes(data.task);
+                    if (taskImageUrl && !simulationTaskImage) {
                         const isVisualization = data.task === 'visualize';
-                        const hasMultipleVisualizationImages = isVisualization &&
-                            galleryImages.length > 1 &&
-                            currentTaskType === 'visualization';
-
-                        if (hasMultipleVisualizationImages) {
-                            // 多方案可视化：图库已通过 visualization_image 事件填充，跳过覆盖
-                            console.log('[SSE] 跳过图库覆盖，已有', galleryImages.length, '张多方案图片');
-                        } else {
-                            // 其他情况：正常设置图库
-                        setGalleryImages([{
+                        const isOptimization = data.task === 'optimize';
+                        const taskImageItem = {
                             path: taskImageUrl,
                             label: taskLabel,
-                                type: isVisualization ? 'visualization' : data.task,
+                            type: isVisualization
+                                ? 'visualization'
+                                : (isOptimization ? 'optimization' : data.task),
                             jsonPath: artifactUrlFromPayload(
                                 data,
                                 ['json_artifact_id'],
                                 ['json_url', 'json_path']
-                            ) || null
-                            }], isVisualization ? 'visualization' : data.task);
+                            ) || null,
+                            artifact_id: data.artifact_id || data.image_artifact_id || ''
+                        };
+                        if (data.component_id && typeof rememberLiveComponentGalleryItem === 'function') {
+                            rememberLiveComponentGalleryItem(
+                                data.component_id,
+                                taskImageItem,
+                                {replace: !isVisualization && !isOptimization}
+                            );
+                        }
+                        const hasMultipleVisualizationImages = isVisualization &&
+                            galleryImages.length > 1 &&
+                            currentTaskType === 'visualization';
+                        const generationHasVisualizationImages = Boolean(
+                            isVisualization
+                            && activeVisualizationGenerationId
+                            && visualizationGenerationsWithImages.has(
+                                activeVisualizationGenerationId
+                            )
+                            && allHistoryImages.some(image => (
+                                image.generationId === activeVisualizationGenerationId
+                            ))
+                        );
+
+                        if (!eventTargetsActiveWorkspace(data)) {
+                            console.log('[Workspace] 图片结果已缓存到对应部件工作区');
+                        } else if (
+                            hasMultipleVisualizationImages
+                            || generationHasVisualizationImages
+                        ) {
+                            // 多方案可视化：图库已通过 visualization_image 事件填充，跳过覆盖
+                            console.log('[SSE] 跳过图库覆盖，已有', galleryImages.length, '张多方案图片');
+                        } else {
+                            // 其他情况：正常设置图库
+                            setGalleryImages(
+                                [taskImageItem],
+                                isVisualization
+                                    ? 'visualization'
+                                    : (isOptimization ? 'optimization' : data.task)
+                            );
                         }
                     }
 
@@ -894,6 +1268,9 @@ function connectProgressStream(turnId = null) {
                 // ✅ 整体请求完成：隐藏进度条、思考过程并关闭 SSE
                 if (data.stage === 'all_complete' || data.type === 'complete') {
                     console.log('[SSE] ✅ 整体任务完成，固定执行动态并关闭SSE');
+                    if (typeof finalizeAgentWorkflowStatus === 'function') {
+                        finalizeAgentWorkflowStatus('completed');
+                    }
                     hideProgress();
                     finalizeAgentUpdateGroup();
                     closeProgressStream();
@@ -907,6 +1284,9 @@ function connectProgressStream(turnId = null) {
                 }
                 if (data.stage === 'error' || data.type === 'error') {
                     console.error('[SSE] 工程任务失败:', data.message);
+                    if (typeof finalizeAgentWorkflowStatus === 'function') {
+                        finalizeAgentWorkflowStatus('failed');
+                    }
                     hideProgress();
                     finalizeAgentUpdateGroup();
                     closeProgressStream();
@@ -940,12 +1320,16 @@ async function sendMessage() {
     if (!message || isProcessing) return;
     let keepWaitingStatus = false;
 
+    // 上一轮仍在渐进展示时先补全，确保新一轮消息不会插入旧结果中间。
+    flushTaskResultReveals();
+
     // 显示用户消息
     addMessage('user', message);
     userInput.value = '';
 
     // 设置处理状态
     isProcessing = true;
+    workspaceSelectionPinned = false;
     streamOutputCompleted = false;  // 重置流式输出完成标志
     sendButton.disabled = true;
     sendButton.textContent = typeof t === 'function' ? t('processing') : '处理中...';
@@ -976,11 +1360,27 @@ async function sendMessage() {
                 message: message,
                 session_id: sessionId,
                 turn_id: turnId,
-                language: currentLanguage  // 传递语言设置到后端
+                language: currentLanguage,
+                component_id: activeComponentId,
+                planning_mode: planningMode,
+                full_access_mode: fullAccessMode
             })
         });
 
         const data = await response.json().catch(() => ({}));
+        if (typeof ensureCollaborationStatusFromResponse === 'function') {
+            ensureCollaborationStatusFromResponse(
+                data.collaboration_log,
+                data.workflow_status
+            );
+        }
+        if (data.planning_mode) setPlanningMode(data.planning_mode);
+        if (typeof data.full_access_mode === 'boolean') {
+            await setFullAccessMode(data.full_access_mode, {persist: false});
+        }
+        if (data.component_id && typeof syncRoutedComponent === 'function') {
+            syncRoutedComponent(data.component_id);
+        }
         if (!response.ok) {
             finalizeAgentUpdateGroup();
             closeProgressStream();
@@ -997,6 +1397,8 @@ async function sendMessage() {
             addMessage('assistant', '❌ ' + (isEnErr ? 'Error: ' : '错误：') + data.error);
             statusText.textContent = isEnErr ? 'LLM ready, you can continue asking' : 'LLM 已就绪，可以继续提问';
         } else {
+            // API 最终答复必须排在所有 SSE 阶段结果之后，避免总结抢到阶段卡片前面。
+            await waitForTaskResultReveals();
             // 判断消息类型
             if (data.requires_user_input) {
                 // 反问用户
@@ -1025,6 +1427,28 @@ async function sendMessage() {
                 // 显示可视化图片（同时添加到图库）
                 // 注意：如果SSE已经发送过可视化图片，图库中应该已经有了，此处只做补充
                 if (data.visualization_all_schemes && data.visualization_all_schemes.length > 0) {
+                    const isChatOnlyContourResult = data.visualization_all_schemes.every(
+                        scheme => (
+                            scheme.type === 'b2b_contour'
+                            || scheme.type === 'chat_only'
+                            || scheme.display_target === 'chat_only'
+                        )
+                    );
+                    if (isChatOnlyContourResult) {
+                        for (const scheme of data.visualization_all_schemes) {
+                            const imageUrl = artifactUrlFromPayload(
+                                scheme,
+                                ['image_artifact_id', 'artifact_id'],
+                                ['image_url', 'image_path']
+                            );
+                            const artifactMatch = imageUrl?.match(
+                                /^\/api\/artifacts\/(a_[0-9a-f]{16})$/
+                            );
+                            if (artifactMatch && typeof addImage === 'function') {
+                                addImage(artifactMatch[1], scheme.label || '二维叶高流场云图');
+                            }
+                        }
+                    } else {
                     // 多方案可视化：检查图库是否已经有这些图片（通过SSE添加的）
                     const galleryTaskType = data.visualization_all_schemes.every(
                         scheme => scheme.type === 'characteristic'
@@ -1042,7 +1466,7 @@ async function sendMessage() {
                                 ['image_artifact_id', 'artifact_id'],
                                 ['image_url', 'image_path']
                             ),
-                            label: `方案${scheme.scheme}`,
+                            label: scheme.label || `方案${scheme.scheme}`,
                             type: scheme.type || galleryTaskType,
                             generation_id: scheme.generation_id || '',
                             jsonPath: artifactUrlFromPayload(
@@ -1053,28 +1477,41 @@ async function sendMessage() {
                         })).filter(item => item.path);
                         setGalleryImages(galleryItems, galleryTaskType);
                     }
+                    }
                     // 不在聊天区显示图片，只在图片展示框显示
                 } else {
                     // 单方案可视化
-                    const hasVisualizationImages = galleryImages.length > 0 && currentTaskType === 'visualization';
+                    const responseTask = String(data.last_task || data.task || '');
+                    const responseGalleryType = responseTask === 'optimize'
+                        ? 'optimization'
+                        : (['simulate', 'cfd', 'structural'].includes(responseTask)
+                            ? 'simulation'
+                            : 'visualization');
+                    const hasVisualizationImages = galleryImages.length > 0 && currentTaskType === responseGalleryType;
                     const visualizationUrl = artifactUrlFromPayload(
                         data,
-                        ['visualization_artifact_id', 'artifact_id'],
-                        ['visualization_url', 'visualization_path']
+                        ['visualization_artifact_id', 'plot_artifact_id', 'artifact_id'],
+                        ['visualization_url', 'visualization_path', 'plot_url', 'plot_path']
                     );
 
-                    if (!hasVisualizationImages && visualizationUrl) {
+                    const chatOnlyResponseImage = responseTask === 'postprocess';
+                    if (chatOnlyResponseImage && visualizationUrl && typeof addImage === 'function') {
+                        const artifactMatch = visualizationUrl.match(
+                            /^\/api\/artifacts\/(a_[0-9a-f]{16})$/
+                        );
+                        if (artifactMatch) addImage(artifactMatch[1], '流场云图');
+                    } else if (!hasVisualizationImages && visualizationUrl) {
                         // SSE没发送过，使用API数据
                         setGalleryImages([{
                             path: visualizationUrl,
-                            label: '可视化结果',
-                            type: 'visualization',
+                            label: responseGalleryType === 'optimization' ? '优化收敛曲线' : '可视化结果',
+                            type: responseGalleryType,
                             jsonPath: artifactUrlFromPayload(
                                 data,
                                 ['visualization_json_artifact_id', 'json_artifact_id'],
                                 ['visualization_json_url', 'visualization_json_path']
                             ) || null
-                        }], 'visualization');
+                        }], responseGalleryType);
                     }
                     // 不在聊天区显示图片，只在图片展示框显示
                 }
@@ -1091,7 +1528,24 @@ async function sendMessage() {
                 // 🆕 更新方案预览：如果返回了设计参数
                 if (data.design_params) {
                     console.log('[SolutionPreview] 检测到设计完成，更新方案预览');
-                    SolutionPreview.onDesignComplete(data.design_params);
+                    if (activeComponentId === 'compressor') {
+                        SolutionPreview.onDesignComplete(data.design_params);
+                        renderInheritedRequirementPreview(
+                            data.component_state || {},
+                            { append: true }
+                        );
+                    } else {
+                        renderComponentDesignPreview(
+                            data.design_params,
+                            data.component_state || {}
+                        );
+                    }
+                } else if (
+                    data.component_state?.overall_design_requirements
+                    || data.component_state?.overall_interface_conditions
+                    || data.component_state?.overall_simulation_boundaries
+                ) {
+                    renderComponentDesignPreview(null, data.component_state || {});
                 }
             }
 
@@ -1102,7 +1556,15 @@ async function sendMessage() {
             // }
         }
     } catch (error) {
-        addMessage('assistant', '❌ 网络错误：' + error.message);
+        const rawError = String(error?.message || error || '');
+        const connectionInterrupted = /failed to fetch|networkerror|load failed/i.test(rawError);
+        if (connectionInterrupted && !userInput.value.trim()) {
+            userInput.value = message;
+        }
+        const errorMessage = connectionInterrupted
+            ? 'Web 服务连接中断，本次请求未完成。输入内容已保留，请在服务恢复后重新发送。'
+            : `网络错误：${rawError}`;
+        addMessage('assistant', '❌ ' + errorMessage);
         console.error('[网络错误]', error);
         // 网络错误时关闭连接并隐藏进度条
         finalizeAgentUpdateGroup();
@@ -1138,6 +1600,9 @@ function addMessage(type, content) {
     contentDiv.className = 'message-content';
 
     contentDiv.innerHTML = renderMarkdownSafe(content);
+    if (contentDiv.querySelector('table')) {
+        contentDiv.classList.add('has-data-table');
+    }
 
     const metaDiv = document.createElement('div');
     metaDiv.className = 'message-meta';
@@ -1147,4 +1612,5 @@ function addMessage(type, content) {
     messageDiv.appendChild(metaDiv);
     chatContainer.appendChild(messageDiv);
     chatContainer.scrollTop = chatContainer.scrollHeight;
+    return messageDiv;
 }

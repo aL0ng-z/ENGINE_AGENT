@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any, Dict, List
 
 from ..context import current_compressor_runtime, current_engineering_context
 from ..paths import current_cfd_paths as CFDPaths
 from ..paths import current_versioned_paths as VersionedPaths
+from .atomic_post import read_native_flow_sections
+from .centrifugal import CFD_DOMAINS, CFD_SPANS
 from .performance import read_cfd_performance_tsv
 from .step_support import (
     _get_visualization_endpoint,
@@ -21,7 +24,7 @@ def _run_post_processing(
     res_path: str,
     scheme_index: int,
     task_timestamp: str,
-    turbo_domain: str = "R0",
+    turbo_domain: str = "complete-centrifugal",
     spans: List[float] = None,
     task_id: str = None,
     version: int = None,
@@ -46,9 +49,9 @@ def _run_post_processing(
             "flowfield_dir": str,
             "performance_file": str,
             "performance": {
-                "flow_rate": float,
-                "efficiency": float,
-                "pressure_ratio": float,
+                "IsEff2": float,
+                "MassOut": float,
+                "PressRatio": float,
             },
             "message": str
         }
@@ -57,7 +60,14 @@ def _run_post_processing(
     _report_progress("simulation_step", 80, f"开始后处理（方案{scheme_index}{version_str}）...")
 
     if spans is None:
-        spans = [0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.98]
+        spans = list(CFD_SPANS)
+    if tuple(float(span) for span in spans) != CFD_SPANS:
+        return {
+            "status": "error",
+            "flowfield_dir": None,
+            "performance_file": None,
+            "message": f"离心压气机后处理截面固定为 {CFD_SPANS}",
+        }
 
     # 根据是否使用版本化路径选择目录
     use_versioned_paths = task_id is not None and version is not None
@@ -93,18 +103,6 @@ def _run_post_processing(
                 cfx_post_exe=CFDPaths.CFX_POST_EXE,
                 turbo_domain=turbo_domain,
                 spans=spans,
-                variables=[
-                    "Mach Number",
-                    "Total Pressure in Stn Frame",
-                    "Pressure",
-                    "Total Temperature in Stn Frame",
-                    "Temperature",
-                    " Velocity u",
-                    " Velocity v",
-                    " Velocity w",
-                    "Static Entropy",
-                    "Wall Distance",
-                ],
             )
             import glob
 
@@ -120,11 +118,22 @@ def _run_post_processing(
                 result["message"] = f"CFX-Post 性能数据解析失败: {exc}"
                 return result
 
-            exported_flow_files = glob.glob(os.path.join(flowfield_dir, "*_flow.csv"))
-            if not exported_flow_files:
+            exported_flow_files = sorted(glob.glob(os.path.join(flowfield_dir, "*_flow.csv")))
+            if len(exported_flow_files) != len(CFD_SPANS):
                 result["status"] = "error"
-                result["message"] = "CFX-Post 未生成任何 *_flow.csv 文件"
+                result["message"] = "CFX-Post 未生成 10%/50%/90% 三个流场文件"
             else:
+                for flow_file in exported_flow_files:
+                    sections = read_native_flow_sections(flow_file)
+                    missing_domains = [
+                        domain
+                        for domain in CFD_DOMAINS
+                        if not any(name.endswith(domain) for name in sections)
+                    ]
+                    if missing_domains:
+                        raise ValueError(
+                            f"{Path(flow_file).name} 缺少计算域: {missing_domains}"
+                        )
                 result["message"] = "后处理完成"
                 _report_progress("simulation_step", 90, f"后处理完成（方案{scheme_index}）")
         else:
@@ -143,7 +152,7 @@ def _run_post_processing(
 def _legacy_run_cfd_visualization(
     flowfield_dir: str,
     scheme_index: int,
-    total_blades: int = 36,
+    total_blades: int | None = None,
     task_id: str = None,
     version: int = 1,
 ) -> Dict[str, Any]:
@@ -157,7 +166,7 @@ def _legacy_run_cfd_visualization(
     Args:
         flowfield_dir: 流场数据目录
         scheme_index: 方案索引
-        total_blades: 叶片总数（用于周向复制，默认36）
+        total_blades: 兼容保留参数；三域离心流场不执行单叶排周向复制
         task_id: 任务ID（用于记录可视化历史）
         version: 方案版本号
 
@@ -250,7 +259,7 @@ def _legacy_run_cfd_visualization(
 def _run_cfd_visualization(
     flowfield_dir: str,
     scheme_index: int,
-    total_blades: int = 36,
+    total_blades: int | None = None,
     task_id: str | None = None,
     version: int = 1,
 ) -> Dict[str, Any]:
@@ -429,7 +438,7 @@ def run_post_processing(
     res_path: str,
     scheme_index: int,
     task_timestamp: str,
-    turbo_domain: str = "R0",
+    turbo_domain: str = "complete-centrifugal",
     spans: list[float] | None = None,
     task_id: str | None = None,
     version: int | None = None,
@@ -452,7 +461,7 @@ def run_post_processing(
 def run_cfd_visualization(
     flowfield_dir: str,
     scheme_index: int,
-    total_blades: int = 36,
+    total_blades: int | None = None,
     task_id: str | None = None,
     version: int = 1,
     *,

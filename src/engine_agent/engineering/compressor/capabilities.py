@@ -10,13 +10,16 @@ from engine_agent.platform.settings import Settings
 
 
 _MODEL_ASSETS = (
-    "best_model_in_testdataset.pth",
-    "label_5200.npy",
-    "parameter_geometry_5200.npy",
-    "pre_guide_15200.pth",
-    "prior_parameters_guide_15200.pth",
+    "fm_cfg.pth",
+    "best_model_in_validation.pth",
+    "model_input_parameter_ranges.csv",
 )
-_GEOMETRY_ASSETS = ("Aerofoil_Con20190510.exe", "Rotor-BH13.TXT")
+_GEOMETRY_ASSETS = (
+    "blade3d_cen.exe",
+    "design_para2d_span.json",
+    "design3d_input.json",
+    "WP100_comp.geomTurbo",
+)
 _STRUCTURAL_ASSETS = (
     "Blade_DTrans.exe",
     "Blade_mesh.exe",
@@ -25,22 +28,17 @@ _STRUCTURAL_ASSETS = (
     "MeshPar.dat",
     "strBC.dat",
     "strmat.dat",
+    "TBc.dat",
+    "Tmat.dat",
+    "libiomp5md.dll",
+    "WP100_comp.geomTurbo",
 )
 _CFX_SEED_ASSETS = (
-    "0_4000.def",
-    "1.cgns",
-    "1.5.cgns",
-    "1.5.geom",
-    "1.5.igg",
-    "1.5.geomTurbo",
-    "1.5.trb",
-    "1.5.bcs",
-    "1.5.config",
-    "1.5.qualityReport",
-    "1.5.x_t",
-    "1.5.info",
-    "1.5_pre.txt",
-    "liansuan1.ccl",
+    "WP100_Comp_170W.trb",
+    "WP100_Comp_base.def",
+    "initial.res",
+    "centrifugal_template.ccl",
+    "whole_flowpath_multispan.cse",
 )
 CFD_EXECUTABLE_CONFIGURATION = (
     ("ENGINE_AGENT_NUMECA_EXE", "numeca_executable"),

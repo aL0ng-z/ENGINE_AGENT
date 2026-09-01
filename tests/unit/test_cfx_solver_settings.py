@@ -52,7 +52,7 @@ def test_inject_cfx_pre_solver_settings_places_update_before_case_write():
     )
 
     assert "FLOW: Flow Analysis 1" in rendered
-    assert "DOMAIN: R0" in rendered
+    assert "DOMAIN: R0" not in rendered
     assert "Maximum Number of Iterations = 420" in rendered
     assert "Option = k epsilon" in rendered
     assert rendered.index("Maximum Number of Iterations = 420") < rendered.index(">writeCaseFile")

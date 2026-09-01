@@ -14,9 +14,9 @@ from engine_agent.engineering.compressor.characteristic.step import SearchOutcom
 def _point(pressure: int) -> dict:
     return {
         "BackPressure": pressure,
-        "MassFlow": 2.0,
-        "PressureRatio": 1.5,
-        "Efficiency": 0.85,
+        "MassOut": 2.0,
+        "PressRatio": 1.5,
+        "IsEff2": 0.85,
     }
 
 
@@ -39,7 +39,7 @@ def _write_solved_point(request) -> dict:
     work_dir.mkdir(parents=True, exist_ok=True)
     (work_dir / f"{request.case_id}_{token}.res").write_bytes(b"res")
     (work_dir / f"performance_{token}.txt").write_text(
-        "MassFlow\tEfficiency\tPressureRatio\n2.0\t0.85\t1.5\n",
+        "MassOut\tIsEff2\tPressRatio\n2.0\t0.85\t1.5\n",
         encoding="utf-8",
     )
     return _point(request.pressure)
@@ -79,7 +79,7 @@ def test_multi_speed_lines_are_serial_and_reuse_previous_line_result(
     )
 
     assert result["status"] == "success"
-    assert [request.angular_velocity for request in requests] == [19872.0, 17664.0]
+    assert [request.angular_velocity for request in requests] == [54900.0, 48800.0]
     assert Path(requests[1].initial_result_file) == (
         tmp_path / "current" / "speed_0_9" / "7_6000.res"
     )
@@ -292,7 +292,7 @@ def test_matching_published_cache_is_reused_across_run_directories(monkeypatch, 
     prior_line.mkdir(parents=True)
     (prior_line / "7_6000.res").write_bytes(b"res")
     (prior_line / "performance_6000.txt").write_text(
-        "MassFlow\tEfficiency\tPressureRatio\n2.0\t0.85\t1.5\n",
+        "MassOut\tIsEff2\tPressRatio\n2.0\t0.85\t1.5\n",
         encoding="utf-8",
     )
     (prior_line / "point_6000.json").write_text(
@@ -300,7 +300,7 @@ def test_matching_published_cache_is_reused_across_run_directories(monkeypatch, 
             step_windows._point_cache_descriptor(
                 fingerprint=fingerprint,
                 speed_fraction=0.9,
-                rpm=19872.0,
+                rpm=54900.0,
                 pressure=6000,
             )
         ),
@@ -403,7 +403,7 @@ def test_nonfinite_published_cache_is_rejected_before_materialization(
     prior_line.mkdir(parents=True)
     (prior_line / "7_6000.res").write_bytes(b"bad-cache-res")
     (prior_line / "performance_6000.txt").write_text(
-        "MassFlow\tEfficiency\tPressureRatio\nNaN\t0.85\t1.5\n",
+        "MassOut\tIsEff2\tPressRatio\nNaN\t0.85\t1.5\n",
         encoding="utf-8",
     )
     (prior_line / "point_6000.json").write_text(
@@ -464,12 +464,12 @@ def test_incomplete_adapter_result_is_failed_and_never_cached(monkeypatch, tmp_p
         work_dir = Path(request.work_dir)
         (work_dir / f"{request.case_id}_{token}.res").write_bytes(b"res")
         (work_dir / f"performance_{token}.txt").write_text(
-            "MassFlow\tEfficiency\tPressureRatio\n2.0\t0.85\t1.5\n",
+            "MassOut\tIsEff2\tPressRatio\n2.0\t0.85\t1.5\n",
             encoding="utf-8",
         )
         return {
             "BackPressure": request.pressure,
-            "MassFlow": 2.0,
+            "MassOut": 2.0,
         }
 
     monkeypatch.setattr(
@@ -495,8 +495,8 @@ def test_incomplete_adapter_result_is_failed_and_never_cached(monkeypatch, tmp_p
     line = result["speed_results"][0.9]
     assert line["status"] == "failed"
     assert line["actual_points"] == 0
-    assert "Efficiency" in line["failed_points"][0]["error"]
-    assert "PressureRatio" in line["failed_points"][0]["error"]
+    assert "IsEff2" in line["failed_points"][0]["error"]
+    assert "PressRatio" in line["failed_points"][0]["error"]
     assert not (tmp_path / "current" / "speed_0_9" / "point_6000.json").exists()
 
 

@@ -58,23 +58,19 @@ def _command_record(spec: Any) -> dict[str, Any]:
 def test_optimization_math_and_seeded_search_match_golden(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from engine_agent.engineering.compressor.optimization import service
+    from engine_agent.engineering.compressor.optimization import objective as objective_module
+    from engine_agent.engineering.compressor.optimization.ga import run_ga
+    from engine_agent.engineering.compressor.optimization.pso import run_pso
 
     contract = _golden("optimization")
     inputs = contract["input"]
-    unit_parameters = service._params_to_unit(inputs["actual_parameters"])
+    unit_parameters = objective_module.params_to_unit(inputs["actual_parameters"])
     search = inputs["search"]
     target = np.asarray(search["target_unit"])
     initial = np.asarray(search["initial_unit"])
 
     def objective(parameters: np.ndarray) -> float:
         return float(np.square(parameters - target).sum())
-
-    monkeypatch.setattr(
-        service,
-        "_evaluate",
-        lambda parameters: {"synthetic_objective": objective(parameters)},
-    )
 
     def run_search(function: Any, seed: int) -> dict[str, Any]:
         best, reward, evaluation_count, history = function(
@@ -84,6 +80,9 @@ def test_optimization_math_and_seeded_search_match_golden(
             pop_size=search["population_size"],
             verbose=False,
             seed=seed,
+            evaluator=lambda parameters: {
+                "synthetic_objective": objective(parameters)
+            },
         )
         return {
             "best_objective": objective(best),
@@ -98,29 +97,29 @@ def test_optimization_math_and_seeded_search_match_golden(
 
     actual = {
         "unit_parameters": unit_parameters,
-        "round_trip": service._params_to_actual(unit_parameters),
+        "round_trip": objective_module.params_to_actual(unit_parameters),
         "normalized_metrics": {
-            metric: service._normalize_metric(value, metric)
+            metric: objective_module.normalize_metric(value, metric)
             for metric, value in inputs["performance"].items()
         },
-        "reward": service._calculate_reward(
+        "reward": objective_module.calculate_reward(
             inputs["performance"],
             inputs["objectives"],
             inputs["constraints"],
         ),
         "search": {
-            "ga": run_search(service._run_ga, search["ga_seed"]),
-            "pso": run_search(service._run_pso, search["pso_seed"]),
+            "ga": run_search(run_ga, search["ga_seed"]),
+            "pso": run_search(run_pso, search["pso_seed"]),
         },
     }
 
     assert _clean(actual) == contract["expected"]
 
 
-def test_parameter_sweep_values_and_full_21d_variants_match_golden() -> None:
+def test_parameter_sweep_values_and_full_22d_variants_match_golden() -> None:
     from engine_agent.agents.compressor.design import (
-        BLADE_21D_PARAMS,
-        BLADE_21D_PARAMS_ORDER,
+        BLADE_22D_PARAMS,
+        BLADE_22D_PARAMS_ORDER,
         _build_sweep_variants,
         _generate_sweep_values,
         _parse_sweep_configuration,
@@ -134,9 +133,9 @@ def test_parameter_sweep_values_and_full_21d_variants_match_golden() -> None:
         inputs["parameter_max"],
     )
     values = _generate_sweep_values(*parsed[:3], inputs["base_value"])
-    baseline = {key: BLADE_21D_PARAMS[key]["default"] for key in BLADE_21D_PARAMS_ORDER}
+    baseline = {key: BLADE_22D_PARAMS[key]["default"] for key in BLADE_22D_PARAMS_ORDER}
     variants = _build_sweep_variants(baseline, inputs["parameter"], values)
-    swept_index = BLADE_21D_PARAMS_ORDER.index(inputs["parameter"])
+    swept_index = BLADE_22D_PARAMS_ORDER.index(inputs["parameter"])
     actual = {
         "parsed": parsed,
         "values": values,

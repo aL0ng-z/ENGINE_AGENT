@@ -3,44 +3,48 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 from engine_agent.engineering.compressor.design.service import rank_generated_candidates
 
 
-def test_generated_candidates_are_ranked_by_tolerance_score_then_efficiency() -> None:
-    candidates = np.arange(4 * 21, dtype=float).reshape(4, 21)
+def test_generated_candidates_rank_feasible_designs_then_efficiency() -> None:
+    candidates = np.tile(np.asarray(BLADE_22D_BASELINE, dtype=float), (4, 1))
     predictions = np.asarray(
         [
-            [15.50, 0.80, 1.500],  # score 1.0
-            [15.25, 0.90, 1.525],  # score 1.0, higher efficiency wins tie
-            [15.00, 0.84, 1.510],  # score 0.2
-            [15.25, 0.90, 1.525],  # exact tie with row 1, original order wins
+            [0.80, 0.8560, 4.675],  # feasible
+            [0.95, 0.9000, 4.900],  # higher efficiency, but infeasible
+            [0.84, 0.8560, 4.675],  # feasible
+            [0.90, 0.8560, 4.675],  # feasible and best efficiency
         ]
     )
 
     selected, predicted, ranking = rank_generated_candidates(
         candidates,
         predictions,
-        target_flow=15.0,
-        target_pressure_ratio=1.5,
+        target_IsEff2=0.82,
+        target_MassOut=0.856,
+        target_PressRatio=4.675,
         top_k=3,
     )
 
-    assert [row["index"] for row in ranking] == [2, 1, 3]
-    assert selected.tolist() == candidates[[2, 1, 3]].tolist()
-    assert predicted.tolist() == predictions[[2, 1, 3]].tolist()
-    assert ranking[0]["score"] == pytest.approx(0.2)
+    assert [row["index"] for row in ranking] == [3, 2, 0]
+    assert selected.tolist() == candidates[[3, 2, 0]].tolist()
+    assert predicted.tolist() == predictions[[3, 2, 0]].tolist()
+    assert ranking[0]["feasible"] is True
+    assert ranking[0]["MassOut_relative_error"] == pytest.approx(0.0)
 
 
 def test_generated_candidate_ranking_rejects_invalid_or_insufficient_inputs() -> None:
-    candidates = np.zeros((2, 21))
-    predictions = np.zeros((2, 3))
+    candidates = np.tile(np.asarray(BLADE_22D_BASELINE, dtype=float), (2, 1))
+    predictions = np.asarray([[0.8, 0.856, 4.675], [0.81, 0.856, 4.675]])
 
     with pytest.raises(ValueError, match="top_k"):
         rank_generated_candidates(
             candidates,
             predictions,
-            target_flow=15.0,
-            target_pressure_ratio=1.5,
+            target_IsEff2=0.8,
+            target_MassOut=0.856,
+            target_PressRatio=4.675,
             top_k=3,
         )
 
@@ -49,7 +53,8 @@ def test_generated_candidate_ranking_rejects_invalid_or_insufficient_inputs() ->
         rank_generated_candidates(
             candidates,
             predictions,
-            target_flow=15.0,
-            target_pressure_ratio=1.5,
+            target_IsEff2=0.8,
+            target_MassOut=0.856,
+            target_PressRatio=4.675,
             top_k=1,
         )

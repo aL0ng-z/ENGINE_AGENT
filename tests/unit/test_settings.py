@@ -84,6 +84,9 @@ def test_settings_resolve_relative_runtime_and_asset_paths_from_project(tmp_path
     assert settings.project_root == tmp_path.resolve()
     assert settings.data_dir == (tmp_path / "runtime-data").resolve()
     assert settings.asset_dir == (tmp_path / "asset-data").resolve()
+    assert settings.overall_model_path == (
+        tmp_path / "asset-data" / "performance" / "models" / "fm_cfg_local_5condition.pth"
+    ).resolve()
     assert settings.model_dir == (tmp_path / "models").resolve()
     assert settings.geometry_asset_dir == (tmp_path / "geometry-assets").resolve()
     assert settings.cfx_seed_dir == (tmp_path / "cfx-assets").resolve()
@@ -97,6 +100,14 @@ def test_settings_use_project_local_0_2_layout_by_default(tmp_path):
     settings = Settings.from_env({}, project_root=tmp_path)
     assert settings.data_dir == (tmp_path / "var" / "runtime").resolve()
     assert settings.asset_dir == (tmp_path / "var" / "assets").resolve()
+    assert settings.overall_model_path == (
+        tmp_path
+        / "var"
+        / "assets"
+        / "performance"
+        / "models"
+        / "fm_cfg_local_5condition.pth"
+    ).resolve()
     assert settings.model_dir == (tmp_path / "var" / "assets" / "compressor" / "models").resolve()
     assert (
         settings.geometry_asset_dir
@@ -111,12 +122,13 @@ def test_settings_use_project_local_0_2_layout_by_default(tmp_path):
     assert settings.releases_dir == (tmp_path / "var" / "releases").resolve()
     assert settings.allow_legacy_paths is False
     assert settings.design_top_k == 1
-    assert settings.design_batch_size == 50
-    assert settings.design_timesteps == 100
+    assert settings.design_batch_size == 200
+    assert settings.design_timesteps == 200
     assert settings.cfd_max_concurrency == 2
     assert settings.cfx_solve_partitions == 20
-    assert settings.cfx_max_iterations == 300
-    assert settings.cfx_turbulence_model == "SST"
+    assert settings.cfx_min_iterations == 600
+    assert settings.cfx_max_iterations == 605
+    assert settings.cfx_turbulence_model == "k epsilon"
     assert settings.cfd_monitor_refresh_interval_ms == 2000
     assert settings.cfd_monitor_idle_ttl_seconds == 1800
     assert settings.cfd_monitor_log_tail_chars == 120000
@@ -142,6 +154,19 @@ def test_generative_design_defaults_can_be_configured_from_environment(tmp_path)
     assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_TOP_K"] == "5"
     assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_BATCH_SIZE"] == "80"
     assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_TIMESTEPS"] == "120"
+
+
+def test_overall_model_path_can_be_configured_and_exported(tmp_path):
+    settings = Settings.from_env(
+        {"ENGINE_AGENT_OVERALL_MODEL_PATH": "models/overall-five-condition.pth"},
+        project_root=tmp_path,
+    )
+
+    expected = (tmp_path / "models" / "overall-five-condition.pth").resolve()
+    assert settings.overall_model_path == expected
+    assert settings.canonical_environment()["ENGINE_AGENT_OVERALL_MODEL_PATH"] == str(
+        expected
+    )
 
 
 def test_simulation_concurrency_can_be_configured_and_exported(tmp_path):

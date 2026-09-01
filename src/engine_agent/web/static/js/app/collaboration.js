@@ -22,6 +22,35 @@ function getLocalAgentInfo() {
 // 兼容性：保留 agentInfo 变量供旧代码使用
 let agentInfo = getLocalAgentInfo();
 
+function componentDisplayName(componentId) {
+    const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
+    const names = lang === 'en'
+        ? {
+            performance: 'Overall',
+            compressor: 'Compressor',
+            turbine: 'Turbine',
+            combustion: 'Combustor'
+        }
+        : {
+            performance: '总体',
+            compressor: '压气机',
+            turbine: '涡轮',
+            combustion: '燃烧室'
+        };
+    return names[String(componentId || '')] || '';
+}
+
+function componentAwareAgentInfo(agentId, componentId) {
+    const base = agentInfo[agentId] || { icon: '🤖', name: agentId, nodeId: null };
+    const componentName = componentDisplayName(componentId);
+    if (!componentName || agentId === 'user_interface') return base;
+    const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
+    const componentAgentName = lang === 'en'
+        ? `${componentName} Agent`
+        : `${componentName}智能体`;
+    return {...base, name: `${componentAgentName} · ${base.name || agentId}`};
+}
+
 // 监听语言变化事件，更新 agentInfo
 document.addEventListener('languageChanged', function(e) {
     agentInfo = getLocalAgentInfo();
@@ -33,20 +62,20 @@ function getTaskNames() {
     const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
     if (lang === 'en') {
         return {
-            'design': 'Blade Design',
+            'design': 'Generative Design',
             'evaluate': 'Evaluation',
             'optimize': 'Optimization',
-            'visualize': '3D Visualization',
-            'simulate': 'CFD Simulation',
+            'visualize': 'Geometry Visualization',
+            'simulate': 'Physics Validation',
             'chat': 'Chat'
         };
     }
     return {
-        'design': '叶片设计',
+        'design': '生成式设计',
         'evaluate': '性能评估',
         'optimize': '优化迭代',
-        'visualize': '3D可视化',
-        'simulate': 'CFD仿真',
+        'visualize': '几何可视化',
+        'simulate': '物理验证',
         'chat': '对话交流'
     };
 }
@@ -62,15 +91,26 @@ function taskDisplayName(taskId, taskSubtypes = {}) {
             ? {
                 cfd: 'CFD Simulation',
                 structural: 'Structural Check',
-                characteristic: 'Characteristic Map'
+                characteristic: 'Characteristic Map',
+                postprocess: 'CFD Post-processing',
+                integrated: 'Coupled Workflow',
+                status: 'Run Status',
+                stop: 'Stop Run'
             }
             : {
                 cfd: 'CFD仿真',
                 structural: '结构强度校核',
-                characteristic: '特性线计算'
+                characteristic: '特性线计算',
+                postprocess: 'CFD后处理',
+                integrated: '整机流程',
+                status: '运行状态查询',
+                stop: '停止运行'
         };
         if (simulationNames[subtype]) return simulationNames[subtype];
         if (normalizedTaskId !== 'simulate') return normalizedTaskId;
+    }
+    if (baseTask === 'evaluate' && subtype === 'report') {
+        return lang === 'en' ? 'Read Saved Results' : '读取已有结果';
     }
     return taskNames[baseTask] || normalizedTaskId;
 }
@@ -89,15 +129,16 @@ function getActionDescriptions() {
         return {
             // Coordinator actions
             '分析用户意图': 'Parsing your requirements...',
-            '分派设计任务': 'Task → Blade Design',
+            '分派设计任务': 'Task → Generative Design',
             '分派评估任务': 'Task → Performance Evaluation',
             '分派优化任务': 'Task → Design Optimization',
-            '分派可视化任务': 'Task → 3D Visualization',
+            '分派可视化任务': 'Task → Geometry Visualization',
+            '分派仿真任务': 'Task → Physics Validation',
             '分派CFD仿真任务': 'Task → CFD Simulation',
             '分派对话任务': 'Task → Q&A',
             '分派知识询问/闲聊任务': 'Task → Chat',
             // Design expert actions
-            '执行设计': 'Running: Generating blade design...',
+            '执行设计': 'Running: Generating design schemes...',
             '返回设计结果': '✓ Design Complete',
             '需要用户补充信息': '⏸ Waiting for parameters',
             // Evaluation expert actions
@@ -107,7 +148,7 @@ function getActionDescriptions() {
             '执行优化': 'Running: LLM-driven optimization...',
             '返回优化结果': '✓ Optimization Complete',
             // Visualization expert actions
-            '执行可视化': 'Running: Generating 3D visualization...',
+            '执行可视化': 'Running: Generating geometry visualization...',
             '返回可视化结果': '✓ Visualization Complete',
             // Simulation expert actions
             '执行仿真': 'Running: CFD simulation...',
@@ -128,15 +169,16 @@ function getActionDescriptions() {
     return {
         // 协调者动作
         '分析用户意图': '正在解析您的需求...',
-        '分派设计任务': '任务分配 → 叶片设计',
+        '分派设计任务': '任务分配 → 生成式设计',
         '分派评估任务': '任务分配 → 性能评估',
         '分派优化任务': '任务分配 → 优化迭代',
-        '分派可视化任务': '任务分配 → 3D可视化',
+        '分派可视化任务': '任务分配 → 几何可视化',
+        '分派仿真任务': '任务分配 → 物理验证',
         '分派CFD仿真任务': '任务分配 → CFD仿真分析',
         '分派对话任务': '任务分配 → 知识问答',
         '分派知识询问/闲聊任务': '任务分配 → 对话交流',
         // 设计专家动作
-        '执行设计': '执行中：生成叶片设计方案...',
+        '执行设计': '执行中：生成设计方案...',
         '返回设计结果': '✓ 设计完成',
         '需要用户补充信息': '⏸ 等待参数补充',
         // 评估专家动作
@@ -146,7 +188,7 @@ function getActionDescriptions() {
         '执行优化': '执行中：LLM驱动优化迭代...',
         '返回优化结果': '✓ 优化完成',
         // 可视化专家动作
-        '执行可视化': '执行中：生成3D可视化...',
+        '执行可视化': '执行中：生成几何可视化...',
         '返回可视化结果': '✓ 可视化完成',
         // 仿真专家动作
         '执行仿真': '执行中：CFD仿真计算...',
@@ -182,11 +224,37 @@ function resetAgentStatus() {
     document.querySelectorAll('.agent-node').forEach(node => {
         node.classList.remove('active', 'completed');
     });
+    document.querySelectorAll('.component-agent-node').forEach(node => {
+        node.classList.remove('active');
+    });
     document.getElementById('currentTaskDisplay').style.display = 'none';
     document.getElementById('taskQueueDisplay').style.display = 'none';
 
     // 不清空历史记录，而是添加新会话分隔符
     // 会话分隔符在 addSessionDivider() 中添加
+}
+
+function finalizeAgentWorkflowStatus(outcome = 'completed') {
+    const display = document.getElementById('currentTaskDisplay');
+    if (!display || display.style.display === 'none') return;
+    const status = display.querySelector('.current-task-status');
+    const action = document.getElementById('currentTaskAction');
+    const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
+    const completed = outcome === 'completed';
+    if (status) status.textContent = completed
+        ? (lang === 'en' ? 'Completed' : '已完成')
+        : (lang === 'en' ? 'Failed' : '失败');
+    if (action) action.textContent = completed
+        ? (lang === 'en' ? 'All planned stages are complete' : '全部计划阶段已完成')
+        : (lang === 'en' ? 'The workflow ended with an error' : '任务因错误结束');
+    document.querySelectorAll('.task-queue-item').forEach(item => {
+        item.classList.remove('active');
+        if (completed) item.classList.add('completed');
+    });
+    document.querySelectorAll('.agent-node.active').forEach(node => {
+        node.classList.remove('active');
+        if (completed) node.classList.add('completed');
+    });
 }
 
 // 添加新会话分隔符（标记新一轮对话的开始）
@@ -220,7 +288,24 @@ function addSessionDivider(userQuery) {
 }
 
 // 更新Agent节点状态
-function updateAgentNodeStatus(activeAgent) {
+function updateComponentAgentStatus(activeAgent, componentId = '') {
+    document.querySelectorAll('.component-agent-node').forEach(node => {
+        node.classList.remove('active');
+    });
+
+    const normalizedComponent = String(componentId || '');
+    const componentNode = document.getElementById(`node-component-${normalizedComponent}`);
+    if (componentNode) {
+        componentNode.classList.add('active');
+    }
+
+    if (activeAgent === 'coordinator') {
+        const chiefNode = document.getElementById('node-chief-agent');
+        if (chiefNode) chiefNode.classList.add('active');
+    }
+}
+
+function updateAgentNodeStatus(activeAgent, componentId = '') {
     // 清除所有active状态
     document.querySelectorAll('.agent-node').forEach(node => {
         node.classList.remove('active');
@@ -234,6 +319,7 @@ function updateAgentNodeStatus(activeAgent) {
             activeNode.classList.add('active');
         }
     }
+    updateComponentAgentStatus(activeAgent, componentId);
 }
 
 // 标记Agent为已完成
@@ -250,9 +336,9 @@ function markAgentCompleted(agentId) {
 }
 
 // 更新当前任务展示（显示具体任务内容）
-function updateCurrentTaskDisplay(agentId, action) {
+function updateCurrentTaskDisplay(agentId, action, componentId = '') {
     const display = document.getElementById('currentTaskDisplay');
-    const info = agentInfo[agentId] || { icon: '🤖', name: agentId };
+    const info = componentAwareAgentInfo(agentId, componentId);
 
     // 获取更详细的任务描述
     const detailedAction = actionDescriptions[action] || action;
@@ -290,9 +376,9 @@ function updateTaskQueueDisplay(taskQueue, currentIndex, taskSubtypes = {}) {
 }
 
 // 添加时间线项（倒序：新的在上方）- 带去重机制
-function addTimelineItem(fromAgent, toAgent, action, isActive = false) {
+function addTimelineItem(fromAgent, toAgent, action, isActive = false, componentId = '') {
     // 生成唯一key用于去重（同一会话中相同的from-to-action只添加一次）
-    const itemKey = `${fromAgent}-${toAgent}-${action}`;
+    const itemKey = `${componentId}-${fromAgent}-${toAgent}-${action}`;
     if (addedTimelineKeys.has(itemKey)) {
         console.log('[Timeline] 跳过重复项:', itemKey);
         return;  // 已经添加过，跳过
@@ -307,8 +393,8 @@ function addTimelineItem(fromAgent, toAgent, action, isActive = false) {
         defaultHint.remove();
     }
 
-    const fromInfo = agentInfo[fromAgent] || { icon: '🤖', name: fromAgent };
-    const toInfo = agentInfo[toAgent] || { icon: '🤖', name: toAgent };
+    const fromInfo = componentAwareAgentInfo(fromAgent, componentId);
+    const toInfo = componentAwareAgentInfo(toAgent, componentId);
 
     // 获取更详细的任务描述
     const detailedAction = actionDescriptions[action] || action;
@@ -366,7 +452,8 @@ function handleAgentStatus(data) {
         task_queue,
         current_task_index,
         task_subtypes,
-        active_agent
+        active_agent,
+        component_id
     } = data;
 
     console.log('[AgentStatus] 收到状态更新:', {
@@ -384,15 +471,18 @@ function handleAgentStatus(data) {
 
     // 确定当前活跃的Agent（优先使用 active_agent，其次是 to_agent）
     const currentActiveAgent = active_agent || to_agent;
+    if (component_id && typeof rememberExecutionComponent === 'function') {
+        rememberExecutionComponent(component_id);
+    }
 
     // 智能判断：如果是"返回"类动作，活跃的应该是 from_agent（正在处理结果）
     const displayAgent = action.includes('返回') ? from_agent : currentActiveAgent;
 
     // 更新Agent节点状态
-    updateAgentNodeStatus(displayAgent);
+    updateAgentNodeStatus(displayAgent, component_id);
 
     // 更新当前任务展示（显示详细任务描述）
-    updateCurrentTaskDisplay(displayAgent, action);
+    updateCurrentTaskDisplay(displayAgent, action, component_id);
 
     // 更新任务队列展示（多任务序列时显示）
     if (task_queue && task_queue.length > 0) {
@@ -400,7 +490,7 @@ function handleAgentStatus(data) {
     }
 
     // 添加时间线项（带去重机制和详细描述）
-    addTimelineItem(from_agent, to_agent, action, true);
+    addTimelineItem(from_agent, to_agent, action, true, component_id);
 
     // 智能标记Agent完成状态
     if (action) {
@@ -416,6 +506,30 @@ function handleAgentStatus(data) {
     }
 }
 
+// HTTP 终态响应是 SSE 的兜底：网络抖动时仍恢复协作时间线和最终状态。
+function ensureCollaborationStatusFromResponse(logs, workflowStatus = '') {
+    const timeline = document.getElementById('collaborationTimeline');
+    const hasLiveTimeline = Boolean(timeline?.querySelector('.timeline-item'));
+    if (!hasLiveTimeline && Array.isArray(logs)) {
+        logs.forEach(log => {
+            if (!log || typeof log !== 'object') return;
+            const componentId = log.component_id || log.details?.component_id || '';
+            handleAgentStatus({
+                from_agent: log.from,
+                to_agent: log.to,
+                action: log.action,
+                component_id: componentId,
+                active_agent: log.to,
+                task_queue: log.details?.task_queue || [],
+                current_task_index: log.details?.current_task_index || 0,
+                task_subtypes: log.details?.task_subtypes || {}
+            });
+        });
+    }
+    if (workflowStatus === 'completed') finalizeAgentWorkflowStatus('completed');
+    if (workflowStatus === 'failed') finalizeAgentWorkflowStatus('failed');
+}
+
 // 兼容旧的协作日志更新（用于API响应中的完整日志）- 保留历史记录
 function updateCollaborationLog(logs) {
     const timeline = document.getElementById('collaborationTimeline');
@@ -427,8 +541,9 @@ function updateCollaborationLog(logs) {
 
     // 倒序添加日志（新的在上方）
     logs.slice().reverse().forEach((log, idx) => {
-        const fromInfo = agentInfo[log.from] || { icon: '🤖', name: log.from };
-        const toInfo = agentInfo[log.to] || { icon: '🤖', name: log.to };
+        const componentId = log.component_id || log.details?.component_id || '';
+        const fromInfo = componentAwareAgentInfo(log.from, componentId);
+        const toInfo = componentAwareAgentInfo(log.to, componentId);
         const detailedAction = actionDescriptions[log.action] || log.action;
 
         const item = document.createElement('div');

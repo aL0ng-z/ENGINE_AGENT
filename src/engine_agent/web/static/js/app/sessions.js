@@ -60,8 +60,12 @@ async function checkApiStatus() {
 
             console.log('[前端] ✅ API已从.env初始化，可以直接对话');
 
-            // API就绪后，尝试恢复上次会话
-            await tryRestoreSession();
+            // API就绪后恢复共享对话与最近使用的部件工作区。
+            const restored = await tryRestoreSession();
+            if (!restored) {
+                renderComponentWelcome();
+                updateComponentWorkspace({showDefault: true});
+            }
         }
     } catch (error) {
         console.log('[前端] API状态检查失败，需要手动配置:', error);
@@ -76,16 +80,20 @@ function isCurrentSessionView(expectedSessionId, expectedEpoch) {
     return sessionId === expectedSessionId && sessionViewEpoch === expectedEpoch;
 }
 
-function resetSessionBoundView() {
+function resetWorkspaceBoundView(options = {}) {
+    const preserveLiveProgress = options.preserveLiveProgress === true;
     sessionViewEpoch += 1;
-    if (typeof closeProgressStream === 'function') closeProgressStream();
-    activeProgressTurnId = null;
-    document.getElementById('progressContainer')?.classList.remove('active');
-    if (typeof resetProgress === 'function') resetProgress();
-    if (typeof finalizeAgentUpdateGroup === 'function') finalizeAgentUpdateGroup();
-    if (typeof resetAgentUpdateGroup === 'function') resetAgentUpdateGroup();
-    if (typeof endLLMStream === 'function' && typeof isStreaming !== 'undefined' && isStreaming) {
-        endLLMStream();
+    if (!preserveLiveProgress) {
+        if (typeof closeProgressStream === 'function') closeProgressStream();
+        if (typeof cancelTaskResultReveals === 'function') cancelTaskResultReveals();
+        activeProgressTurnId = null;
+        document.getElementById('progressContainer')?.classList.remove('active');
+        if (typeof resetProgress === 'function') resetProgress();
+        if (typeof finalizeAgentUpdateGroup === 'function') finalizeAgentUpdateGroup();
+        if (typeof resetAgentUpdateGroup === 'function') resetAgentUpdateGroup();
+        if (typeof endLLMStream === 'function' && typeof isStreaming !== 'undefined' && isStreaming) {
+            endLLMStream();
+        }
     }
 
     if (typeof resetVisualizationState === 'function') {
@@ -93,25 +101,32 @@ function resetSessionBoundView() {
     }
     if (typeof SolutionPreview !== 'undefined') SolutionPreview.reset();
 
+    if (!preserveLiveProgress) {
+        if (typeof resetAgentStatus === 'function') resetAgentStatus();
+        const currentTaskDisplay = document.getElementById('currentTaskDisplay');
+        if (currentTaskDisplay) currentTaskDisplay.style.display = 'none';
+        const taskQueueDisplay = document.getElementById('taskQueueDisplay');
+        if (taskQueueDisplay) taskQueueDisplay.style.display = 'none';
+        const timeline = document.getElementById('collaborationTimeline');
+        if (timeline) {
+            const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
+            const waitText = isEn ? 'Waiting for task to start' : '等待任务开始';
+            timeline.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:20px;font-size:11px;">${waitText}</div>`;
+        }
+    }
+    return sessionViewEpoch;
+}
+
+function resetSessionBoundView() {
+    const epoch = resetWorkspaceBoundView();
+    liveComponentWorkspaceCache.clear();
+    workspaceSelectionPinned = false;
     const chatArea = document.getElementById('chatContainer');
     if (chatArea) chatArea.replaceChildren();
-
     lastTokenUsage = null;
     document.getElementById('tokenBadge')?.classList.remove('visible');
     document.getElementById('tokenDetailPopup')?.classList.remove('show');
-
-    if (typeof resetAgentStatus === 'function') resetAgentStatus();
-    const currentTaskDisplay = document.getElementById('currentTaskDisplay');
-    if (currentTaskDisplay) currentTaskDisplay.style.display = 'none';
-    const taskQueueDisplay = document.getElementById('taskQueueDisplay');
-    if (taskQueueDisplay) taskQueueDisplay.style.display = 'none';
-    const timeline = document.getElementById('collaborationTimeline');
-    if (timeline) {
-        const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
-        const waitText = isEn ? 'Waiting for task to start' : '等待任务开始';
-        timeline.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:20px;font-size:11px;">${waitText}</div>`;
-    }
-    return sessionViewEpoch;
+    return epoch;
 }
 
 async function persistedSessionExists(savedSessionId) {
@@ -131,8 +146,10 @@ async function persistedSessionExists(savedSessionId) {
     }
 }
 
-async function tryRestoreSession(requestedSessionId = null) {
-    const savedSessionId = requestedSessionId || sessionStorage.getItem('blade_session_id');
+async function tryRestoreSession(requestedSessionId = null, options = {}) {
+    const savedSessionId = requestedSessionId
+        || sessionStorage.getItem(componentSessionStorageKey())
+        || sessionStorage.getItem('blade_session_id');
     if (!SESSION_ID_PATTERN.test(savedSessionId || '')) return false;
     const restoreRequest = ++sessionRestoreRequest;
 
@@ -144,7 +161,14 @@ async function tryRestoreSession(requestedSessionId = null) {
     }
 
     try {
-        const response = await fetch(`/api/sessions/${encodeURIComponent(savedSessionId)}/restore`, { method: 'POST' });
+        const requestedComponent = String(options.componentId || '').trim().toLowerCase();
+        const componentQuery = Object.hasOwn(COMPONENT_CONFIG, requestedComponent)
+            ? `?component_id=${encodeURIComponent(requestedComponent)}`
+            : '';
+        const response = await fetch(
+            `/api/sessions/${encodeURIComponent(savedSessionId)}/restore${componentQuery}`,
+            { method: 'POST' }
+        );
         const data = await response.json();
         if (!response.ok || data.status !== 'success') {
             throw new Error(data.message || `HTTP ${response.status}`);
@@ -152,16 +176,35 @@ async function tryRestoreSession(requestedSessionId = null) {
         if (restoreRequest !== sessionRestoreRequest) return false;
 
         if (data.status === 'success') {
-            resetSessionBoundView();
+            const restoredComponent = String(data.component_id || '').trim().toLowerCase();
+            if (Object.hasOwn(COMPONENT_CONFIG, restoredComponent)) {
+                activeComponentId = restoredComponent;
+                sessionStorage.setItem('engine_agent_active_component', activeComponentId);
+            }
+            const restoreConversation = options.restoreConversation !== false;
+            if (restoreConversation) resetSessionBoundView();
+            else if (options.workspaceAlreadyReset !== true) {
+                resetWorkspaceBoundView({
+                    preserveLiveProgress: options.preserveLiveProgress === true
+                });
+            }
             sessionId = savedSessionId;
             const restoredEpoch = sessionViewEpoch;
-            sessionStorage.setItem('blade_session_id', sessionId);
+            persistActiveSession();
+            const restoredPlanningMode = String(data.planning_mode || '').trim().toLowerCase();
+            setPlanningMode(
+                PLANNING_MODES.includes(restoredPlanningMode)
+                    ? restoredPlanningMode
+                    : sessionStorage.getItem(planningModeStorageKey()) || 'deep'
+            );
+            await setFullAccessMode(Boolean(data.full_access_mode), {persist: false});
+            updateComponentWorkspace();
             console.log('[Session] Restore:', savedSessionId, 'msgs:', (data.conversation_history || []).length);
 
             // 恢复对话记录到界面
             let restoredCount = 0;
             const restoredAgentUpdateTurns = new Set();
-            for (const msg of (data.conversation_history || [])) {
+            for (const msg of (restoreConversation ? (data.conversation_history || []) : [])) {
                 if (msg.role === 'user') {
                     addMessage('user', msg.content);
                     restoredCount++;
@@ -181,6 +224,14 @@ async function tryRestoreSession(requestedSessionId = null) {
                 }
             }
             if (typeof finalizeAgentUpdateGroup === 'function') finalizeAgentUpdateGroup();
+
+            // 恢复仅在聊天区展示的流场云图；这些图片不进入几何图库。
+            for (const image of (restoreConversation ? (data.chat_images || []) : [])) {
+                const artifactId = String(image?.artifact_id || '');
+                if (/^a_[0-9a-f]{16}$/.test(artifactId) && typeof addImage === 'function') {
+                    addImage(artifactId, image.label || '二维流场云图');
+                }
+            }
 
             // 恢复图库图片
             if (data.gallery_images && data.gallery_images.length > 0) {
@@ -209,10 +260,25 @@ async function tryRestoreSession(requestedSessionId = null) {
             }
 
             // 恢复方案预览
-            if (data.has_design && typeof SolutionPreview !== 'undefined') {
+            if (
+                activeComponentId === 'compressor'
+                && data.has_design
+                && typeof SolutionPreview !== 'undefined'
+            ) {
                 await SolutionPreview.loadCurrentSession();
                 if (!isCurrentSessionView(savedSessionId, restoredEpoch)) return false;
                 SolutionPreview.render();
+                renderInheritedRequirementPreview(
+                    data.component_state || {},
+                    { append: true }
+                );
+            } else if (
+                data.design_params
+                || data.component_state?.overall_design_requirements
+                || data.component_state?.overall_interface_conditions
+                || data.component_state?.overall_simulation_boundaries
+            ) {
+                renderComponentDesignPreview(data.design_params, data.component_state || {});
             }
 
             // 优先恢复 run_id 维度的 CFD / 结构双卡片状态。
@@ -241,7 +307,7 @@ async function tryRestoreSession(requestedSessionId = null) {
             }
 
             // 显示恢复提示
-            if (restoredCount > 0) {
+            if (restoreConversation && restoredCount > 0) {
                 const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
                 const imgCount = (data.gallery_images || []).length;
                 const vizCount = (data.simulation_runs || data.interactive_visualizations || []).length;
@@ -280,44 +346,15 @@ async function startNewSession(options = {}) {
     // 不再调用后端清空或手动保存旧会话。
     sessionRestoreRequest += 1;
     resetSessionBoundView();
+    activeComponentId = 'performance';
+    sessionStorage.setItem('engine_agent_active_component', activeComponentId);
+    userInput.value = '';
     sessionId = createSessionId();
-    sessionStorage.setItem('blade_session_id', sessionId);
-
-    // 恢复聊天区的欢迎卡片（智能体介绍）
-    const chatArea = document.getElementById('chatContainer');
-    if (chatArea) {
-        const welcomeTitle = isEn ? '👋 Welcome' : '👋 欢迎使用';
-        const welcomeDesc = isEn
-            ? 'I have a <strong>task planning agent</strong> and <strong>six Expert Agents</strong> at your service for compressor blade design, evaluation, optimization and simulation.'
-            : '我拥有一个<strong>任务规划智能体</strong>和<strong>六个专家智能体</strong>为您服务，可以帮助您完成压气机叶片的设计、评估、优化和仿真任务。';
-        const agents = isEn
-            ? [['Task Planning Agent - Task Dispatch', 'Generative Design Agent - CDDPM'], ['Performance Evaluation Agent - TeM', 'Optimization Agent - LLM/GA/PSO'], ['Physics Validation Agent - CFD/FEA', 'Knowledge Synthesis Agent - Q&A']]
-            : [['任务规划智能体 - 任务调度', '生成式设计智能体 - CDDPM'], ['性能评估智能体 - TeM', '优化智能体 - LLM/GA/PSO'], ['物理验证智能体 - CFD/FEA', '知识综合智能体 - Q&A']];
-        const agentHtml = agents.map(row => row.map(a =>
-            `<div style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);"><span style="color:var(--accent-color);">●</span> ${a}</div>`
-        ).join('')).join('');
-        const hintDesign = isEn ? '💡 Design a blade with flow 15kg/s, efficiency 0.85' : '💡 帮我设计一个流量15kg/s、效率0.85的叶片';
-        const hintEval = isEn ? '📊 Evaluate current design performance' : '📊 对当前设计进行性能评估';
-        const hintViz = isEn ? '🎨 Visualize blade geometry' : '🎨 可视化展示叶片几何结构';
-        const readyHint = isEn ? '✅ LLM ready; check engineering capabilities in the configuration panel.' : '✅ LLM 已就绪；工程能力状态请见配置面板。';
-
-        chatArea.innerHTML = `
-            <div class="message assistant welcome-message">
-                <div class="message-content">
-                    <div class="welcome-card">
-                        <h2>${welcomeTitle}</h2>
-                        <p>${welcomeDesc}</p>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px;">${agentHtml}</div>
-                        <div class="welcome-hints">
-                            <div class="welcome-hint" onclick="setHintText('design')">${hintDesign}</div>
-                            <div class="welcome-hint" onclick="setHintText('evaluate')">${hintEval}</div>
-                            <div class="welcome-hint" onclick="setHintText('visualize')">${hintViz}</div>
-                        </div>
-                        <p style="margin-top:16px;font-size:12px;" id="configHint"><strong style="color:#28a745;">${readyHint}</strong></p>
-                    </div>
-                </div>
-            </div>`;
-    }
+    persistActiveSession();
+    setPlanningMode('deep');
+    await setFullAccessMode(false, {persist: false});
+    renderComponentWelcome();
+    updateComponentWorkspace({showDefault: true});
 
     console.log('[Session] New session:', sessionId);
 }

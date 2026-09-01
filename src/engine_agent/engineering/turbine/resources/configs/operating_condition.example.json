@@ -1,0 +1,7 @@
+{
+  "schema_version": "wp100_cfx_operating_condition_v1",
+  "inlet_total_temperature_k": null,
+  "inlet_total_pressure_pa": null,
+  "outlet_static_pressure_pa": null,
+  "rotation_speed_rpm": null
+}

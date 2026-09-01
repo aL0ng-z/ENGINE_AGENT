@@ -1,0 +1,18 @@
+# WP100 CFX-Pre 21.2 per-case build template.
+# Double-brace tokens are rendered by EngineAgent's turbine CFD adapter.
+
+COMMAND FILE:
+  CFX Pre Version = 21.2
+END
+
+> load mode=new
+> update
+> gtmImport filename={{CGNS_PATH}}, type=CGNS, units={{MESH_UNITS}}, genOpt= -n, specOpt= -P -E -c -f -i0, nameStrategy=Assembly
+> update
+> importccl filename={{CCL_TEMPLATE_PATH}}, mode = replace, autoLoadLibrary = none
+> update
+> writeCaseFile filename={{CASE_PATH}}
+> update
+> writeCaseFile filename={{DEFINITION_PATH}}, operation=write def file
+> update
+> close deleteLibrary=On

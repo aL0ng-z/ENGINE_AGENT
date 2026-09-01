@@ -1,0 +1,124 @@
+{
+  "points_suction": null,
+  "points_pressure": null,
+  "blade_height": 0.033034222999999995,
+  "mean_radius": 0.065007429,
+  "blade_num": 15.0,
+  "tip_clearance": 0.0,
+  "tip_gap": {
+    "mode": "none",
+    "leading_edge_m": null,
+    "trailing_edge_m": null
+  },
+  "rho": 7880.0,
+  "inlet_extension_factor": 1.5,
+  "outlet_extension_factor": 1.0,
+  "section_r": [
+    0.0,
+    0.494952001634086,
+    1.0
+  ],
+  "stacking_curve_control_points": [
+    [
+      0.418009436973549,
+      -0.00714418368068722,
+      0.0
+    ],
+    [
+      0.416614850061347,
+      -0.00597375085384555,
+      0.494952001634086
+    ],
+    [
+      0.41524502516423,
+      -0.00486746620487158,
+      1.0
+    ]
+  ],
+  "stacking_curve_degree": 2,
+  "stacking_curve_delta": 0.01,
+  "stacking_curve_mode": "direct",
+  "stacking_component_origin": [
+    0.0,
+    0.0
+  ],
+  "sweep_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.494952001634086,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "lean_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.494952001634086,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "bow_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.494952001634086,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "stacking_component_curve_degree": 2,
+  "stacking_component_curve_delta": 0.01,
+  "twist_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.494952001634086,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "twist_curve_degree": 2,
+  "twist_curve_delta": 0.01,
+  "scale_curve_control_points": [
+    [
+      0.0,
+      1.0
+    ],
+    [
+      0.494952001634086,
+      1.0
+    ],
+    [
+      1.0,
+      1.0
+    ]
+  ],
+  "scale_curve_degree": 2,
+  "scale_curve_delta": 0.01,
+  "design_mode": "multi",
+  "stacking_mode": "leading_edge",
+  "coordinate_source": "geomturbo_absolute"
+}

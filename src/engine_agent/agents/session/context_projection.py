@@ -65,7 +65,7 @@ def _compact_metrics(value: Any, *, max_items: int = 12) -> Any:
 def _has_finite_cfd_performance(value: Any) -> bool:
     if not isinstance(value, Mapping):
         return False
-    for metric in ("flow_rate", "efficiency", "pressure_ratio"):
+    for metric in ("MassOut", "IsEff2", "PressRatio"):
         raw = value.get(metric)
         if isinstance(raw, bool):
             return False
@@ -183,6 +183,46 @@ def _project_task_results_compact(value: Any) -> Any:
     return str(type(value).__name__)
 
 
+def _project_component_workspaces_for_chat(value: Any) -> dict[str, Any]:
+    """Expose bounded facts from every workspace to the unified chat task."""
+
+    if not isinstance(value, Mapping):
+        return {}
+    projected: dict[str, Any] = {}
+    for component in ("performance", "compressor", "turbine", "combustion"):
+        workspace = value.get(component)
+        if not isinstance(workspace, Mapping):
+            continue
+        component_state = workspace.get("component_state")
+        component_state = component_state if isinstance(component_state, Mapping) else {}
+        candidates = component_state.get("candidates")
+        snapshot = {
+            "selected_scheme_index": component_state.get("selected_scheme_index"),
+            "last_design_run_id": component_state.get("last_design_run_id"),
+            "simulation_run_id": component_state.get("simulation_run_id"),
+            "target": _compact_metrics(component_state.get("target")),
+            "candidate_count": len(candidates) if isinstance(candidates, list) else None,
+            "candidates": _compact_metrics(candidates, max_items=12),
+            "predicted_performance": _compact_metrics(
+                component_state.get("predicted_performance")
+            ),
+            "cfd_performance": _compact_metrics(component_state.get("cfd_performance")),
+            "performance_by_scheme": _compact_metrics(
+                workspace.get("performance_by_scheme")
+            ),
+            "overall_design_requirements": _compact_metrics(
+                component_state.get("overall_design_requirements")
+            ),
+            "overall_simulation_boundaries": _compact_metrics(
+                component_state.get("overall_simulation_boundaries")
+            ),
+        }
+        projected[component] = {
+            key: item for key, item in snapshot.items() if item not in (None, {}, [])
+        }
+    return projected
+
+
 def build_memory_context(
     memory: ConversationMemory,
     state: Mapping[str, Any] | None,
@@ -196,6 +236,15 @@ def build_memory_context(
     resolved_purpose = purpose if isinstance(purpose, ContextPurpose) else ContextPurpose(purpose)
     if resolved_purpose is ContextPurpose.PLANNER:
         active_design = _planner_active_design(workflow_state, current_state)
+    elif resolved_purpose is ContextPurpose.CHAT:
+        workspaces = workflow_state.get("component_workspaces")
+        if not isinstance(workspaces, Mapping):
+            workspaces = current_state.get("component_workspaces")
+        active_design = {
+            "active_data_scope": workflow_state.get("component_id")
+            or current_state.get("component_id"),
+            "component_workspaces": _project_component_workspaces_for_chat(workspaces),
+        }
     else:
         active_design = {
             "active_task_id": current_state.get("active_task_id"),

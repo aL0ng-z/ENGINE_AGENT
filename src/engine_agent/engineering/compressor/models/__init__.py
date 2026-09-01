@@ -1,14 +1,12 @@
-"""Independent compressor surrogate and generative model definitions."""
+"""Independent centrifugal-compressor surrogate and generative models."""
 
-from .diffusion_unet import UNet1D as DiffusionUNet1D
-from .prior_unet import UNet1D as PriorUNet1D
-from .vit import ViT
 from .assets import FilesystemModelAssetLoader, ModelAssetLoader
+from .centrifugal_vit import CentrifugalViT
+from .flow_matching import ConditionalFlowMatching
 
 __all__ = [
-    "DiffusionUNet1D",
+    "CentrifugalViT",
+    "ConditionalFlowMatching",
     "FilesystemModelAssetLoader",
     "ModelAssetLoader",
-    "PriorUNet1D",
-    "ViT",
 ]

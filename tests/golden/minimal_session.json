@@ -5,10 +5,13 @@
     "active_design_ref": null,
     "active_task_id": null,
     "characteristic_results": {},
+    "component_id": "compressor",
+    "component_workspaces": {},
     "design_params": null,
     "design_schemes": null,
     "design_tasks": {},
     "evaluation_results": null,
+    "full_access_mode": false,
     "optimization_result": null,
     "pending_recalculation": {},
     "performance_by_scheme": {},
@@ -19,7 +22,9 @@
     "selected_scheme_indices": [],
     "simulation_config": {
       "cfd": {
-        "outlet_pressure": 6000.0
+        "max_iterations": 10,
+        "outlet_pressure": 6000.0,
+        "partitions": 20
       },
       "characteristic": {
         "binary_search_tolerance": 100,

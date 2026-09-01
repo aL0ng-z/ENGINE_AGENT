@@ -11,7 +11,10 @@ import shutil
 import socket
 from pathlib import Path
 
-from engine_agent.engineering.compressor.cfd.adapter import CfxRunner
+from engine_agent.engineering.compressor.cfd.adapter import (
+    CfxRunner,
+    cfx_solve_error_detail,
+)
 from engine_agent.engineering.compressor.cfd.convergence import (
     parse_out_file_direct as _parse_canonical_out_file,
 )
@@ -184,6 +187,12 @@ def run_cfx5solver(
         print("  Hint: Start web monitor server to view convergence in real-time")
 
     runtime = current_compressor_runtime()
+    ccl_file = Path(def_file).with_suffix(".ccl")
+    initial_file = Path(runtime.paths.cfx_seed_dir) / "initial.res"
+    if not ccl_file.is_file():
+        raise CfxSolveExecutionError(def_file, f"private CCL file not found: {ccl_file}")
+    if not initial_file.is_file():
+        raise CfxSolveExecutionError(def_file, f"initial field not found: {initial_file}")
     # 求解专用超时（ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS）；0 配置为不限时。
     result = CfxRunner(
         command_runner=runtime.command_runner,
@@ -195,17 +204,22 @@ def run_cfx5solver(
         output_directory=output_dir,
         fullname=def_basename,
         start_method=start_method,
-        ccl_file=None,
+        ccl_file=ccl_file,
+        initial_file=initial_file,
         expected_outputs=[res_file_path],
     )
     if result.succeeded:
         if result.stdout:
             print(result.stdout)
         return
+    solver_detail = cfx_solve_error_detail(out_file_path)
+    if solver_detail and result.returncode is not None:
+        solver_detail = f"{solver_detail} (cfx5solve exit code {result.returncode})"
     detail = (
         "timeout"
         if result.timed_out
         else result.launch_error
+        or solver_detail
         or result.stderr.strip()
         or (
             "missing output: " + ", ".join(map(str, result.missing_outputs))

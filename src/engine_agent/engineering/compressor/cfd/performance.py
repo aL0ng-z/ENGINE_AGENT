@@ -12,16 +12,11 @@ from typing import Any
 from engine_agent.platform.paths import validate_run_id
 from engine_agent.platform.run_manager import validate_artifact_id
 
-_REQUIRED_METRICS = ("flow_rate", "efficiency", "pressure_ratio")
+_REQUIRED_METRICS = ("IsEff2", "MassOut", "PressRatio")
 _HEADER_ALIASES = {
-    "flow": "flow_rate",
-    "flowrate": "flow_rate",
-    "massflow": "flow_rate",
-    "massflowrate": "flow_rate",
-    "efficiency": "efficiency",
-    "isentropiccompressionefficiency": "efficiency",
-    "pressureratio": "pressure_ratio",
-    "totalpressureratio": "pressure_ratio",
+    "iseff2": "IsEff2",
+    "massout": "MassOut",
+    "pressratio": "PressRatio",
 }
 _WHITESPACE_FIELD_RE = re.compile(r"(?:[^\s\[]+)(?:\s*\[[^\]]*\])?")
 _API_ARTIFACT_RE = re.compile(r"^/api/artifacts/(?P<artifact_id>a_[0-9a-f]{16})$")

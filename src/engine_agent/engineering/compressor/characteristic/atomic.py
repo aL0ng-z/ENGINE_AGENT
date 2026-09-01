@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence, TypeVar
 
 _InitialField = TypeVar("_InitialField")
-_REQUIRED_PERFORMANCE_FIELDS = ("MassFlow", "Efficiency", "PressureRatio")
+_REQUIRED_PERFORMANCE_FIELDS = ("MassOut", "IsEff2", "PressRatio")
 
 
 def format_pressure(pressure: int) -> str:
@@ -158,14 +158,14 @@ def write_characteristic_csv(
 
     with Path(output_file).open("w", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
-        writer.writerow(["BackPressure(Pa)", "MassFlow(kg/s)", "PressureRatio", "Efficiency"])
+        writer.writerow(["BackPressure(Pa)", "MassOut(kg/s)", "PressRatio", "IsEff2"])
         for record in characteristic_data:
             writer.writerow(
                 [
                     record.get("BackPressure", 0),
-                    parse_numeric_value(record.get("MassFlow", 0)),
-                    parse_numeric_value(record.get("PressureRatio", 0)),
-                    parse_numeric_value(record.get("Efficiency", 0)),
+                    parse_numeric_value(record.get("MassOut", 0)),
+                    parse_numeric_value(record.get("PressRatio", 0)),
+                    parse_numeric_value(record.get("IsEff2", 0)),
                 ]
             )
 
@@ -184,9 +184,9 @@ def write_multi_speed_csv(
                 "Speed(%)",
                 "RPM",
                 "BackPressure(Pa)",
-                "MassFlow(kg/s)",
-                "PressureRatio",
-                "Efficiency",
+                "MassOut(kg/s)",
+                "PressRatio",
+                "IsEff2",
             ]
         )
         for speed_fraction in sorted(all_speed_data, reverse=True):
@@ -197,9 +197,9 @@ def write_multi_speed_csv(
                         format_speed_percentage(speed_fraction),
                         f"{rpm:.12g}",
                         record.get("BackPressure", 0),
-                        parse_numeric_value(record.get("MassFlow", 0)),
-                        parse_numeric_value(record.get("PressureRatio", 0)),
-                        parse_numeric_value(record.get("Efficiency", 0)),
+                        parse_numeric_value(record.get("MassOut", 0)),
+                        parse_numeric_value(record.get("PressRatio", 0)),
+                        parse_numeric_value(record.get("IsEff2", 0)),
                     ]
                 )
 
@@ -231,13 +231,13 @@ def build_characteristic_statistics(
         raise ValueError("Characteristic-line data is empty")
 
     mass_flows = tuple(
-        parse_numeric_value(record.get("MassFlow", 0)) for record in characteristic_data
+        parse_numeric_value(record.get("MassOut", 0)) for record in characteristic_data
     )
     pressure_ratios = tuple(
-        parse_numeric_value(record.get("PressureRatio", 0)) for record in characteristic_data
+        parse_numeric_value(record.get("PressRatio", 0)) for record in characteristic_data
     )
     efficiencies = tuple(
-        parse_numeric_value(record.get("Efficiency", 0)) for record in characteristic_data
+        parse_numeric_value(record.get("IsEff2", 0)) for record in characteristic_data
     )
     return CharacteristicStatistics(
         mass_flows=mass_flows,

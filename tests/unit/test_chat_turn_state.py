@@ -94,6 +94,52 @@ def test_accepted_waiting_state_resets_terminal_and_per_turn_fields() -> None:
     assert state["turn_id"] == "turn-new"
 
 
+def test_one_session_restores_independent_component_workspaces() -> None:
+    previous = {
+        "component_id": "performance",
+        "component_state": {"selected_scheme_index": 2, "target": {"target_thrust_n": 450.0}},
+        "design_params": {"Compressor_pr": 4.0},
+        "component_workspaces": {
+            "compressor": {
+                "component_state": {"target": {"MassOut": 0.88}},
+                "performance_targets": {"MassOut": 0.88},
+                "design_params": {"parameter_contract": "centrifugal-22d-v1"},
+            },
+            "turbine": {
+                "component_state": {"target": {"mass_flow_kg_s": 0.86}},
+                "performance_targets": {"mass_flow_kg_s": 0.86},
+            },
+        },
+    }
+
+    compressor = _initial_state(
+        "继续压气机方案",
+        "zh",
+        previous,
+        component_id="compressor",
+        workspace_component_id="compressor",
+        session_id="shared-session",
+        turn_id="turn-compressor",
+        execution_id="execution-compressor",
+    )
+    turbine = _initial_state(
+        "继续涡轮方案",
+        "zh",
+        previous,
+        component_id="turbine",
+        workspace_component_id="turbine",
+        session_id="shared-session",
+        turn_id="turn-turbine",
+        execution_id="execution-turbine",
+    )
+
+    assert compressor["session_id"] == turbine["session_id"] == "shared-session"
+    assert compressor["performance_targets"] == {"MassOut": 0.88}
+    assert compressor["design_params"]["parameter_contract"] == "centrifugal-22d-v1"
+    assert turbine["performance_targets"] == {"mass_flow_kg_s": 0.86}
+    assert turbine["design_params"] is None
+
+
 def test_persisted_log_is_structured_and_bounded(capsys) -> None:
     _log_assistant_response_persisted(
         turn_id="turn-safe",

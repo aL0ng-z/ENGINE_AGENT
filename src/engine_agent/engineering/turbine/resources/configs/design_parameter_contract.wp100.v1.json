@@ -1,0 +1,431 @@
+{
+  "schema_version": "wp100_design_parameter_contract_v1",
+  "contract_id": "WP100_B001_P001_D001_DESIGN_PARAMETERS_V1",
+  "value_mode": "absolute_engineering_values",
+  "baseline": {
+    "baseline_id": "B001",
+    "parameterization_id": "P001",
+    "doe_id": "D001",
+    "cascade_roles": {
+      "0": "stator",
+      "1": "rotor"
+    },
+    "authoritative_source": "configs/baselines/wp100/B001_P001_D001_FINAL20260807/baseline.json",
+    "overlay_policy": "Deep-copy the frozen section design, replace all independent parameters, recompute derived parameters, and retain every other baseline field."
+  },
+  "design_table": {
+    "required_identifier_column": "design_id",
+    "section_order": [
+      "cascade_0_section_0",
+      "cascade_0_section_1",
+      "cascade_0_section_2",
+      "cascade_1_section_0",
+      "cascade_1_section_1",
+      "cascade_1_section_2"
+    ],
+    "parameter_order": [
+      "stagger",
+      "throat_pitch_ratio",
+      "theta_in",
+      "theta_out",
+      "radius_in",
+      "radius_out",
+      "wedge_in_suction",
+      "wedge_in_pressure",
+      "wedge_out_suction",
+      "wedge_out_pressure",
+      "unguided_turning"
+    ],
+    "parameter_count": 66,
+    "expected_required_column_count": 67,
+    "optional_trace_columns": [
+      "condition__massflow",
+      "condition__ExpRatio",
+      "condition__isEff"
+    ],
+    "column_matching": "by_exact_name",
+    "row_count": "one_or_more",
+    "duplicate_design_id_policy": "reject",
+    "missing_value_policy": "reject",
+    "out_of_range_policy": "reject_without_clipping",
+    "unknown_column_policy": "reject_except_optional_trace_columns",
+    "geometry_use_of_optional_trace_columns": "record_only"
+  },
+  "parameter_definitions": {
+    "stagger": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    },
+    "throat_pitch_ratio": {
+      "unit": "1",
+      "column_suffix": "dimensionless"
+    },
+    "theta_in": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    },
+    "theta_out": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    },
+    "radius_in": {
+      "unit": "m",
+      "column_suffix": "m"
+    },
+    "radius_out": {
+      "unit": "m",
+      "column_suffix": "m"
+    },
+    "wedge_in_suction": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    },
+    "wedge_in_pressure": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    },
+    "wedge_out_suction": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    },
+    "wedge_out_pressure": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    },
+    "unguided_turning": {
+      "unit": "deg",
+      "column_suffix": "deg"
+    }
+  },
+  "range_policy": {
+    "source": "Frozen absolute envelopes from the finalized B001/P001/D001 design space.",
+    "bounds": "inclusive",
+    "out_of_range": "reject_without_clipping"
+  },
+  "common_fixed_generation_context": {
+    "leading_edge_control_count": 4,
+    "r25_control_count": 5,
+    "r53_control_count": 4,
+    "r41_control_count": 6,
+    "trailing_edge_control_count": 4,
+    "leading_edge_order": 4,
+    "suction_pre_throat_order": 5,
+    "suction_post_throat_order": 4,
+    "pressure_side_order": 6,
+    "pressure_mid_chord_fraction": 0.0,
+    "pressure_mid_normal_fraction": -0.01,
+    "trailing_edge_order": 4,
+    "leading_edge_shape": "circular",
+    "trailing_edge_shape": "circular",
+    "free_edge_mode": false,
+    "enforce_g1_continuity": true,
+    "enforce_g2_continuity": false,
+    "delta": 0.01,
+    "surface_topology_version": "surface_fixed_v1",
+    "geometry_mode": "parametric",
+    "library_sync_end_params": false,
+    "throat_mode": "locked",
+    "throat_input_mode": "throat_pitch_ratio"
+  },
+  "cascades": [
+    {
+      "cascade_index": 0,
+      "role": "stator",
+      "fixed": {
+        "blade_count": 15
+      },
+      "sections": [
+        {
+          "section_index": 0,
+          "shape_generation_mode": "parametric_rebuild",
+          "body_curve_method": "bezier",
+          "fixed": {
+            "radius": 0.04780557,
+            "axial_chord": 0.01815,
+            "leading_edge_fullness": 1.0,
+            "trailing_edge_fullness": 1.0
+          },
+          "baseline_independent": {
+            "stagger": 46.8,
+            "throat_pitch_ratio": 0.3680445387181667,
+            "theta_in": -5.0,
+            "theta_out": 66.5,
+            "radius_in": 0.00275,
+            "radius_out": 0.00034,
+            "wedge_in_suction": 40.0,
+            "wedge_in_pressure": 35.0,
+            "wedge_out_suction": 4.0,
+            "wedge_out_pressure": 4.0,
+            "unguided_turning": 8.0
+          },
+          "absolute_ranges": {
+            "stagger": [40.8, 52.8],
+            "throat_pitch_ratio": [0.306657790881137, 0.4391632157903817],
+            "theta_in": [-13.0, 3.0],
+            "theta_out": [59.5, 72.5],
+            "radius_in": [0.002475, 0.003025],
+            "radius_out": [0.000306, 0.000374],
+            "wedge_in_suction": [36.0, 44.0],
+            "wedge_in_pressure": [31.5, 38.5],
+            "wedge_out_suction": [3.6, 4.4],
+            "wedge_out_pressure": [3.6, 4.4],
+            "unguided_turning": [2.0, 14.0]
+          }
+        },
+        {
+          "section_index": 1,
+          "shape_generation_mode": "parametric_rebuild",
+          "body_curve_method": "nurbs",
+          "fixed": {
+            "radius": 0.06152546,
+            "axial_chord": 0.01925,
+            "leading_edge_fullness": 1.0,
+            "trailing_edge_fullness": 1.0
+          },
+          "baseline_independent": {
+            "stagger": 50.5,
+            "throat_pitch_ratio": 0.38724610886057137,
+            "theta_in": -3.0,
+            "theta_out": 66.0,
+            "radius_in": 0.0027,
+            "radius_out": 0.000315,
+            "wedge_in_suction": 40.0,
+            "wedge_in_pressure": 40.0,
+            "wedge_out_suction": 4.0,
+            "wedge_out_pressure": 3.0,
+            "unguided_turning": 7.0
+          },
+          "absolute_ranges": {
+            "stagger": [45.5, 54.5],
+            "throat_pitch_ratio": [0.33252974654099404, 0.44390199610120795],
+            "theta_in": [-11.0, 5.0],
+            "theta_out": [60.0, 72.0],
+            "radius_in": [0.00243, 0.00297],
+            "radius_out": [0.0002835, 0.0003465],
+            "wedge_in_suction": [36.0, 44.0],
+            "wedge_in_pressure": [36.0, 44.0],
+            "wedge_out_suction": [3.6, 4.4],
+            "wedge_out_pressure": [2.7, 3.3],
+            "unguided_turning": [2.0, 12.0]
+          }
+        },
+        {
+          "section_index": 2,
+          "shape_generation_mode": "parametric_rebuild",
+          "body_curve_method": "nurbs",
+          "fixed": {
+            "radius": 0.0755252,
+            "axial_chord": 0.02043,
+            "leading_edge_fullness": 1.0,
+            "trailing_edge_fullness": 1.0
+          },
+          "baseline_independent": {
+            "stagger": 53.15,
+            "throat_pitch_ratio": 0.40365506280357494,
+            "theta_in": -4.0,
+            "theta_out": 66.5,
+            "radius_in": 0.00245,
+            "radius_out": 0.000305,
+            "wedge_in_suction": 40.0,
+            "wedge_in_pressure": 40.0,
+            "wedge_out_suction": 3.5,
+            "wedge_out_pressure": 3.5,
+            "unguided_turning": 6.0
+          },
+          "absolute_ranges": {
+            "stagger": [48.15, 54.65],
+            "throat_pitch_ratio": [0.3551861904708324, 0.4288400181014653],
+            "theta_in": [-12.0, 4.0],
+            "theta_out": [63.0, 72.5],
+            "radius_in": [0.002205, 0.002695],
+            "radius_out": [0.0002745, 0.0003355],
+            "wedge_in_suction": [36.0, 44.0],
+            "wedge_in_pressure": [36.0, 44.0],
+            "wedge_out_suction": [3.15, 3.85],
+            "wedge_out_pressure": [3.15, 3.85],
+            "unguided_turning": [2.0, 10.0]
+          }
+        }
+      ]
+    },
+    {
+      "cascade_index": 1,
+      "role": "rotor",
+      "fixed": {
+        "blade_count": 27
+      },
+      "sections": [
+        {
+          "section_index": 0,
+          "shape_generation_mode": "preserve_edited_residuals",
+          "body_curve_method": "nurbs",
+          "fixed": {
+            "radius": 0.0485086,
+            "axial_chord": 0.02063,
+            "leading_edge_fullness": 1.0,
+            "trailing_edge_fullness": 1.0
+          },
+          "baseline_independent": {
+            "stagger": -10.3,
+            "throat_pitch_ratio": 0.5758090835981173,
+            "theta_in": 37.0,
+            "theta_out": -42.0,
+            "radius_in": 0.00094,
+            "radius_out": 0.0005,
+            "wedge_in_suction": 30.0,
+            "wedge_in_pressure": 12.0,
+            "wedge_out_suction": 12.0,
+            "wedge_out_pressure": 10.0,
+            "unguided_turning": 10.0
+          },
+          "absolute_ranges": {
+            "stagger": [-18.3, -4.3],
+            "throat_pitch_ratio": [0.4842278044817074, 0.6639972572952515],
+            "theta_in": [29.0, 45.0],
+            "theta_out": [-50.0, -34.0],
+            "radius_in": [0.000846, 0.001034],
+            "radius_out": [0.00045, 0.00055],
+            "wedge_in_suction": [27.0, 33.0],
+            "wedge_in_pressure": [10.8, 13.2],
+            "wedge_out_suction": [10.8, 13.2],
+            "wedge_out_pressure": [9.0, 11.0],
+            "unguided_turning": [5.0, 15.0]
+          }
+        },
+        {
+          "section_index": 1,
+          "shape_generation_mode": "preserve_edited_residuals",
+          "body_curve_method": "nurbs",
+          "fixed": {
+            "radius": 0.06127607,
+            "axial_chord": 0.01805,
+            "leading_edge_fullness": 1.2,
+            "trailing_edge_fullness": 1.25
+          },
+          "baseline_independent": {
+            "stagger": -32.0,
+            "throat_pitch_ratio": 0.5470003382258875,
+            "theta_in": 12.0,
+            "theta_out": -51.0,
+            "radius_in": 0.00063,
+            "radius_out": 0.00043,
+            "wedge_in_suction": 16.0,
+            "wedge_in_pressure": 16.0,
+            "wedge_out_suction": 7.0,
+            "wedge_out_pressure": 4.0,
+            "unguided_turning": 12.0
+          },
+          "absolute_ranges": {
+            "stagger": [-36.0, -26.0],
+            "throat_pitch_ratio": [0.4846882459562563, 0.5984118060331104],
+            "theta_in": [4.0, 20.0],
+            "theta_out": [-57.0, -46.0],
+            "radius_in": [0.000567, 0.000693],
+            "radius_out": [0.000387, 0.000473],
+            "wedge_in_suction": [14.4, 17.6],
+            "wedge_in_pressure": [14.4, 17.6],
+            "wedge_out_suction": [6.3, 7.7],
+            "wedge_out_pressure": [3.6, 4.4],
+            "unguided_turning": [8.0, 16.0]
+          }
+        },
+        {
+          "section_index": 2,
+          "shape_generation_mode": "preserve_edited_residuals",
+          "body_curve_method": "nurbs",
+          "fixed": {
+            "radius": 0.07474911,
+            "axial_chord": 0.01363,
+            "leading_edge_fullness": 1.0,
+            "trailing_edge_fullness": 1.0
+          },
+          "baseline_independent": {
+            "stagger": -45.4,
+            "throat_pitch_ratio": 0.5173927980056293,
+            "theta_in": -5.0,
+            "theta_out": -58.5,
+            "radius_in": 0.00059,
+            "radius_out": 0.00039,
+            "wedge_in_suction": 11.0,
+            "wedge_in_pressure": 4.0,
+            "wedge_out_suction": 3.0,
+            "wedge_out_pressure": 3.0,
+            "unguided_turning": 7.5
+          },
+          "absolute_ranges": {
+            "stagger": [-46.4, -40.4],
+            "throat_pitch_ratio": [0.4699899393017803, 0.5453771560204833],
+            "theta_in": [-13.0, 3.0],
+            "theta_out": [-63.5, -54.5],
+            "radius_in": [0.000531, 0.000649],
+            "radius_out": [0.000351, 0.000429],
+            "wedge_in_suction": [9.9, 12.1],
+            "wedge_in_pressure": [3.6, 4.4],
+            "wedge_out_suction": [2.7, 3.3],
+            "wedge_out_pressure": [2.7, 3.3],
+            "unguided_turning": [3.5, 11.5]
+          }
+        }
+      ]
+    }
+  ],
+  "derived_parameters": [
+    {
+      "parameter": "chord",
+      "unit": "m",
+      "formula": "axial_chord / cos(radians(stagger))",
+      "dependencies": [
+        "fixed.axial_chord",
+        "independent.stagger"
+      ]
+    },
+    {
+      "parameter": "pitch",
+      "unit": "m",
+      "formula": "2 * pi * radius / blade_count",
+      "dependencies": [
+        "fixed.radius",
+        "fixed.blade_count"
+      ]
+    },
+    {
+      "parameter": "open",
+      "unit": "m",
+      "formula": "throat_pitch_ratio * pitch",
+      "dependencies": [
+        "independent.throat_pitch_ratio",
+        "derived.pitch"
+      ]
+    },
+    {
+      "parameter": "wedge_in",
+      "unit": "deg",
+      "formula": "0.5 * (wedge_in_suction + wedge_in_pressure)",
+      "dependencies": [
+        "independent.wedge_in_suction",
+        "independent.wedge_in_pressure"
+      ]
+    },
+    {
+      "parameter": "throat_target",
+      "unit": "m",
+      "formula": "open",
+      "dependencies": [
+        "derived.open"
+      ]
+    }
+  ],
+  "hard_constraints": [
+    "All required values are finite absolute engineering values.",
+    "Each independent value is inside its inclusive section-specific absolute range.",
+    "abs(stagger) is below 90 deg so chord is finite and positive.",
+    "0 < throat_pitch_ratio < 1, hence 0 < open < pitch.",
+    "radius, axial_chord, chord, pitch, open, radius_in, and radius_out are positive.",
+    "blade_count, span radius, axial_chord, fullness, topology, curve method, and baseline residual context are not design-table inputs.",
+    "The resulting closed profile must pass the project's mandatory geometry quality gates before geomTurbo generation."
+  ],
+  "relations_not_enforced": [
+    "No radius-to-wedge binding is applied; all four wedge angles and both edge radii are independent design-table inputs.",
+    "No theta_out-to-throat relation is applied; theta_out and throat_pitch_ratio are independent design-table inputs."
+  ]
+}

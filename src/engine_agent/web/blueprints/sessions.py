@@ -7,6 +7,10 @@ from urllib.parse import quote
 from flask import Blueprint, jsonify, request
 
 from engine_agent.agents.session import validate_session_id
+from engine_agent.agents.session.workspace import (
+    COMPONENT_IDS,
+    select_component_workspace,
+)
 from engine_agent.platform.session_trash import SessionTrashError, SessionTrashManager
 from engine_agent.web.services import get_web_services
 from engine_agent.platform.public_payload import (
@@ -31,6 +35,65 @@ def _read_design_version_params(container, context, *args, **kwargs):
     )
 
 
+def _compressor_artifact_solution_state(
+    artifacts: list[dict], compressor_workspace: dict
+) -> dict:
+    """Rebuild the compressor version table from canonical design artifacts."""
+
+    component_state = compressor_workspace.get("component_state")
+    component_state = component_state if isinstance(component_state, dict) else {}
+    task_id = component_state.get("design_task_id")
+    if not isinstance(task_id, str) or not task_id:
+        return {}
+    version_pairs = sorted(
+        {
+            (int(item["scheme_index"]), int(item["design_version"]))
+            for item in artifacts
+            if isinstance(item, dict)
+            and item.get("design_task_id") == task_id
+            and item.get("kind") == "design_version"
+            and isinstance(item.get("scheme_index"), int)
+            and isinstance(item.get("design_version"), int)
+        }
+    )
+    if not version_pairs:
+        return {}
+    selected_scheme = int(component_state.get("selected_scheme_index") or 1)
+    selected_version = int(component_state.get("design_version") or 1)
+    scheme_versions: dict[str, dict] = {}
+    for scheme_index, version in version_pairs:
+        key = f"{task_id}::{scheme_index}"
+        version_state = scheme_versions.setdefault(
+            key, {"current_version": version, "versions": []}
+        )
+        version_state["current_version"] = max(
+            int(version_state["current_version"]), version
+        )
+        version_state["versions"].append(
+            {
+                "version": version,
+                "source": "design" if version == 1 else "optimization",
+                "selected": scheme_index == selected_scheme
+                and version == selected_version,
+            }
+        )
+    targets = component_state.get("overall_design_requirements")
+    if not isinstance(targets, dict):
+        targets = component_state.get("target") or {}
+    return {
+        "design_tasks": {
+            task_id: {
+                "task_id": task_id,
+                "timestamp": "",
+                "targets": dict(targets) if isinstance(targets, dict) else {},
+                "scheme_count": max(scheme for scheme, _ in version_pairs),
+                "source": "managed_artifacts",
+            }
+        },
+        "scheme_versions": scheme_versions,
+    }
+
+
 def _truthy(value: str | None) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -41,6 +104,23 @@ def _artifact_url(artifact_id: str) -> str:
 
 def _is_characteristic_image(artifact: dict) -> bool:
     return str(artifact.get("kind") or "").startswith("characteristic")
+
+
+def _is_preview_diagnostic_image(artifact: dict) -> bool:
+    """Keep solver diagnostics out of previews while retaining optimization plots."""
+
+    name = str(artifact.get("name") or "").strip().lower()
+    kind = str(artifact.get("kind") or "").strip().lower()
+    relative_path = str(artifact.get("relative_path") or "").replace("\\", "/").lower()
+    if "optimization" in kind or "/optimization/" in relative_path:
+        return False
+    if "convergence" in name or "residual" in name:
+        return True
+    if "convergence" in kind or "residual" in kind:
+        return True
+    return "/convergence/" in relative_path and name.endswith(
+        (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+    )
 
 
 def _characteristic_image_rank(artifact: dict) -> tuple[int, int, str, str]:
@@ -58,10 +138,98 @@ def _characteristic_image_rank(artifact: dict) -> tuple[int, int, str, str]:
     return plot_rank, depth, relative_path, str(artifact.get("artifact_id") or "")
 
 
-def _artifact_gallery(services, session_id: str) -> list[dict]:
-    candidates: list[tuple[dict, dict, bool]] = []
-    for artifact in services.container.session_repository.list_artifacts(session_id=session_id):
+def _component_by_run(services, session_id: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for run in services.container.session_repository.list_runs(session_id=session_id):
+        metadata = run.get("metadata") or {}
+        component = str(metadata.get("component_id") or "").strip().lower()
+        kind = str(run.get("kind") or "").strip().lower()
+        if component not in COMPONENT_IDS:
+            component = next(
+                (
+                    candidate
+                    for candidate in ("performance", "turbine", "combustion")
+                    if kind.startswith(f"{candidate}_")
+                ),
+                "compressor",
+            )
+        run_id = str(run.get("run_id") or "")
+        if run_id:
+            result[run_id] = component
+    return result
+
+
+def _artifact_gallery(
+    services, session_id: str, component_id: str | None = None
+) -> list[dict]:
+    artifacts = services.container.session_repository.list_artifacts(session_id=session_id)
+    runs = (
+        services.container.session_repository.list_runs(session_id=session_id)
+        if component_id == "combustion"
+        else []
+    )
+    runs_by_id = {
+        str(run.get("run_id")): run
+        for run in runs
+        if isinstance(run.get("run_id"), str) and run.get("run_id")
+    }
+    latest_combustion_visualization_turn: str | None = None
+    if component_id == "combustion":
+        completed_visualizations = [
+            run
+            for run in runs
+            if run.get("kind") == "combustion_visualization"
+            and run.get("status") == "succeeded"
+            and run.get("turn_id")
+        ]
+        if completed_visualizations:
+            latest = max(
+                completed_visualizations,
+                key=lambda run: str(run.get("created_at") or ""),
+            )
+            latest_combustion_visualization_turn = str(latest["turn_id"])
+    if component_id in COMPONENT_IDS:
+        component_by_run = _component_by_run(services, session_id)
+        artifacts = [
+            artifact
+            for artifact in artifacts
+            if component_by_run.get(str(artifact.get("run_id") or ""), "compressor")
+            == component_id
+        ]
+    if component_id == "performance":
+        artifacts = [
+            artifact
+            for artifact in artifacts
+            if artifact.get("kind") != "overall_engine_image"
+        ]
+    scenes: dict[tuple[str, str], dict] = {}
+    for artifact in artifacts:
         if artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES or artifact.get("is_directory"):
+            continue
+        name = str(artifact.get("name") or "")
+        media_type = str(artifact.get("media_type") or "")
+        if not (name.lower().endswith(".json") or media_type == "application/json"):
+            continue
+        artifact_id = str(artifact.get("artifact_id") or "")
+        if not artifact_id or services.artifacts.resolve_artifact(artifact_id) is None:
+            continue
+        run_id = str(artifact.get("run_id") or "")
+        stem = name.rsplit(".", 1)[0].lower()
+        if run_id and stem:
+            scenes[(run_id, stem)] = artifact
+
+    candidates: list[tuple[dict, dict, bool]] = []
+    for artifact in artifacts:
+        if artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES or artifact.get("is_directory"):
+            continue
+        if str(artifact.get("name") or "").casefold() == "turbine_performance.png":
+            continue
+        if (
+            str(artifact.get("kind") or "").endswith("_b2b_postprocess_file")
+            or artifact.get("kind") == "b2b_contour"
+        ):
+            continue
+        if _is_preview_diagnostic_image(artifact):
             continue
         if services.artifacts.resolve_artifact(str(artifact["artifact_id"])) is None:
             continue
@@ -73,19 +241,64 @@ def _artifact_gallery(services, session_id: str) -> list[dict]:
         ):
             continue
         characteristic = _is_characteristic_image(artifact)
+        optimization = "optimization" in str(artifact.get("kind") or "").lower()
+        run_id = str(artifact.get("run_id") or "")
+        run = runs_by_id.get(run_id, {})
+        if (
+            component_id == "combustion"
+            and artifact.get("kind") == "combustion_geometry_preview"
+            and latest_combustion_visualization_turn is not None
+            and (
+                run.get("kind") != "combustion_visualization"
+                or str(run.get("turn_id") or "")
+                != latest_combustion_visualization_turn
+            )
+        ):
+            continue
+        image_stem = str(artifact.get("name") or "").rsplit(".", 1)[0].lower()
+        scene = scenes.get((run_id, image_stem))
+        combustion_geometry = (
+            component_id == "combustion"
+            and artifact.get("kind") == "combustion_geometry_preview"
+            and run.get("kind") == "combustion_visualization"
+        )
+        combustion_simulation = (
+            component_id == "combustion"
+            and str(run.get("kind") or "") == "combustion_simulation"
+        )
+        scheme_index = run.get("scheme_index") if combustion_geometry else None
         candidates.append(
             (
                 artifact,
                 {
                     "artifact_id": artifact["artifact_id"],
                     "path": _artifact_url(str(artifact["artifact_id"])),
-                    "label": artifact.get("name") or artifact.get("kind") or "Artifact",
+                    "label": (
+                        f"方案{int(scheme_index)}"
+                        if isinstance(scheme_index, int)
+                        else artifact.get("name") or artifact.get("kind") or "Artifact"
+                    ),
                     "type": (
                         "characteristic"
                         if characteristic
-                        else artifact.get("kind") or "visualization"
+                        else (
+                            "optimization"
+                            if optimization
+                            else (
+                                "visualization"
+                                if combustion_geometry
+                                else (
+                                    "simulation"
+                                    if combustion_simulation
+                                    else artifact.get("kind") or "visualization"
+                                )
+                            )
+                        )
                     ),
-                    "jsonPath": None,
+                    "json_artifact_id": scene.get("artifact_id") if scene else None,
+                    "jsonPath": (
+                        _artifact_url(str(scene["artifact_id"])) if scene else None
+                    ),
                 },
                 characteristic,
             )
@@ -110,10 +323,113 @@ def _artifact_gallery(services, session_id: str) -> list[dict]:
     return gallery
 
 
-def _interactive_artifacts(services, session_id: str) -> list[dict]:
+def _chat_image_artifacts(
+    services, session_id: str, component_id: str | None = None
+) -> list[dict]:
+    """Restore images whose persisted artifact contract is chat-only."""
+
+    artifacts = services.container.session_repository.list_artifacts(
+        session_id=session_id
+    )
+    component_by_run = (
+        _component_by_run(services, session_id)
+        if component_id in COMPONENT_IDS
+        else {}
+    )
+    result = []
+    for artifact in artifacts:
+        if (
+            component_id in COMPONENT_IDS
+            and component_by_run.get(str(artifact.get("run_id") or ""), "compressor")
+            != component_id
+        ):
+            continue
+        kind = str(artifact.get("kind") or "")
+        if not (kind == "b2b_contour" or kind.endswith("_b2b_postprocess_file")):
+            continue
+        if artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES or artifact.get(
+            "is_directory"
+        ):
+            continue
+        media_type = str(artifact.get("media_type") or "")
+        name = str(artifact.get("name") or "")
+        if not (
+            media_type.startswith("image/")
+            or name.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp"))
+        ):
+            continue
+        artifact_id = str(artifact.get("artifact_id") or "")
+        if not artifact_id or services.artifacts.resolve_artifact(artifact_id) is None:
+            continue
+        result.append(
+            {
+                "artifact_id": artifact_id,
+                "path": _artifact_url(artifact_id),
+                "label": name or "二维流场云图",
+                "turn_id": artifact.get("turn_id"),
+            }
+        )
+    return result
+
+
+def _state_chat_image_artifacts(services, component_state: object) -> list[dict]:
+    """Restore chat-only images explicitly selected from an existing run."""
+
+    if not isinstance(component_state, dict):
+        return []
+    history = component_state.get("chat_image_history")
+    if not isinstance(history, list):
+        return []
+    result: list[dict] = []
+    for image in history:
+        if not isinstance(image, dict):
+            continue
+        artifact_id = str(image.get("artifact_id") or "")
+        if not artifact_id or services.artifacts.resolve_artifact(artifact_id) is None:
+            continue
+        result.append(
+            {
+                "artifact_id": artifact_id,
+                "path": _artifact_url(artifact_id),
+                "label": image.get("label") or "流场云图",
+                "turn_id": image.get("turn_id"),
+            }
+        )
+    return result
+
+
+def _merge_chat_images(*groups: list[dict]) -> list[dict]:
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for group in groups:
+        for image in group:
+            artifact_id = str(image.get("artifact_id") or "")
+            if not artifact_id or artifact_id in seen:
+                continue
+            seen.add(artifact_id)
+            merged.append(image)
+    return merged
+
+
+def _interactive_artifacts(
+    services, session_id: str, component_id: str | None = None
+) -> list[dict]:
     public_url = services.artifacts.visualization_public_base_url()
     result = []
+    component_by_run = (
+        _component_by_run(services, session_id)
+        if component_id in COMPONENT_IDS
+        else {}
+    )
     for artifact in services.container.session_repository.list_artifacts(session_id=session_id):
+        if (
+            component_id in COMPONENT_IDS
+            and component_by_run.get(
+                str(artifact.get("run_id") or ""), "compressor"
+            )
+            != component_id
+        ):
+            continue
         if (
             not artifact.get("is_directory")
             or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES
@@ -161,8 +477,25 @@ def get_current_session_solutions():
             session_id=session_id,
             task_id="task_19700101_000000_session_read",
         )
+        runtime_state = services.state.get_or_create_state(session_id).get("state")
+        session_state = runtime_state if isinstance(runtime_state, dict) else memory.current_state
+        compressor_workspace, _component_workspaces = select_component_workspace(
+            session_state, "compressor"
+        )
+        solution_state = session_state
+        if compressor_workspace.get("design_tasks"):
+            solution_state = compressor_workspace
+        elif compressor_workspace:
+            rebuilt = _compressor_artifact_solution_state(
+                services.container.session_repository.list_artifacts(
+                    session_id=session_id
+                ),
+                compressor_workspace,
+            )
+            if rebuilt:
+                solution_state = rebuilt
         solutions = []
-        for task_id, task_info in memory.current_state.get("design_tasks", {}).items():
+        for task_id, task_info in solution_state.get("design_tasks", {}).items():
             task_solutions = {
                 "task_id": task_id,
                 "timestamp": task_info.get("timestamp", ""),
@@ -171,7 +504,9 @@ def get_current_session_solutions():
             }
             for scheme_index in range(1, int(task_info.get("scheme_count", 0)) + 1):
                 scheme_key = f"{task_id}::{scheme_index}"
-                version_state = memory.current_state.get("scheme_versions", {}).get(scheme_key, {})
+                version_state = solution_state.get("scheme_versions", {}).get(
+                    scheme_key, {}
+                )
                 scheme = {
                     "scheme_index": scheme_index,
                     "current_version": version_state.get("current_version", 1),
@@ -196,7 +531,7 @@ def get_current_session_solutions():
                         scheme["versions"].append(
                             {
                                 "version": version,
-                                "params_21d": parameters,
+                                "params_22d": parameters,
                                 "source": version_item.get("source", "unknown"),
                                 "timestamp": version_item.get("timestamp", ""),
                                 "modification": version_item.get("modification"),
@@ -384,10 +719,21 @@ def restore_session(session_id):
                 "task_results": {},
                 "design_params": memory.current_state.get("design_params"),
                 "evaluation_results": memory.current_state.get("evaluation_results"),
+                "component_id": memory.current_state.get("component_id", "compressor"),
+                "component_state": memory.current_state.get("component_state", {}),
                 "waiting_for_user": False,
             }
         )
         restored_state = dict(restored_state)
+        restored_state["full_access_mode"] = bool(
+            memory.current_state.get("full_access_mode", False)
+        )
+        memory_workspaces = memory.current_state.get("component_workspaces")
+        if isinstance(memory_workspaces, dict):
+            restored_state["component_workspaces"] = {
+                **memory_workspaces,
+                **dict(restored_state.get("component_workspaces") or {}),
+            }
         restored_state.setdefault(
             "active_design_ref", memory.current_state.get("active_design_ref")
         )
@@ -401,6 +747,27 @@ def restore_session(session_id):
         )
         services.state.get_or_create_state(session_id)["state"] = restored_state
         snapshot = memory.snapshot()
+        latest_component_id = str(
+            snapshot.get("current_state", {}).get("component_id")
+            or restored_state.get("component_id")
+            or "compressor"
+        )
+        requested_component_id = str(
+            request.args.get("component_id") or latest_component_id
+        ).strip().lower()
+        if requested_component_id not in COMPONENT_IDS:
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": "component_id 必须是 compressor、performance、turbine 或 combustion",
+                }
+            ), 400
+        selected_workspace, _component_workspaces = select_component_workspace(
+            restored_state, requested_component_id
+        )
+        # Backward-compatible sessions have only the latest top-level snapshot.
+        if not selected_workspace and requested_component_id == latest_component_id:
+            selected_workspace = restored_state
         design_tasks = snapshot.get("current_state", {}).get("design_tasks", {})
         conversation_count = len(snapshot.get("conversation_history", []))
         return jsonify(
@@ -408,24 +775,53 @@ def restore_session(session_id):
                 {
                     "status": "success",
                     "session_id": session_id,
+                    "component_id": requested_component_id,
+                    "last_routed_component_id": latest_component_id,
+                    "planning_mode": restored_state.get(
+                        "planning_mode",
+                        snapshot.get("current_state", {}).get(
+                            "planning_mode", "deep"
+                        ),
+                    ),
+                    "full_access_mode": bool(restored_state["full_access_mode"]),
+                    "component_state": selected_workspace.get("component_state") or {},
+                    "design_params": selected_workspace.get("design_params"),
                     "conversation_history": snapshot.get("conversation_history", []),
                     "task_count": len(snapshot.get("task_executions", [])),
                     "design_count": len(design_tasks),
                     "has_design": (
-                        snapshot.get("current_state", {}).get("design_params") is not None
+                        selected_workspace.get("design_params") is not None
                     ),
                     "has_evaluation": (
-                        snapshot.get("current_state", {}).get("evaluation_results") is not None
+                        selected_workspace.get("evaluation_results") is not None
                     ),
                     "has_optimization": (
-                        snapshot.get("current_state", {}).get("optimization_result") is not None
+                        selected_workspace.get("optimization_result") is not None
                     ),
                     "gallery_images": _artifact_gallery(
                         services,
                         session_id,
+                        requested_component_id,
                     ),
-                    "interactive_visualizations": _interactive_artifacts(services, session_id),
-                    "simulation_runs": project_simulation_runs(services, session_id),
+                    "chat_images": _merge_chat_images(
+                        _chat_image_artifacts(
+                            services,
+                            session_id,
+                            requested_component_id,
+                        ),
+                        _state_chat_image_artifacts(
+                            services,
+                            selected_workspace.get("component_state"),
+                        ),
+                    ),
+                    "interactive_visualizations": _interactive_artifacts(
+                        services, session_id, requested_component_id
+                    ),
+                    "simulation_runs": [
+                        item
+                        for item in project_simulation_runs(services, session_id)
+                        if item.get("component_id") == requested_component_id
+                    ],
                     "session_status": summary.get("status"),
                     "last_turn_status": summary.get("last_turn_status"),
                     "artifact_bytes": int(summary.get("artifact_bytes") or 0),
@@ -559,12 +955,27 @@ def manual_save_session():
     data = request.get_json(silent=True) or {}
     try:
         session_id = validate_session_id(data.get("session_id", "default"))
+        if "full_access_mode" in data and not isinstance(
+            data["full_access_mode"], bool
+        ):
+            return jsonify(
+                {"status": "error", "message": "full_access_mode 必须是布尔值"}
+            ), 400
+        memory = services.container.session_registry.get(session_id)
+        if "full_access_mode" in data:
+            memory.current_state["full_access_mode"] = data["full_access_mode"]
+            cached = services.state.get_or_create_state(session_id).get("state")
+            if isinstance(cached, dict):
+                cached["full_access_mode"] = data["full_access_mode"]
         services.container.session_registry.save(session_id)
         return jsonify(
             {
                 "status": "success",
                 "message": "会话已保存",
                 "session_id": session_id,
+                "full_access_mode": bool(
+                    memory.current_state.get("full_access_mode", False)
+                ),
             }
         )
     except Exception as exc:

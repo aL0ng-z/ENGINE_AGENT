@@ -17,6 +17,8 @@ import urllib.parse
 from typing import Any, Dict, List, Tuple
 import uuid
 
+from engine_agent.platform.console import harden_console_streams
+
 from ..cfd.step_geometry import run_geometry_generation
 from ..cfd.step_support import (
     _get_visualization_endpoint,
@@ -78,7 +80,9 @@ def _write_json_atomic(
         if path.read_text(encoding="utf-8") != encoded:
             raise RuntimeError(f"immutable run manifest conflicts with existing file: {path}")
         return
-    temporary = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
+    # A short sibling name avoids crossing legacy Windows MAX_PATH in deeply
+    # nested managed run directories.
+    temporary = path.parent / f".j-{uuid.uuid4().hex[:8]}.tmp"
     try:
         with temporary.open("x", encoding="utf-8", newline="\n") as stream:
             stream.write(encoded)
@@ -193,6 +197,49 @@ def _regular_result_file(path: Path) -> bool:
     )
 
 
+def parse_structural_stress_result(path: Path) -> dict[str, Any]:
+    """Parse solver stress extrema without assuming an undocumented unit."""
+
+    text = path.read_text(encoding="gbk", errors="replace")
+    rows: dict[int, tuple[float, float]] = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        try:
+            component_index = int(fields[0])
+            maximum = float(fields[1])
+            minimum = float(fields[2])
+        except (TypeError, ValueError):
+            continue
+        if component_index in range(1, 8):
+            rows[component_index] = (maximum, minimum)
+    if 7 not in rows:
+        raise ValueError(f"equivalent stress row 7 not found in {path}")
+
+    names = {
+        1: "Sx",
+        2: "Sy",
+        3: "Sz",
+        4: "Sxy",
+        5: "Syz",
+        6: "Sxz",
+        7: "Seq",
+    }
+    components = {
+        names[index]: {"maximum": values[0], "minimum": values[1]}
+        for index, values in sorted(rows.items())
+    }
+    equivalent = rows[7]
+    return {
+        "components": components,
+        "max_equivalent": equivalent[0],
+        "min_equivalent": equivalent[1],
+        "unit": "solver_raw",
+        "verdict": "not_evaluated",
+    }
+
+
 def _assemble_structural_results(
     scratch_dir: Path,
     publication_dir: Path,
@@ -215,7 +262,9 @@ def _assemble_structural_results(
     if publication_dir.exists():
         if not publication_dir.is_dir() or any(publication_dir.iterdir()):
             raise FileExistsError(f"structural publication directory is not empty: {publication_dir}")
-    assembly = publication_dir.parent / f".{publication_dir.name}.assembling-{uuid.uuid4().hex}"
+    # Keep the atomic sibling name short enough for legacy Windows solver trees
+    # where the final publication path is already close to MAX_PATH.
+    assembly = publication_dir.parent / f".a-{uuid.uuid4().hex[:8]}"
     assembly.mkdir(parents=False, exist_ok=False)
     try:
         copied: list[Path] = []
@@ -268,14 +317,22 @@ def run_structural_strength_analysis(
 ) -> Dict[str, Any]:
     """Compose preparation, three solver actions and result collection for one case."""
 
+    harden_console_streams()
+    runtime = current_compressor_runtime()
+    material_override_requested = any(
+        value is not None for value in (density, youngs_modulus, poisson_ratio)
+    )
     use_versioned_paths = task_id is not None and version is not None
     version_str = f" v{version}" if use_versioned_paths else ""
-    if rotation_speed is None:
-        rotation_speed = StructuralPaths.DEFAULT_ROTATION_SPEED
-    elif rotation_speed > 100:
-        rotation_speed_rpm = rotation_speed
-        rotation_speed = rotation_speed * 2 * math.pi / 60
-        print(f"  [转速换算] {rotation_speed_rpm} rpm → {rotation_speed:.2f} rad/s")
+    rotation_speed_rpm = (
+        float(StructuralPaths.DEFAULT_ROTATION_SPEED_RPM)
+        if rotation_speed is None
+        else float(rotation_speed)
+    )
+    if not math.isfinite(rotation_speed_rpm) or rotation_speed_rpm <= 0:
+        raise ValueError("rotation_speed must be a positive finite rpm value")
+    rotation_speed = rotation_speed_rpm * 2 * math.pi / 60
+    print(f"  [转速换算] {rotation_speed_rpm:g} rpm → {rotation_speed:.2f} rad/s")
     density = density if density is not None else StructuralPaths.DEFAULT_DENSITY
     youngs_modulus = (
         youngs_modulus if youngs_modulus is not None else StructuralPaths.DEFAULT_YOUNGS_MODULUS
@@ -290,6 +347,14 @@ def run_structural_strength_analysis(
         "message": "",
         "plt_files": [],
         "stress_result_file": "",
+        "stress": {},
+        "conditions": {
+            "rotation_speed_rpm": rotation_speed_rpm,
+            "rotation_speed_rad_s": rotation_speed,
+            "density_kg_m3": density,
+            "youngs_modulus_pa": youngs_modulus,
+            "poisson_ratio": poisson_ratio,
+        },
         "task_id": task_id,
         "version": version,
     }
@@ -343,7 +408,7 @@ def run_structural_strength_analysis(
     if use_versioned_paths:
         print(f"  task_id: {task_id}, 版本: v{version}")
     print(f"  转速: {rotation_speed:.2f} rad/s " f"({rotation_speed * 60 / (2 * math.pi):.0f} rpm)")
-    print(f"  密度: {density} kg/m³")
+    print(f"  密度: {density} kg/m^3")
     print(f"  杨氏模量: {youngs_modulus} Pa")
     print(f"  泊松比: {poisson_ratio}")
 
@@ -381,13 +446,15 @@ def run_structural_strength_analysis(
             print("  ⚠️ strBC.dat 不存在，跳过")
 
         print("\n[Step 4] 更新材料属性...")
-        if update_material_properties(
+        if material_override_requested and update_material_properties(
             str(solver_dir),
             density=density,
             youngs_modulus=youngs_modulus,
             poisson_ratio=poisson_ratio,
         ):
-            print("  ✓ 材料属性已更新")
+            print("  ✓ 已应用显式材料属性覆盖")
+        elif not material_override_requested:
+            print("  ✓ 保留离心压气机结构模板的温度相关材料数据")
         else:
             print("  ⚠️ strmat.dat 不存在，跳过")
 
@@ -396,7 +463,7 @@ def run_structural_strength_analysis(
         print("  ✓ Bladename.dat 已更新")
 
         print("\n[Step 6] 执行求解...")
-        solver_env = _structural_subprocess_env()
+        solver_env = _structural_subprocess_env(solver_dir)
         command_records: list[dict[str, Any]] = []
         for number, executable_name, label, log_stem in (
             ("6.1", "Blade_DTrans.exe", "Blade_DTrans", "01-Blade_DTrans"),
@@ -404,6 +471,49 @@ def run_structural_strength_analysis(
             ("6.3", "Solve_3D20.exe", "Solve_3D20", "03-Solve_3D20"),
         ):
             print(f"  [{number}] 运行 {executable_name}...")
+            if runtime.settings.structural_dry_run:
+                dry_products = {
+                    "Blade_DTrans.exe": ("data.dat", "PSdata.dat", "para.dat"),
+                    "Blade_mesh.exe": (
+                        "FEM_3D20.dat",
+                        "Bnode.dat",
+                        "Belem.dat",
+                        "bdsurface.dat",
+                    ),
+                    "Solve_3D20.exe": (
+                        "tecplot.plt",
+                        "node8_xy_uxy_sxy.rst",
+                        "应力计算结果.dat",
+                    ),
+                }[executable_name]
+                for product in dry_products:
+                    content = "ENGINE_AGENT_CENTRIFUGAL_STRUCTURAL_DRY_RUN\n"
+                    if product == "应力计算结果.dat":
+                        content += (
+                            "1-Sx 2-Sy 3-Sz 4-Sxy 5-Syz 6-Sxz 7-Seq\n"
+                            "1 10 -2\n2 11 -3\n3 12 -4\n4 13 -5\n"
+                            "5 14 -6\n6 15 -7\n7 21 1\n"
+                        )
+                    (solver_dir / product).write_text(content, encoding="utf-8")
+                command_records.append(
+                    {
+                        "name": executable_name,
+                        "returncode": 0,
+                        "duration_seconds": 0.0,
+                        "timed_out": False,
+                        "terminated": False,
+                        "launch_error": "",
+                        "status": "dry_run",
+                    }
+                )
+                if log_dir is not None:
+                    _write_command_manifest(
+                        log_dir,
+                        run_id=run_context.run_id,
+                        commands=command_records,
+                    )
+                print(f"  ✓ {label} dry-run 完成")
+                continue
             try:
                 command = _run_structural_executable(
                     os.path.join(solver_dir, executable_name),
@@ -442,6 +552,29 @@ def run_structural_strength_analysis(
                     commands=command_records,
                 )
             print(f"  ✓ {label} 完成")
+            expected_products = {
+                "Blade_DTrans.exe": ("data.dat", "PSdata.dat", "para.dat"),
+                "Blade_mesh.exe": (
+                    "FEM_3D20.dat",
+                    "Bnode.dat",
+                    "Belem.dat",
+                    "bdsurface.dat",
+                ),
+                "Solve_3D20.exe": ("tecplot.plt", "应力计算结果.dat"),
+            }[executable_name]
+            missing_products = [
+                name
+                for name in expected_products
+                if not _regular_result_file(solver_dir / name)
+            ]
+            if executable_name == "Solve_3D20.exe" and not any(
+                _regular_result_file(path) for path in solver_dir.glob("*.rst")
+            ):
+                missing_products.append("*.rst")
+            if missing_products:
+                raise RuntimeError(
+                    f"{label} 未生成必要结果: {', '.join(missing_products)}"
+                )
 
         print("\n[Step 7] 收集结果文件...")
         if managed_layout is not None:
@@ -465,6 +598,8 @@ def run_structural_strength_analysis(
         result["output_dir"] = str(publication_dir)
         result["plt_files"] = plot_files
         result["stress_result_file"] = stress_result
+        if stress_result:
+            result["stress"] = parse_structural_stress_result(Path(stress_result))
         print(f"  ✓ 找到 {len(plot_files)} 个 .plt 文件")
         if stress_result:
             print("  ✓ 应力计算结果文件已生成")
@@ -525,7 +660,7 @@ def run_structural_batch(
     effective_speed = rotation_speed or StructuralPaths.DEFAULT_ROTATION_SPEED_RPM
     print("  材料参数:")
     print(f"    转速: {effective_speed} rpm " f"({effective_speed * 2 * math.pi / 60:.2f} rad/s)")
-    print(f"    密度: {density or StructuralPaths.DEFAULT_DENSITY} kg/m³")
+    print(f"    密度: {density or StructuralPaths.DEFAULT_DENSITY} kg/m^3")
     print(f"    杨氏模量: " f"{youngs_modulus or StructuralPaths.DEFAULT_YOUNGS_MODULUS} Pa")
     print(f"    泊松比: {poisson_ratio or StructuralPaths.DEFAULT_POISSON_RATIO}")
     print(f"  最大并行进程数: {max_processes}")

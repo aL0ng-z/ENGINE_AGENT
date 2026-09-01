@@ -165,9 +165,9 @@ def test_simulation_memory_keeps_validated_run_id_and_structured_cfd_performance
     instance = ConversationMemory()
     task_id = "task_20260727_120003"
     performance = {
-        "flow_rate": 14.93,
-        "efficiency": 0.8608,
-        "pressure_ratio": 1.501,
+        "MassOut": 0.879786372184753,
+        "IsEff2": 0.754687190055847,
+        "PressRatio": 4.68271732330322,
     }
 
     instance.record_simulation_task(
@@ -187,8 +187,7 @@ def test_simulation_memory_keeps_validated_run_id_and_structured_cfd_performance
     assert record["run_id"] == "r_1111111111111111"
     assert record["performance"] == performance
     context = instance.generate_context_for_llm()
-    assert "CFD真实流量=14.93" in context
-    assert "CFD真实压比=1.501" in context
+    assert "性能结果: 流量=0.880, 效率=0.755, 压比=4.683" in context
 
     with pytest.raises(ValueError, match="run_id"):
         instance.record_simulation_task(

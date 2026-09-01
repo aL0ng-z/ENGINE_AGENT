@@ -437,6 +437,8 @@ def index():
         "artifact_id": "",
         "height_keys": [],
         "variables": [],
+        "domain_periodicities": {},
+        "structural_blade_periodicity": 1,
         "performance": {},
         "stress_stats": {},
         "data_type": None,
@@ -511,8 +513,14 @@ def index():
             context["data_type"] = state.data_type
             if state.data_type == "flow_field":
                 context["performance"] = loaded_processor.performance_data
+                context["domain_periodicities"] = getattr(
+                    loaded_processor, "domain_periodicities", {}
+                )
             elif state.data_type == "structural_strength":
                 context["stress_stats"] = loaded_processor.stress_stats
+                context["structural_blade_periodicity"] = int(
+                    getattr(loaded_processor, "blade_periodicity", 1)
+                )
             context["default_height"] = loaded_processor.default_height
             context["default_variable"] = loaded_processor.default_variable
 
@@ -557,8 +565,13 @@ def render_scene():
         if isinstance(raw_blade_count, bool):
             raise ValueError("blade_count must be an integer")
         blade_count = int(raw_blade_count)
-        if not 1 <= blade_count <= 16:
-            raise ValueError("blade_count must be between 1 and 16")
+        max_blade_count = (
+            int(getattr(processor, "blade_periodicity", 1))
+            if state.data_type == "structural_strength"
+            else 1
+        )
+        if not 1 <= blade_count <= max_blade_count:
+            raise ValueError(f"blade_count must be between 1 and {max_blade_count}")
 
         custom_clim = data.get("custom_clim")
         if custom_clim is not None:

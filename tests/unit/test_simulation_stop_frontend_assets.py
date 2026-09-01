@@ -125,10 +125,10 @@ def test_cfd_run_card_formats_only_finite_structured_performance() -> None:
         "const assert = require('node:assert/strict');\n"
         f"{functions}\n"
         "assert.equal(simulationPerformanceText({"
-        "flow_rate: 14.93, efficiency: 0.8608, pressure_ratio: 1.501"
-        "}), '流量 14.9300 kg/s · 效率 0.8608 · 压比 1.5010');\n"
+        "MassOut: 0.856, IsEff2: 0.7608, PressRatio: 4.675"
+        "}), '流量 0.8560 kg/s · 总压比 4.6750 · 等熵效率 0.7608');\n"
         "assert.deepEqual(normalizeSimulationPerformance({"
-        "flow_rate: null, efficiency: 'NaN', pressure_ratio: Infinity"
+        "MassOut: null, IsEff2: 'NaN', PressRatio: Infinity"
         "}), {});\n"
     )
     _run_node(script)
@@ -291,7 +291,7 @@ function projected(
       message: ''
     }},
     performance: computationStatus === 'partial'
-      ? {{flow_rate: 14.93, efficiency: 0.8608, pressure_ratio: 1.501}}
+      ? {{MassOut: 0.856, IsEff2: 0.7608, PressRatio: 4.675}}
       : {{}}
   }};
 }}
@@ -304,23 +304,29 @@ assert.equal(runningSolves[persistentRunId].stopping, true);
 assert.equal(simulationRunsById[persistentRunId].stopConfirmTimeoutSeconds, 75);
 assert.equal(resumed.length, 1);
 
+restoreSimulationRuns([projected('stopping', 'interrupted')]);
+assert.equal(simulationRunsById[persistentRunId].computationStatus, 'interrupted');
+assert.equal(simulationRunsById[persistentRunId].stopStatus, 'stopping');
+assert.equal(runningSolves[persistentRunId].stopping, true);
+assert.equal(resumed.length, 2);
+
 restoreSimulationRuns([projected('confirmed', 'cancelled', 'forced', false, false)]);
 assert.deepEqual(Object.keys(runningSolves), []);
 assert.equal(simulationRunsById[persistentRunId].stopMode, 'forced');
 assert.equal(simulationRunsById[persistentRunId].stopUsable, false);
 assert.equal(simulationRunsById[persistentRunId].resultFileValid, false);
-assert.equal(resumed.length, 1);
+assert.equal(resumed.length, 2);
 
 restoreSimulationRuns([projected('confirmed', 'partial', 'graceful', true, true)]);
 assert.equal(simulationRunsById[persistentRunId].computationStatus, 'partial');
 assert.equal(simulationRunsById[persistentRunId].viewerStatus, 'ready');
 assert.equal(simulationRunsById[persistentRunId].artifactId, 'artifact-1');
 assert.deepEqual(simulationRunsById[persistentRunId].performance, {{
-  flow_rate: 14.93,
-  efficiency: 0.8608,
-  pressure_ratio: 1.501
+  MassOut: 0.856,
+  IsEff2: 0.7608,
+  PressRatio: 4.675
 }});
 assert.deepEqual(Object.keys(runningSolves), []);
-assert.equal(resumed.length, 1);
+assert.equal(resumed.length, 2);
 """
     _run_node(script)

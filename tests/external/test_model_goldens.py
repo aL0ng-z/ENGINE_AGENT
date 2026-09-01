@@ -27,6 +27,7 @@ def _sha256(path: Path) -> str:
 @pytest.mark.external_model
 def test_trusted_model_assets_and_cpu_inference_match_golden(monkeypatch):
     golden = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
+    tolerance = float(golden["absolute_tolerance"])
     settings = Settings.from_env(warn_legacy=False)
     model_dir = settings.model_dir
     missing = [name for name in golden["assets"] if not (model_dir / name).is_file()]
@@ -53,7 +54,17 @@ def test_trusted_model_assets_and_cpu_inference_match_golden(monkeypatch):
             context=context,
         )
 
-        assert result == golden["evaluation"]["output"]
+        assert result["status"] == "success"
+        assert result["parameter_contract"] == "centrifugal-22d-v1"
+        assert result["performance_fields"] == ["IsEff2", "MassOut", "PressRatio"]
+        assert len(result["predictions"]) == 1
+        evaluated = result["predictions"][0]
+        assert evaluated["params_22d"] == pytest.approx(
+            golden["evaluation"]["input"], abs=tolerance, rel=0
+        )
+        assert evaluated["performance"] == pytest.approx(
+            golden["evaluation"]["performance"], abs=tolerance, rel=0
+        )
 
         design = golden["design"]
         np.random.seed(design["seed"])
@@ -66,10 +77,32 @@ def test_trusted_model_assets_and_cpu_inference_match_golden(monkeypatch):
             timesteps=design["timesteps"],
             top_k=design["top_k"],
             device="cpu",
+            random_seed=design["seed"],
             runtime=runtime,
             context=context,
         )
-    assert list(next(iter(generated.values())).values()) == design["values"]
+    assert generated["status"] == "success"
+    assert generated["parameter_contract"] == "centrifugal-22d-v1"
+    assert generated["performance_fields"] == ["IsEff2", "MassOut", "PressRatio"]
+    assert generated["target_performance"] == pytest.approx(
+        design["targets"], abs=tolerance, rel=0
+    )
+    assert generated["scheme_count"] == 1
+    selected = generated["designs"][0]
+    assert selected["params_22d"] == pytest.approx(
+        design["params_22d"], abs=tolerance, rel=0
+    )
+    assert selected["predicted_performance"] == pytest.approx(
+        design["predicted_performance"], abs=tolerance, rel=0
+    )
+    assert selected["feasible"] is design["feasible"]
+    assert selected["IsEff2_target_met"] is design["IsEff2_target_met"]
+    assert selected["MassOut_relative_error"] == pytest.approx(
+        design["MassOut_relative_error"], abs=tolerance, rel=0
+    )
+    assert selected["PressRatio_relative_error"] == pytest.approx(
+        design["PressRatio_relative_error"], abs=tolerance, rel=0
+    )
 
 
 @pytest.mark.external_model

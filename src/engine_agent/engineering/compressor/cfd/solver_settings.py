@@ -40,7 +40,7 @@ def _render_cfx_pre_solver_settings_update(
     max_iterations: int,
     turbulence_model: str,
     flow_name: str = "Flow Analysis 1",
-    domain_name: str = "R0",
+    domain_name: str = "impeller",
     newline: str = "\n",
 ) -> str:
     """Render the CCL update executed inside one CFX-Pre session."""

@@ -158,7 +158,7 @@ def search_stall_curve(
     if initial_result is not None:
         parsed, candidate = _parse_if_possible(
             parse_value,
-            initial_result.get("PressureRatio", 0),
+            initial_result.get("PressRatio", 0),
         )
         if parsed:
             last_pressure_ratio = candidate
@@ -206,7 +206,7 @@ def search_stall_curve(
 
         report("stall_point_succeeded", {"pressure": current_pressure, "result": result})
         parsed, current_pressure_ratio = _parse_if_possible(
-            parse_value, result.get("PressureRatio", 0)
+            parse_value, result.get("PressRatio", 0)
         )
         if parsed and last_pressure_ratio is not None:
             assert current_pressure_ratio is not None
@@ -299,7 +299,7 @@ def search_stall_curve(
         current_pressure_ratio: float | None = None
         if reference_pressure_ratio is not None:
             parsed, current_pressure_ratio = _parse_if_possible(
-                parse_value, result.get("PressureRatio", 0)
+                parse_value, result.get("PressRatio", 0)
             )
             if parsed:
                 assert current_pressure_ratio is not None
@@ -352,9 +352,9 @@ def search_choke_curve(
 
     points: list[PointResult] = []
     current_pressure = initial_pressure - pressure_step
-    flow_history = [initial_result.get("MassFlow", 0)]
-    pressure_ratio_history = [initial_result.get("PressureRatio", 0)]
-    efficiency_history = [initial_result.get("Efficiency", 0)]
+    flow_history = [initial_result.get("MassOut", 0)]
+    pressure_ratio_history = [initial_result.get("PressRatio", 0)]
+    efficiency_history = [initial_result.get("IsEff2", 0)]
     reason = "max_iterations"
 
     report(
@@ -390,9 +390,9 @@ def search_choke_curve(
                 report("choke_point_failed", {"pressure": current_pressure, "result": result})
             break
 
-        current_flow = result.get("MassFlow", 0)
-        current_pressure_ratio = result.get("PressureRatio", 0)
-        current_efficiency = result.get("Efficiency", 0)
+        current_flow = result.get("MassOut", 0)
+        current_pressure_ratio = result.get("PressRatio", 0)
+        current_efficiency = result.get("IsEff2", 0)
         report("choke_point_succeeded", {"pressure": current_pressure, "result": result})
 
         if len(flow_history) >= check_points:

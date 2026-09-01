@@ -17,6 +17,13 @@ from .compressor import (
     visualization_expert_node,
 )
 from .shared import chat_expert_node, error_handler_node
+from .component_expert import (
+    component_entry_node,
+    component_expert_node,
+    component_requirement_node,
+    route_from_component_entry,
+    unified_chat_expert_node,
+)
 
 # ==================== 路由函数（增强版）====================
 
@@ -125,7 +132,11 @@ def build_multi_agent_workflow() -> StateGraph:
 
      工作流结构：
 
-     START → Coordinator（含调度功能）
+     START → 总师智能体（component_entry，识别总体/部件）
+               ↓
+          总体/部件智能体
+               ↓
+        部件内 Coordinator（任务规划与调度）
                ↓
           {条件路由}
        ↙   ↓   ↓   ↘   ↘
@@ -135,14 +146,19 @@ def build_multi_agent_workflow() -> StateGraph:
            END END END
 
      特点：
-     1. Coordinator识别意图、分派任务、管理多任务调度（合并后）
-     2. 专家执行后可返回Coordinator（多任务序列）
-     3. 未知意图由ChatExpert处理
-     4. 支持智能判断是否使用已有结果
+     1. 总师智能体识别总体/部件意图并路由，不直接执行领域计算
+     2. 总体/部件智能体负责本领域任务规划
+     3. 部件内 Coordinator 分派任务并管理多任务调度
+     4. 专家执行后可返回Coordinator（多任务序列）
+     5. 未知意图由ChatExpert处理，并支持判断是否使用已有结果
     """
 
     # 创建状态图
     workflow = StateGraph(MultiAgentState)
+    workflow.add_node("component_entry", component_entry_node)
+    workflow.add_node("component_expert", component_expert_node)
+    workflow.add_node("component_requirement_expert", component_requirement_node)
+    workflow.add_node("unified_chat_expert", unified_chat_expert_node)
 
     # ============ 添加节点 ============
 
@@ -162,7 +178,19 @@ def build_multi_agent_workflow() -> StateGraph:
 
     # ============ 设置入口 ============
 
-    workflow.set_entry_point(AgentNames.COORDINATOR)
+    workflow.set_entry_point("component_entry")
+    workflow.add_conditional_edges(
+        "component_entry",
+        route_from_component_entry,
+        {
+            "compressor": AgentNames.COORDINATOR,
+            "component": "component_expert",
+            "chat": "unified_chat_expert",
+        },
+    )
+    workflow.add_edge("component_expert", END)
+    workflow.add_edge("component_requirement_expert", END)
+    workflow.add_edge("unified_chat_expert", END)
 
     # ============ 添加边 ============
 

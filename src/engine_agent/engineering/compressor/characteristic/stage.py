@@ -28,7 +28,7 @@ def calculate_full_characteristic_line(
     min_choke_pressure: int = -10000,
     max_stall_pressure: int = 20000,
     stall_pr_drop_threshold: float = 0.02,
-    design_angular_velocity: float = 22080.0,
+    design_angular_velocity: float = 61000.0,
     speed_fractions: List[float] | None = None,
     generate_plots: bool = True,
     progress_callback: Any = None,
@@ -82,7 +82,7 @@ def plot_multi_speed_characteristics(
     all_speed_data: Dict[float, List[dict]],
     case_id: int,
     base_dir: str,
-    design_rpm: float = 22080.0,
+    design_rpm: float = 61000.0,
 ) -> str:
     """调用特性线绘图 atomic，保持原文件名与返回路径。"""
 
