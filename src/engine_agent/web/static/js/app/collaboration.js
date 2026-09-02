@@ -92,6 +92,7 @@ function taskDisplayName(taskId, taskSubtypes = {}) {
                 cfd: 'CFD Simulation',
                 structural: 'Structural Check',
                 characteristic: 'Characteristic Map',
+                weak_coupling: 'Whole-engine 0-D Weak Coupling',
                 postprocess: 'CFD Post-processing',
                 integrated: 'Coupled Workflow',
                 status: 'Run Status',
@@ -101,6 +102,7 @@ function taskDisplayName(taskId, taskSubtypes = {}) {
                 cfd: 'CFD仿真',
                 structural: '结构强度校核',
                 characteristic: '特性线计算',
+                weak_coupling: '总体0D弱耦合',
                 postprocess: 'CFD后处理',
                 integrated: '整机流程',
                 status: '运行状态查询',
@@ -279,7 +281,9 @@ function addSessionDivider(userQuery) {
     queryEl.textContent = `「${shortQuery}」`;
     const timeEl = document.createElement('span');
     timeEl.className = 'session-time';
-    timeEl.textContent = new Date().toLocaleTimeString('zh-CN');
+    timeEl.textContent = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString('zh-CN');
     divider.append(queryEl, timeEl);
 
     // 插入到顶部（倒序显示）
@@ -420,7 +424,9 @@ function addTimelineItem(fromAgent, toAgent, action, isActive = false, component
     actionEl.textContent = detailedAction == null ? '' : String(detailedAction);
     const timeEl = document.createElement('div');
     timeEl.className = 'timeline-time';
-    timeEl.textContent = new Date().toLocaleTimeString('zh-CN');
+    timeEl.textContent = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString('zh-CN');
     item.append(agentsEl, actionEl, timeEl);
 
     // 找到当前会话的分隔符之后插入（如果存在），否则插入到顶部

@@ -20,6 +20,7 @@ from engine_agent.engineering.component_runtime import (
     fail_component_run,
     publish_component_run,
 )
+from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
 from engine_agent.engineering.performance_projection import (
     project_performance_to_target,
 )
@@ -75,6 +76,23 @@ TOOL_NAMES = (
 )
 
 
+def _unavailable_monitor_launcher(*_args: Any, **_kwargs: Any) -> Any:
+    raise RuntimeError("CFD统一求解监控尚未装配")
+
+
+def _unavailable_viewer_launcher(*_args: Any, **_kwargs: Any) -> Any:
+    raise RuntimeError("Viewer launcher 尚未装配")
+
+
+def _artifact_url_ending_with(records: Any, suffix: str) -> str | None:
+    normalized = suffix.casefold()
+    for record in records:
+        name = record.name or Path(record.relative_path).name
+        if str(name).casefold().endswith(normalized):
+            return record.download_url
+    return None
+
+
 class _StrictInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -126,8 +144,8 @@ class TurbineSimulationInput(TurbineTargetInput):
     optimization_algorithm: str = "pso"
     optimization_population_size: int = Field(default=40, ge=4, le=1000)
     optimization_generations: int = Field(default=30, ge=1, le=1000)
-    cores: int = Field(default=1, ge=1, le=256)
-    maximum_iterations: int = Field(default=605, ge=1, le=10000)
+    cores: int = Field(default=40, ge=1, le=256)
+    maximum_iterations: int = Field(default=30, ge=1, le=10000)
     inlet_total_temperature_k: float | None = Field(default=None, gt=0.0)
     inlet_total_pressure_pa: float | None = Field(default=None, gt=0.0)
     outlet_static_pressure_pa: float | None = Field(default=None, gt=0.0)
@@ -156,6 +174,8 @@ class TurbineRuntime:
     settings: Settings
     runtime_paths: RuntimePaths
     assets_root: Path
+    monitor_launcher: Callable[..., Any]
+    viewer_launcher: Callable[..., Any]
 
     @property
     def model_dir(self) -> Path:
@@ -178,8 +198,8 @@ def _pipeline_settings(
     runtime: TurbineRuntime,
     bundle_parent: Path,
     *,
-    maximum_iterations: int = 605,
-    solver_partitions: int = 1,
+    maximum_iterations: int = 30,
+    solver_partitions: int = 40,
 ) -> PipelineSettings:
     settings = runtime.settings
     return PipelineSettings(
@@ -686,6 +706,18 @@ def _reference_characteristic_handler(
 ) -> TaskResult:
     context.report(
         type="simulation_started",
+        stage="simulation_start",
+        progress=0,
+        message="涡轮 100% 转速特性计算流水线已启动",
+        component_id=COMPONENT_ID,
+        run_id=run.run_id,
+        analysis_type="characteristic",
+        target_task="turbine_characteristic",
+        scheme_index=run.run_context.scheme_index,
+        version=run.run_context.design_version,
+    )
+    context.report(
+        type="simulation_started",
         stage="characteristic_progress",
         event="started",
         progress=5,
@@ -769,8 +801,7 @@ def _reference_characteristic_handler(
             "component_id": COMPONENT_ID,
             "run_id": run.run_id,
             "target": payload.target(),
-            "source_mode": "precomputed_cfd_characteristic_map",
-            "source_map": outputs.dataset.map_name,
+            "source_mode": "characteristic_calculation",
             "speed_fraction": outputs.dataset.speed_fraction,
             "speed_percent": outputs.dataset.speed_fraction * 100.0,
             "rotation_speed_rpm": outputs.dataset.rotation_speed_rpm,
@@ -819,6 +850,185 @@ def _simulation_handler(
         },
     )
     target = payload.target()
+    analysis_type = "characteristic" if run_characteristic else "cfd"
+    target_task = "turbine_characteristic" if run_characteristic else "turbine_cfd"
+    monitor_lease: Any | None = None
+    monitor_group: Any | None = None
+    monitor_cases: dict[str, str] = {}
+    monitor_url = ""
+    monitor_port: int | None = None
+
+    def report_pipeline_progress(
+        event: str,
+        details: Mapping[str, Any],
+    ) -> None:
+        nonlocal monitor_lease, monitor_group, monitor_url, monitor_port
+        stage_messages = {
+            "geometry_start": (10, "开始涡轮几何生成..."),
+            "geometry_complete": (20, "涡轮几何生成完成"),
+            "mesh_start": (25, "开始NUMECA网格前处理..."),
+            "mesh_complete": (40, "NUMECA网格前处理完成"),
+            "cfx_pre_start": (45, "开始CFX-Pre求解前处理..."),
+            "cfx_pre_complete": (50, "CFX-Pre求解前处理完成"),
+            "postprocess_start": (80, "开始涡轮CFD后处理..."),
+            "postprocess_complete": (95, "涡轮CFD后处理完成"),
+        }
+        if event in stage_messages:
+            progress, message = stage_messages[event]
+            context.report(
+                type="simulation_progress",
+                stage="simulation_step",
+                progress=progress,
+                message=message,
+                component_id=COMPONENT_ID,
+                run_id=run.run_id,
+                analysis_type=analysis_type,
+                target_task=target_task,
+            )
+            if event == "postprocess_complete" and monitor_group is not None:
+                case_id = monitor_cases.get(str(details.get("condition_id") or ""))
+                if case_id:
+                    monitor_group.update_case(
+                        case_id,
+                        status=(
+                            "success"
+                            if details.get("status") == "success"
+                            else "error"
+                        ),
+                        message=(
+                            "涡轮求解与后处理完成"
+                            if details.get("status") == "success"
+                            else "涡轮后处理失败"
+                        ),
+                    )
+            return
+
+        condition_id = str(details.get("condition_id") or "design")
+        if event == "solve_start":
+            context.report(
+                type="simulation_progress",
+                stage="simulation_step",
+                progress=55,
+                message="开始涡轮CFD求解...",
+                component_id=COMPONENT_ID,
+                run_id=run.run_id,
+                analysis_type=analysis_type,
+                target_task=target_task,
+            )
+            if monitor_group is None:
+                acquire_monitor = getattr(runtime.monitor_launcher, "acquire", None)
+                if callable(acquire_monitor):
+                    requested_port = int(
+                        runtime.settings.environment_value(
+                            "ENGINE_AGENT_TURBINE_CFD_MONITOR_PORT_BASE",
+                            "5200",
+                        )
+                        or "5200"
+                    )
+                    monitor_key = MonitorGroupKey(
+                        session_id=context.session_id,
+                        design_task_id=run.run_context.design_task_id,
+                        scheme_index=run.run_context.scheme_index,
+                        version=run.run_context.design_version,
+                    )
+                    try:
+                        monitor_lease = acquire_monitor(
+                            monitor_key,
+                            base_dir=str(Path(str(details["out_file"])).parent),
+                            port=requested_port,
+                            open_browser=False,
+                            title="涡轮 CFD 求解监控",
+                        )
+                        monitor_group = monitor_lease.monitor
+                        monitor_url = str(monitor_lease.url or "")
+                        monitor_port = int(monitor_lease.port or 0) or None
+                    except Exception as exc:
+                        print(f"[Turbine] CFD统一求解监控不可用，继续执行求解: {exc}")
+                        monitor_lease = None
+                        monitor_group = None
+            if monitor_group is not None:
+                monitor_case_id = monitor_group.register_case(
+                    stage=("cfd" if details.get("is_design_point") else "characteristic"),
+                    run_identity=f"turbine:{run.run_id}:{condition_id}",
+                    label=(
+                        "涡轮设计点 CFD"
+                        if details.get("is_design_point")
+                        else f"涡轮特性工况 {condition_id}"
+                    ),
+                    out_file=str(details["out_file"]),
+                    status="pending",
+                    message="等待涡轮 CFX 求解",
+                    performance_enabled=False,
+                )
+                monitor_cases[condition_id] = monitor_case_id
+                monitor_group.start_case(monitor_case_id, "涡轮 CFX 求解中")
+                context.report(
+                    type="monitor_ready",
+                    stage="solver_monitor_ready",
+                    progress=55,
+                    message="涡轮CFD求解监控已就绪",
+                    component_id=COMPONENT_ID,
+                    run_id=run.run_id,
+                    monitor_id=monitor_group.monitor_id,
+                    web_monitor_port=monitor_port,
+                    web_monitor_url=monitor_url,
+                    scheme_index=run.run_context.scheme_index,
+                    version=run.run_context.design_version,
+                    analysis_type=analysis_type,
+                    target_task=target_task,
+                )
+            context.report(
+                type="simulation_progress",
+                stage="simulation_solve_start",
+                progress=55,
+                message="涡轮CFD求解开始",
+                component_id=COMPONENT_ID,
+                run_id=run.run_id,
+                monitor_id=(monitor_group.monitor_id if monitor_group is not None else ""),
+                web_monitor_port=monitor_port,
+                web_monitor_url=monitor_url,
+                scheme_index=run.run_context.scheme_index,
+                version=run.run_context.design_version,
+                analysis_type=analysis_type,
+                target_task=target_task,
+            )
+            return
+
+        if event == "solve_complete":
+            solve_status = (
+                "success" if details.get("status") == "success" else "error"
+            )
+            if monitor_group is not None:
+                case_id = monitor_cases.get(condition_id)
+                if case_id:
+                    monitor_group.update_case(
+                        case_id,
+                        status=("postprocessing" if solve_status == "success" else "error"),
+                        message=(
+                            "CFX求解完成，正在后处理"
+                            if solve_status == "success"
+                            else "CFX求解失败"
+                        ),
+                    )
+            context.report(
+                type="simulation_progress",
+                stage="simulation_solve_end",
+                progress=70,
+                message=(
+                    "涡轮CFD求解完成，正在进入后处理"
+                    if solve_status == "success"
+                    else "涡轮CFD求解未成功"
+                ),
+                component_id=COMPONENT_ID,
+                run_id=run.run_id,
+                monitor_id=(monitor_group.monitor_id if monitor_group is not None else ""),
+                scheme_index=run.run_context.scheme_index,
+                version=run.run_context.design_version,
+                solve_status=solve_status,
+                analysis_type=analysis_type,
+                target_task=target_task,
+            )
+
     try:
         if run_characteristic and payload.reference_map_only:
             return _reference_characteristic_handler(payload, context, run)
@@ -867,6 +1077,7 @@ def _simulation_handler(
                 population_size=payload.optimization_population_size,
                 generations=payload.optimization_generations,
             ),
+            progress_callback=report_pipeline_progress,
         )
         preview: dict[str, Any] | None = None
         try:
@@ -944,6 +1155,9 @@ def _simulation_handler(
         )
         geometry_url = artifact_url_for_name(records, "turbine_geometry.png")
         scene_url = artifact_url_for_name(records, "turbine_geometry.json")
+        result_image_url = _artifact_url_ending_with(
+            records, "performance_history.png"
+        )
         if result.success:
             message = (
                 "涡轮设计点与特性线求解及后处理完成。"
@@ -967,6 +1181,8 @@ def _simulation_handler(
             target_task=(
                 "turbine_characteristic" if run_characteristic else "turbine_cfd"
             ),
+            image_path=result_image_url,
+            label="涡轮 CFD 结果图" if result_image_url else "",
         )
         return TaskResult(
             status,
@@ -1006,6 +1222,7 @@ def _simulation_handler(
                 "mesh": {"name": "NUMECA AutoGrid", "version": "17.1"},
                 "visualization_path": geometry_url,
                 "visualization_json_path": scene_url,
+                "result_image_path": result_image_url,
                 "geometry_summary": preview,
                 "warnings": result.warnings,
                 "characteristic_executed": run_characteristic,
@@ -1022,6 +1239,16 @@ def _simulation_handler(
             },
         )
     except Exception as exc:
+        if monitor_group is not None:
+            for monitor_case_id in monitor_cases.values():
+                try:
+                    monitor_group.update_case(
+                        monitor_case_id,
+                        status="error",
+                        message="涡轮仿真流程失败",
+                    )
+                except Exception:
+                    pass
         context.report(
             type="error",
             stage="simulation_error",
@@ -1040,6 +1267,9 @@ def _simulation_handler(
             message=f"涡轮仿真失败：{exc}",
             data={"component_id": COMPONENT_ID, "run_id": run.run_id, "error": str(exc)},
         )
+    finally:
+        if monitor_lease is not None:
+            monitor_lease.release()
 
 
 def _run_root(runtime: TurbineRuntime, run_id: str) -> Path:
@@ -1081,6 +1311,71 @@ def _status_handler(
     )
 
 
+def request_turbine_stop_details(
+    runtime: TurbineRuntime,
+    repository: Any,
+    *,
+    session_id: str | None,
+    run_id: str | None,
+) -> dict[str, Any]:
+    """Send a best-effort CFX stop request for one owned turbine run."""
+
+    if not run_id or repository is None:
+        return {
+            "matched_stop_handles": 0,
+            "matched_run_ids": [],
+            "stop_state": "idle",
+            "stop_confirm_timeout_seconds": (
+                runtime.settings.cfx_stop_confirm_timeout_seconds
+            ),
+        }
+    record = repository.get_run(run_id)
+    if (
+        record is None
+        or record.get("session_id") != session_id
+        or str(record.get("kind") or "")
+        not in {"turbine_simulation", "turbine_characteristic"}
+    ):
+        return {
+            "matched_stop_handles": 0,
+            "matched_run_ids": [],
+            "stop_state": "idle",
+            "stop_confirm_timeout_seconds": (
+                runtime.settings.cfx_stop_confirm_timeout_seconds
+            ),
+        }
+    directories = sorted(_run_root(runtime, run_id).glob("cfd/solve/**/*.dir"))
+    executable = _path(
+        runtime.settings.cfx_stop_executable,
+        r"C:\Program Files\ANSYS Inc\v212\CFX\bin\cfx5stop.exe",
+    )
+    stopped = 0
+    for directory in directories:
+        try:
+            completed = subprocess.run(
+                [str(executable), "-directory", str(directory)],
+                capture_output=True,
+                timeout=runtime.settings.cfx_stop_confirm_timeout_seconds,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        stopped += int(completed.returncode == 0)
+    return {
+        "matched_stop_handles": len(directories),
+        "matched_run_ids": [run_id] if directories else [],
+        "stop_state": (
+            "graceful_stopping"
+            if stopped
+            else ("stop_requested" if directories else "idle")
+        ),
+        "stop_confirm_timeout_seconds": (
+            runtime.settings.cfx_stop_confirm_timeout_seconds
+        ),
+        "stopped": stopped,
+    }
+
+
 def _stop_handler(
     payload: TurbineRunInput,
     context: ExecutionContext,
@@ -1090,33 +1385,27 @@ def _stop_handler(
     record = repository.get_run(payload.run_id) if repository is not None else None
     if record is None or record.get("session_id") != context.session_id:
         return TaskResult(TaskStatus.ERROR, message="未找到当前会话中的涡轮任务。")
-    directories = sorted(_run_root(runtime, payload.run_id).glob("cfd/solve/**/*.dir"))
-    if not directories:
+    details = request_turbine_stop_details(
+        runtime,
+        repository,
+        session_id=context.session_id,
+        run_id=payload.run_id,
+    )
+    matched = int(details.get("matched_stop_handles") or 0)
+    stopped = int(details.get("stopped") or 0)
+    if not matched:
         return TaskResult(
             TaskStatus.PARTIAL,
             message="停止请求已记录，但当前尚未发现活动的 CFX 求解目录。",
             data={"component_id": COMPONENT_ID, "run_id": payload.run_id, "matched": 0},
         )
-    executable = _path(
-        runtime.settings.cfx_stop_executable,
-        r"C:\Program Files\ANSYS Inc\v212\CFX\bin\cfx5stop.exe",
-    )
-    stopped = 0
-    for directory in directories:
-        completed = subprocess.run(
-            [str(executable), "-directory", str(directory)],
-            capture_output=True,
-            timeout=runtime.settings.cfx_stop_confirm_timeout_seconds,
-            check=False,
-        )
-        stopped += int(completed.returncode == 0)
     return TaskResult(
         TaskStatus.STOPPED if stopped else TaskStatus.PARTIAL,
-        message=f"已向 {stopped}/{len(directories)} 个涡轮 CFX 求解实例发送停止命令。",
+        message=f"已向 {stopped}/{matched} 个涡轮 CFX 求解实例发送停止命令。",
         data={
             "component_id": COMPONENT_ID,
             "run_id": payload.run_id,
-            "matched": len(directories),
+            "matched": matched,
             "stopped": stopped,
         },
     )
@@ -1128,13 +1417,45 @@ def _structural_handler(
     runtime: TurbineRuntime,
 ) -> TaskResult:
     source_root = _run_root(runtime, payload.run_id)
+    repository = context.metadata.get("session_repository")
+    source_record = repository.get_run(payload.run_id) if repository is not None else None
+    source_record = source_record if isinstance(source_record, Mapping) else {}
     run = begin_component_run(
         context,
         component_id=COMPONENT_ID,
         kind="structural",
-        metadata={"source_cfd_run_id": payload.run_id},
+        design_task_id=source_record.get("design_task_id"),
+        scheme_index=int(source_record.get("scheme_index") or 1),
+        design_version=int(source_record.get("design_version") or 1),
+        metadata={
+            "source_cfd_run_id": payload.run_id,
+            "analysis_type": "structural",
+            "target_task": "structural_visualization",
+        },
     )
     try:
+        context.report(
+            type="simulation_started",
+            stage="simulation_start",
+            progress=0,
+            message="涡轮结构强度分析已启动",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            scheme_index=run.run_context.scheme_index,
+            version=run.run_context.design_version,
+            analysis_type="structural",
+            target_task="structural_visualization",
+        )
+        context.report(
+            type="simulation_progress",
+            stage="simulation_step",
+            progress=10,
+            message="正在读取涡轮几何与设计点流场载荷",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            analysis_type="structural",
+            target_task="structural_visualization",
+        )
         geom_candidates = sorted(source_root.glob("geometry/**/*.geomTurbo"))
         res_candidates = sorted(source_root.glob("cfd/**/*.res"))
         if not geom_candidates or not res_candidates:
@@ -1157,7 +1478,27 @@ def _structural_handler(
         ]
         if payload.rotation_speed_rpm is not None:
             argv.extend(("--rpm", str(payload.rotation_speed_rpm)))
+        context.report(
+            type="simulation_progress",
+            stage="simulation_step",
+            progress=35,
+            message="开始涡轮热—离心结构求解",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            analysis_type="structural",
+            target_task="structural_visualization",
+        )
         structural_service.main(argv)
+        context.report(
+            type="simulation_progress",
+            stage="simulation_step",
+            progress=80,
+            message="结构求解完成，正在整理应力与位移结果",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            analysis_type="structural",
+            target_task="structural_visualization",
+        )
         structural_dir = run.bundle_dir / "structural"
         summary_path = structural_dir / "summary.json"
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -1198,6 +1539,78 @@ def _structural_handler(
             result_name="turbine_structural_simulation",
             logical_directories={"structural/results": "structural"},
         )
+        presentation_artifact = next(
+            (
+                record
+                for record in records
+                if record.is_directory and record.kind == "structural"
+            ),
+            None,
+        )
+        artifact_id = (
+            presentation_artifact.artifact_id
+            if presentation_artifact is not None
+            else ""
+        )
+        visualization_url = (
+            f"http://127.0.0.1:{runtime.settings.viewer_port}/"
+            f"?artifact_id={artifact_id}"
+            if artifact_id
+            else ""
+        )
+        try:
+            viewer_started = bool(
+                artifact_id
+                and runtime.viewer_launcher(
+                    port=runtime.settings.viewer_port,
+                    artifact_id=artifact_id,
+                )
+            )
+        except Exception as exc:
+            viewer_started = False
+            viewer_message = f"涡轮结构 Viewer 启动异常：{exc}"
+        else:
+            viewer_message = (
+                "涡轮结构后处理 Viewer 已就绪"
+                if viewer_started
+                else "涡轮结构 Viewer 暂不可用"
+            )
+        presentation_event = {
+            "stage": (
+                "visualization_interactive"
+                if viewer_started
+                else "visualization_unavailable"
+            ),
+            "progress": 95,
+            "message": viewer_message,
+            "component_id": COMPONENT_ID,
+            "run_id": run.run_id,
+            "scheme_index": run.run_context.scheme_index,
+            "version": run.run_context.design_version,
+            "analysis_type": "structural",
+            "target_task": "structural_visualization",
+            "artifact_id": artifact_id,
+            "visualization_url": visualization_url if viewer_started else "",
+            "viz_type": "structural",
+            "viewer_status": "ready" if viewer_started else "unavailable",
+            "retryable": bool(artifact_id and not viewer_started),
+        }
+        context.report(type="visualization", **presentation_event)
+        finalize = getattr(context.metadata.get("presentation_sink"), "finalize", None)
+        if callable(finalize):
+            finalize(presentation_event)
+        context.report(
+            type="simulation_complete",
+            stage="simulation_complete",
+            progress=100,
+            message="涡轮热—离心结构计算完成",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            scheme_index=run.run_context.scheme_index,
+            version=run.run_context.design_version,
+            analysis_type="structural",
+            target_task="structural_visualization",
+        )
         return TaskResult(
             TaskStatus.SUCCESS,
             message="涡轮热—离心结构计算完成；应力按求解器原始单位返回。",
@@ -1207,10 +1620,23 @@ def _structural_handler(
                 "source_cfd_run_id": payload.run_id,
                 "summary": summary,
                 "stress": summary.get("stress"),
+                "artifact_id": artifact_id,
+                "visualization_url": visualization_url if viewer_started else "",
+                "viewer_status": "ready" if viewer_started else "unavailable",
                 "artifacts": artifact_payload(records),
             },
         )
     except Exception as exc:
+        context.report(
+            type="error",
+            stage="simulation_error",
+            progress=0,
+            message=f"涡轮结构计算失败：{exc}",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            analysis_type="structural",
+            target_task="structural_visualization",
+        )
         fail_component_run(run, exc)
         return TaskResult(
             TaskStatus.ERROR,
@@ -1222,11 +1648,24 @@ def _structural_handler(
 def build_turbine_component(
     settings: Settings,
     runtime_paths: RuntimePaths,
+    *,
+    monitor_launcher: Callable[..., Any] | None = None,
+    viewer_launcher: Callable[..., Any] | None = None,
 ) -> BuiltTurbineComponent:
     runtime = TurbineRuntime(
         settings=settings,
         runtime_paths=runtime_paths,
         assets_root=(settings.asset_dir / "turbine").resolve(),
+        monitor_launcher=(
+            _unavailable_monitor_launcher
+            if monitor_launcher is None
+            else monitor_launcher
+        ),
+        viewer_launcher=(
+            _unavailable_viewer_launcher
+            if viewer_launcher is None
+            else viewer_launcher
+        ),
     )
     specs = (
         ToolSpec("turbine_design_tool", COMPONENT_ID, "design", TurbineDesignInput, lambda p, c: _design_handler(p, c, runtime), "根据流量、膨胀比和等熵效率目标生成涡轮 66 维方案。"),

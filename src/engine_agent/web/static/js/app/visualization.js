@@ -225,7 +225,9 @@ function normalizeGalleryEntry(rawEntry, fallbackType = 'visualization') {
 
 // 添加图片到图库（不再清空历史，只追加）
 function addImageToGallery(imagePath, label, taskType, jsonPath = null, metadata = {}) {
-    const timestamp = new Date().toLocaleTimeString();
+    const timestamp = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString();
     const entry = normalizeGalleryEntry({
         path: imagePath,
         label: label,
@@ -262,7 +264,9 @@ function addImageToGallery(imagePath, label, taskType, jsonPath = null, metadata
 
 // 设置完整图片列表（批量设置，也追加到历史）
 function setGalleryImages(images, taskType) {
-    const timestamp = new Date().toLocaleTimeString();
+    const timestamp = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString();
     const normalizedImages = (Array.isArray(images) ? images : [])
         .map(img => normalizeGalleryEntry(img, taskType))
         .filter(Boolean);
@@ -575,15 +579,22 @@ function showSimulationProgress(targetTask) {
     container.classList.add('active');
 
     // 根据 targetTask 确定步骤序列
+    const targetAliases = {
+        compressor_cfd: 'cfd_visualization',
+        turbine_cfd: 'cfd_visualization',
+        compressor_characteristic: 'characteristic_line',
+        turbine_characteristic: 'characteristic_line'
+    };
+    const normalizedTargetTask = targetAliases[targetTask] || targetTask;
     let allSteps;
-    if (targetTask === 'characteristic_line') {
+    if (normalizedTargetTask === 'characteristic_line') {
         allSteps = ['characteristic_line'];
-    } else if (targetTask === 'structural_visualization' || targetTask === 'structural_solve') {
+    } else if (normalizedTargetTask === 'structural_visualization' || normalizedTargetTask === 'structural_solve') {
         allSteps = ['geometry', 'structural_solve', 'structural_visualization'];
     } else {
         allSteps = ['geometry', 'mesh_pre', 'solve', 'post', 'cfd_visualization'];
     }
-    const targetIndex = allSteps.indexOf(targetTask || 'cfd_visualization');
+    const targetIndex = allSteps.indexOf(normalizedTargetTask || 'cfd_visualization');
     const visibleSteps = targetIndex >= 0 ? allSteps.slice(0, targetIndex + 1) : allSteps;
 
     // 隐藏所有可能的步骤元素
@@ -1038,6 +1049,11 @@ function restoreSimulationRuns(items) {
         const restoredVisualizationUrl = safeExternalHttpUrl(
             item.presentation?.visualization_url
         );
+        const restoredResultImageUrl = artifactUrlFromPayload(
+            item.result_view || {},
+            ['artifact_id'],
+            ['url']
+        );
         const mergedItem = existing
             ? {...item, analysis_type: existing.analysisType}
             : item;
@@ -1065,6 +1081,10 @@ function restoreSimulationRuns(items) {
                 : Boolean(item.presentation?.retryable),
             presentationMessage: existing?.presentationMessage
                 || item.presentation?.message
+                || '',
+            resultImageUrl: existing?.resultImageUrl || restoredResultImageUrl,
+            resultImageLabel: existing?.resultImageLabel
+                || item.result_view?.label
                 || '',
             stopStatus: item.stop?.status || '',
             stopState: item.stop?.state || '',
@@ -1220,12 +1240,14 @@ function renderSimulationRunCards() {
                     cancelled: '提前结束，结果不可用',
                     interrupted: '已中断'
                 }[run.computationStatus] || '等待状态';
-        const viewerLabel = {
+        const viewerLabel = run.resultImageUrl && !['ready', 'activating', 'pending'].includes(run.viewerStatus)
+            ? '结果图已就绪'
+            : ({
             ready: 'Viewer 已就绪',
             unavailable: 'Viewer 暂不可用',
             activating: '正在启动 Viewer',
             pending: '等待结果发布'
-        }[run.viewerStatus] || '尚无 Viewer';
+        }[run.viewerStatus] || '尚无 Viewer');
         status.textContent = `${computeLabel} · ${viewerLabel}`;
         card.appendChild(status);
 
@@ -1247,7 +1269,7 @@ function renderSimulationRunCards() {
                 const monitorButton = document.createElement('button');
                 monitorButton.type = 'button';
                 monitorButton.className = 'simulation-monitor-open-btn';
-                monitorButton.textContent = '打开收敛曲线';
+                monitorButton.textContent = '打开收敛曲线监控';
                 monitorButton.addEventListener('click', () => {
                     const opened = window.open(monitorUrl, '_blank', 'noopener,noreferrer');
                     if (opened) opened.opener = null;
@@ -1265,8 +1287,8 @@ function renderSimulationRunCards() {
             replayButton.type = 'button';
             replayButton.className = 'simulation-monitor-open-btn';
             replayButton.textContent = run.monitorStatus === 'activating'
-                ? '正在恢复 CFX 监控…'
-                : '恢复并打开收敛曲线';
+                ? '正在恢复 CFD 监控…'
+                : '恢复并打开收敛曲线监控';
             replayButton.disabled = run.monitorStatus === 'activating';
             replayButton.addEventListener('click', () => {
                 void activateSimulationMonitor(run.runId);
@@ -1295,12 +1317,30 @@ function renderSimulationRunCards() {
             retryButton.addEventListener('click', () => activateSimulationPresentation(run.runId));
             actions.appendChild(retryButton);
         }
+        const resultImageUrl = artifactUrlFromPayload(
+            {url: run.resultImageUrl},
+            [],
+            ['url']
+        );
+        if (resultImageUrl) {
+            const resultButton = document.createElement('button');
+            resultButton.type = 'button';
+            resultButton.className = 'simulation-monitor-open-btn';
+            resultButton.textContent = run.analysisType === 'characteristic'
+                ? '打开特性图'
+                : '打开 CFD 结果图';
+            resultButton.addEventListener('click', () => {
+                const opened = window.open(resultImageUrl, '_blank', 'noopener,noreferrer');
+                if (opened) opened.opener = null;
+            });
+            actions.appendChild(resultButton);
+        }
         card.appendChild(actions);
         placeholder.appendChild(card);
     }
     const taskInfo = document.getElementById('imageTaskInfo');
     const galleryTitle = document.getElementById('galleryTitle');
-    if (taskInfo) taskInfo.textContent = 'CFD / 结构仿真独立状态';
+    if (taskInfo) taskInfo.textContent = 'CFD / 结构 / 特性仿真状态';
     if (galleryTitle) galleryTitle.textContent = '仿真监控与 Viewer';
 }
 

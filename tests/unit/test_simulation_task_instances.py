@@ -21,6 +21,68 @@ def test_explicit_cfd_task_is_not_overridden_by_negated_characteristic_words() -
     ) is True
 
 
+def test_b2b_postprocess_uses_saved_cfd_run_when_design_task_id_is_missing(
+    monkeypatch,
+) -> None:
+    state = _state()
+    state.update(
+        {
+            "user_input": "我想看压气机95%叶高温度云图",
+            "original_user_input": "我想看压气机95%叶高温度云图",
+            "task_mode": "single",
+            "task_queue": ["simulate"],
+            "task_contexts": {"simulate": "我想看压气机95%叶高温度云图"},
+            "task_subtypes": {"simulate": "postprocess"},
+            "selected_scheme_indices": [1],
+            "active_design_ref": {},
+            "component_state": {
+                "simulation_run_id": "r_1111111111111111",
+                "design_version": 2,
+            },
+        }
+    )
+    state["design_params"] = _design_payload("unused", 1)
+    state["design_params"].pop("task_id")
+    memory = _Memory()
+    memory.active_task_id = None
+    calls = []
+
+    monkeypatch.setattr(simulation, "get_memory", lambda: memory)
+    monkeypatch.setattr(
+        simulation,
+        "create_llm",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("已有结果后处理不得调用LLM")
+        ),
+    )
+
+    def render(_component, operation, **kwargs):
+        calls.append((operation, dict(kwargs)))
+        return {
+            "run_id": "r_2222222222222222",
+            "images": [
+                {
+                    "scheme_index": 1,
+                    "version": 2,
+                    "span": 0.95,
+                    "label_zh": "静温",
+                    "image_path": "/api/artifacts/a_2222222222222222",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(simulation, "invoke_component_operation", render)
+
+    result = simulation.simulation_expert_node(state)
+
+    assert result.get("waiting_for_user") is not True
+    assert "只运行CFX-Post" in result["final_result"]
+    assert calls[0][0] == "render_b2b_contour"
+    assert calls[0][1]["task_id"] is None
+    assert calls[0][1]["source_run_id"] == "r_1111111111111111"
+    assert calls[0][1]["spans"] == [0.95]
+
+
 def _design_payload(task_id: str, scheme_count: int) -> dict:
     return {
         "status": "success",

@@ -1,5 +1,6 @@
 """Stable coordinator/expert routing contract."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -1322,6 +1323,18 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
     assert characteristic_state["component_workspaces"]["turbine"][
         "characteristic_plot_path"
     ] == "/api/artifacts/a_turbine_characteristic"
+    characteristic_summary_payload = next(
+        payload
+        for _, tool, payload in calls
+        if tool == "overall_pipeline_summary_tool"
+    )
+    characteristic_report = _build_whole_engine_design_report(
+        OverallPipelineSummaryInput.model_validate(characteristic_summary_payload),
+        summary_run_id="r_0000000000000098",
+    )
+    assert "已完成压气机与涡轮 100% 转速特性计算" in characteristic_report
+    assert "数据来源：WP100" not in characteristic_report
+    assert "既有 CFD 特性数据" not in characteristic_report
 
     calls.clear()
     structural_result = component_expert.component_expert_node(
@@ -1937,6 +1950,45 @@ def test_deepseek_interpretation_is_appended_without_rewriting_fact_table(monkey
     assert answer.count("413.373") == 1
     assert "DeepSeek 分析与结论" in answer
     assert calls and fact_table in calls[0]
+
+
+def test_integrated_performance_query_compares_saved_target_without_rerun():
+    component_state = {
+        "run_id": "r_1234567890abcdef",
+        "last_run_id": "r_1234567890abcdef",
+        "latest_overall_result_type": "integrated",
+        "target": {
+            "altitude_m": 10000.0,
+            "mach": 0.8,
+            "fuel_type": "RP3",
+            "target_thrust_n": 425.0,
+            "compressor_inlet_actual_mass_flow_kg_s": 0.88,
+        },
+        "solver_policy": {
+            "conditional_optimization": {"relative_error_tolerance": 0.03}
+        },
+        "component_performance": {
+            "overall": {"Actual_Thrust": 424.312},
+            "overall_weak_coupling": {"Actual_Thrust": 412.367},
+            "compressor": {"MassOut": 0.88945},
+        },
+    }
+    result = component_expert._overall_existing_report(
+        "最终验证结果和我总体目标相比误差如何，有无进一步改进建议",
+        component_state,
+    )
+
+    answer = component_expert._summary_message("performance", "report", result)
+
+    assert result["target"] == component_state["target"]
+    assert result["solver_policy"] == component_state["solver_policy"]
+    assert "与本轮原始总体目标的误差" in answer
+    assert "| 总体热力设计点推力 | 425 N | 424.312 N |" in answer
+    assert "| 100%转速弱耦合推力 | 425 N | 412.367 N |" in answer
+    assert "| 压气机 CFD 流量 | 0.88 kg/s | 0.88945 kg/s |" in answer
+    assert "2.972%" in answer
+    assert "当前可比较的 3 项最终验证结果均满足 3% 误差要求" in answer
+    assert "没有重新运行" in answer
 
 
 def test_multi_scheme_compressor_design_reply_leads_with_all_22d_parameters():
@@ -2715,6 +2767,9 @@ def test_turbine_boundary_confirmation_accepts_modification_and_cancel(monkeypat
             "performance_by_scheme": {},
         }
     )
+    assert first["component_state"]["pending_simulation_confirmation"]["controls"][
+        "maximum_iterations"
+    ] == 30
     modified = component_expert.component_expert_node(
         {
             "component_id": "turbine",
@@ -2939,6 +2994,7 @@ def test_full_access_mode_runs_combustion_without_confirmation(monkeypatch):
 
 def test_turbine_simulation_contract_defaults_to_selected_design_without_optimization():
     from engine_agent.engineering.turbine.component import TurbineSimulationInput
+    from engine_agent.engineering.turbine.config import PipelineSettings
     from engine_agent.engineering.turbine.design.parameter_space import load_parameter_space
 
     space = load_parameter_space()
@@ -2947,8 +3003,11 @@ def test_turbine_simulation_contract_defaults_to_selected_design_without_optimiz
 
     assert payload.run_optimization is False
     assert payload.params_66d == params
-    assert payload.cores == 1
-    assert payload.maximum_iterations == 605
+    assert payload.cores == 40
+    assert payload.maximum_iterations == 30
+    pipeline_settings = PipelineSettings()
+    assert pipeline_settings.minimum_iterations == 30
+    assert pipeline_settings.maximum_iterations == 30
 
 
 def _combustion_candidate(index: int) -> dict[str, object]:
@@ -4538,8 +4597,9 @@ def test_compressor_solver_stage_summaries_report_convergence_and_result_scope()
     assert "求解结果可用性：可用" in cfd_summary
     assert "结构强度分析成功完成" in structural_summary
     assert "应力结果文件：已生成" in structural_summary
-    assert "最大等效应力：321.5 solver_raw" in structural_summary
-    assert "Sx max=123" in structural_summary
+    assert "| 应力分量 | 最大值 | 最小值 | 单位 |" in structural_summary
+    assert "| Sx | 123 | -45 | solver_raw |" in structural_summary
+    assert "| Seq | 321.5 | 2.1 | solver_raw |" in structural_summary
     assert "转速 61000 rpm / 6387.9 rad/s" in structural_summary
     assert "尚未评估安全裕度" in structural_summary
 
@@ -4609,5 +4669,47 @@ def test_turbine_design_and_evaluation_stage_summaries_keep_key_results():
     assert "等熵效率：86.5000%" in evaluation_summary
     assert "1200 个节点" in structural_summary
     assert "离心载荷、温度载荷" in structural_summary
-    assert "最大等效应力：321.5 solver_raw" in structural_summary
+    assert "| 等效应力 | 321.5 | 2.1 | solver_raw |" in structural_summary
     assert "尚未评估安全裕度" in structural_summary
+
+
+def test_completed_whole_engine_state_drops_redundant_large_stage_payloads():
+    oversized = "x" * (9 * 1024 * 1024)
+    result = {
+        "component_id": "performance",
+        "run_id": "r_00000000000000f1",
+        "pipeline_status": "success",
+        "component_runs": {"turbine": "r_00000000000000f2"},
+        "component_performance": {"turbine": {"efficiency": 0.87}},
+        "summary": {"redundant_full_result": oversized},
+        "whole_engine_pipeline": {
+            "pipeline_status": "success",
+            "stage_order": ["turbine.pipeline"],
+            "stages": {
+                "turbine.pipeline": {
+                    "component_id": "turbine",
+                    "tool": "turbine_simulation_tool",
+                    "status": "success",
+                    "result": {
+                        "run_id": "r_00000000000000f2",
+                        "redundant_full_result": oversized,
+                    },
+                }
+            },
+            "component_runs": {"turbine": "r_00000000000000f2"},
+            "component_performance": {"turbine": {"efficiency": 0.87}},
+        },
+    }
+
+    projected = component_expert._completed_integrated_result_projection(result)
+
+    assert "summary" not in projected
+    stage = projected["whole_engine_pipeline"]["stages"]["turbine.pipeline"]
+    assert stage == {
+        "component_id": "turbine",
+        "tool": "turbine_simulation_tool",
+        "status": "success",
+        "run_id": "r_00000000000000f2",
+    }
+    assert projected["component_performance"]["turbine"]["efficiency"] == 0.87
+    assert len(json.dumps(projected).encode("utf-8")) < 1024 * 1024

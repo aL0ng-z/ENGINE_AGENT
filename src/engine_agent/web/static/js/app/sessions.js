@@ -153,7 +153,9 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
     if (!SESSION_ID_PATTERN.test(savedSessionId || '')) return false;
     const restoreRequest = ++sessionRestoreRequest;
 
-    const exists = await persistedSessionExists(savedSessionId);
+    const exists = options.skipExistenceCheck === true
+        ? true
+        : await persistedSessionExists(savedSessionId);
     if (restoreRequest !== sessionRestoreRequest) return false;
     if (!exists) {
         console.log('[Session] No persisted session to restore:', savedSessionId);

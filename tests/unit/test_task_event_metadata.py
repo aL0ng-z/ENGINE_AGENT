@@ -10,6 +10,7 @@ from engine_agent.agents.shared.callbacks import (
     bind_task_result_callback,
 )
 from engine_agent.agents.compressor.planning import _handle_next_task
+from engine_agent.agents.compressor.visualization import _report_visualization_progress
 from engine_agent.agents.state import bind_agent_status_callback, push_agent_status
 from engine_agent.web.services.progress import ProgressBroker
 
@@ -108,6 +109,21 @@ def test_compressor_multitask_result_routes_and_updates_shared_workspace() -> No
     assert update["component_id"] == "compressor"
     assert update["design_params"]["designs"][0]["params_22d"] == [0.5] * 22
     assert "compressor" in result["component_workspaces"]
+
+
+def test_compressor_visualization_fallback_routes_images_to_compressor_workspace() -> None:
+    events = []
+
+    with bind_task_result_callback(events.append):
+        _report_visualization_progress(
+            "visualization_image",
+            50,
+            "二维叶型截面与子午面已生成",
+            image_path="/api/artifacts/a_1111111111111111",
+        )
+
+    assert events[0]["stage"] == "visualization_image"
+    assert events[0]["component_id"] == "compressor"
 
 
 def test_agent_status_preserves_instance_ids_and_exposes_task_subtypes() -> None:

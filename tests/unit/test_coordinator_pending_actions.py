@@ -338,6 +338,30 @@ def test_pending_cfd_iteration_edit_is_idempotent_at_default_ten(monkeypatch) ->
     assert "最大迭代轮数：10" not in result["user_question"]
 
 
+def test_span_contour_request_supersedes_stale_cfd_confirmation(monkeypatch) -> None:
+    state = _state("我想看压气机95%叶高温度云图")
+    state["pending_action"] = _pending_cfd_action()
+    plan = {
+        "mode": "single",
+        "tasks": ["simulate"],
+        "task_contexts": {"simulate": state["user_input"]},
+        "task_subtypes": {"simulate": "postprocess"},
+        "task_conditions": {},
+        "task_parameters": {},
+        "has_conditional_logic": False,
+        "thinking": "读取已有CFD结果",
+    }
+    _install_initial_plan(monkeypatch, plan)
+
+    result = coordinator.coordinator_node(state)
+
+    assert result["pending_action"] is None
+    assert result.get("waiting_for_user") is not True
+    assert result["task_subtypes"] == {"simulate": "postprocess"}
+    assert result["target_agent"] == AgentNames.SIMULATION_EXPERT
+    assert result["_task_dispatches"][0]["subtype"] == "postprocess"
+
+
 @pytest.mark.parametrize("reply", ["仿真轮数设为0", "使用257核"])
 def test_pending_cfd_solver_edit_rejects_out_of_range_without_dispatch(
     monkeypatch,

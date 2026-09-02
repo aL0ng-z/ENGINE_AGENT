@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 
@@ -48,6 +49,10 @@ def test_bootstrap_registers_all_implemented_components(tmp_path):
         TOOL_NAMES
     )
     assert container.component_runtime("compressor").settings is container.settings
+    assert (
+        container.component_runtime("turbine").viewer_launcher
+        is container.component_runtime("compressor").viewer_launcher
+    )
     assert container.runtime_paths.data_dir == container.settings.data_dir
     assert container.session_registry.store is container.session_repository
     assert container.session_repository.database_path == container.runtime_paths.state_db
@@ -300,6 +305,144 @@ def test_turbine_structure_resolves_named_published_simulation_bundle(tmp_path):
     runtime = SimpleNamespace(runtime_paths=paths)
 
     assert _run_root(runtime, run_id) == published
+
+
+def test_compressor_b2b_operation_falls_back_to_latest_saved_cfd_run(
+    tmp_path,
+    monkeypatch,
+):
+    from engine_agent.engineering import turbomachinery_postprocess as postprocess
+
+    container = _container(tmp_path, "compressor-b2b-fallback")
+    session_id = "compressor-b2b-fallback"
+    turn_id = "turn-compressor-b2b-fallback"
+    container.session_registry.save(session_id)
+    container.session_repository.begin_turn(session_id, turn_id, status="running")
+    source = container.run_manager.start(
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id="exec-compressor-cfd-source",
+        design_task_id="task_20260902_130000_compressor_source",
+        scheme_index=1,
+        design_version=2,
+        kind="cfd",
+        metadata={"component_id": "compressor", "analysis_type": "cfd"},
+    )
+    result_file = source.result_path(container.runtime_paths, "centrifugal_scheme1_v2.res")
+    result_file.parent.mkdir(parents=True, exist_ok=True)
+    result_file.write_bytes(b"cfx-result")
+    container.run_manager.register_existing(
+        result_file,
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id="exec-compressor-cfd-source",
+        run_context=source,
+        role="result",
+        kind="cfd_file",
+        retention="successful_result",
+        status="ready",
+    )
+    container.run_manager.transition(source.run_id, "succeeded", stage="terminal")
+
+    def fake_render(*, output_dir, result_file, request, **_kwargs):
+        output_root = Path(output_dir)
+        output_root.mkdir(parents=True, exist_ok=True)
+        image = output_root / "compressor_static_temperature_95span.png"
+        manifest = output_root / "b2b_manifest.json"
+        image.write_bytes(b"png")
+        manifest.write_text("{}", encoding="utf-8")
+        return SimpleNamespace(
+            source_result_name=Path(result_file).name,
+            elapsed_seconds=0.1,
+            images=(
+                SimpleNamespace(
+                    path=image,
+                    span=request.spans[0],
+                    label_zh="静温",
+                ),
+            ),
+            manifest_path=manifest,
+        )
+
+    monkeypatch.setattr(postprocess, "render_b2b_contours", fake_render)
+    monkeypatch.setattr(
+        postprocess,
+        "public_image_payloads",
+        lambda images: [
+            {
+                "variable_key": "static_temperature",
+                "label_zh": image.label_zh,
+                "span": image.span,
+            }
+            for image in images
+        ],
+    )
+    context = container.execution_context(
+        session_id=session_id,
+        turn_id=turn_id,
+        task_id="exec-compressor-b2b-query",
+    )
+
+    result = container.invoke_component_operation(
+        "compressor",
+        "render_b2b_contour",
+        context=context,
+        task_id=None,
+        scheme_index=1,
+        version=1,
+        variable_keys=["static_temperature"],
+        spans=[0.95],
+        source_text="我想看压气机95%叶高温度云图",
+        source_run_id=source.run_id,
+    )
+
+    assert result["source_run_id"] == source.run_id
+    assert result["solver_started"] is False
+    assert result["scheme_index"] == 1
+    assert result["version"] == 2
+    assert result["images"][0]["image_path"].startswith("/api/artifacts/")
+
+
+def test_turbine_reference_characteristic_creates_live_simulation_card_event(tmp_path):
+    class Sink:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, event):
+            self.events.append(dict(event))
+
+    container = _container(tmp_path, "turbine-characteristic-events")
+    session_id = "turbine-characteristic-events"
+    turn_id = "turn-turbine-characteristic-events"
+    container.session_registry.save(session_id)
+    container.session_repository.begin_turn(session_id, turn_id, status="running")
+    sink = Sink()
+    context = container.execution_context(
+        session_id=session_id,
+        turn_id=turn_id,
+        task_id="exec-turbine-characteristic-events",
+        progress_sink=sink,
+    )
+
+    result = container.invoke_registered_tool(
+        "turbine",
+        "turbine_characteristic_line_tool",
+        {"reference_map_only": True},
+        context=context,
+    )
+
+    stages = [event.get("stage") for event in sink.events]
+    assert result.status.value == "success"
+    assert "simulation_start" in stages
+    assert "characteristic_progress" in stages
+    assert "simulation_complete" in stages
+    assert stages.index("simulation_start") < stages.index("characteristic_progress")
+    completed = next(
+        event for event in sink.events if event.get("stage") == "simulation_complete"
+    )
+    assert completed["component_id"] == "turbine"
+    assert completed["analysis_type"] == "characteristic"
+    assert completed["image_path"].startswith("/api/artifacts/")
 
 
 def test_fluent_transcript_is_relocated_out_of_checkout_root(tmp_path):

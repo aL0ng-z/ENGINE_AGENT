@@ -130,7 +130,7 @@ def test_sidebar_config_is_collapsed_while_agent_hierarchy_and_logs_remain_visib
     assert icon_asset.stat().st_size > 100_000
     for description in (
         "航空发动机总体生成式设计、性能计算及协同优化",
-        "离心压气机生成式设计、建模、仿真及优化",
+        "压气机生成式设计、建模、仿真及优化",
         "燃烧室生成式设计、建模、仿真及优化",
         "涡轮生成式设计、建模、仿真及优化",
     ):
@@ -288,9 +288,7 @@ def test_session_restore_checks_persistence_before_posting_restore():
     ).read_text(encoding="utf-8")
 
     list_request = sessions_script.index("fetch('/api/sessions?include_archived=true')")
-    existence_lookup = sessions_script.index(
-        "const exists = await persistedSessionExists(savedSessionId)"
-    )
+    existence_lookup = sessions_script.index("await persistedSessionExists(savedSessionId)")
     existence_guard = sessions_script.index("if (!exists)")
     restore_request = sessions_script.index("/restore${componentQuery}`")
     assert list_request < existence_lookup < existence_guard < restore_request
@@ -500,7 +498,7 @@ def test_geometry_and_simulation_workspace_results_remain_reachable():
 
     assert "generationHasVisualizationImages" in progress
     assert "visualizationGenerationsWithImages.has(" in progress
-    assert "const simulationTaskImage = ['simulate', 'structural'].includes(data.task);" in progress
+    assert "const simulationTaskImage = ['simulate', 'structural'].includes(data.task)" in progress
     assert "if (taskImageUrl && !simulationTaskImage)" in progress
     simulation_start = progress.split("data.stage === 'simulation_start'", 1)[1].split(
         "data.stage === 'simulation_step'", 1
@@ -569,8 +567,9 @@ def test_result_gallery_filter_is_persistent_visible_and_count_aware():
     assert "renderDefaultGalleryPlaceholder();" in visualization
     assert "activeHistoryFilter = readPersistedHistoryFilter()" in visualization
     assert "persistHistoryFilter();" in visualization
-    assert "image.type === 'flowfield_interactive' || image.type === 'simulation'" in visualization
-    assert "image.type === 'simulation' ? 'flowfield_interactive'" in visualization
+    assert "image.type === 'flowfield_interactive'" in visualization
+    assert "|| image.type === 'simulation'" in visualization
+    assert "['simulation', 'characteristic'].includes(image.type)" in visualization
     assert "allHistoryImages.length > 1 ? 'inline-block' : 'none'" not in visualization
 
 

@@ -249,8 +249,8 @@ def test_restored_gallery_keeps_one_representative_per_characteristic_run():
         _image_record(
             "a_1000000000000001",
             run_id="r_char_1",
-            name="characteristic_line_1.png",
-            relative_path="runs/r_char_1/result/characteristic_line_1.png",
+            name="wp100_compressor_speed_100.png",
+            relative_path="runs/r_char_1/result/wp100_compressor_speed_100.png",
         ),
         _image_record(
             "a_1000000000000002",
@@ -295,6 +295,11 @@ def test_restored_gallery_keeps_one_representative_per_characteristic_run():
         "characteristic",
         "characteristic",
     ]
+    assert [item["label"] for item in gallery[1:]] == [
+        "100% 转速特性图",
+        "100% 转速特性图",
+    ]
+    assert all("wp100" not in item["label"].casefold() for item in gallery)
 
 
 def test_restored_gallery_pairs_turbine_preview_with_scene_json():

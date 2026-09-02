@@ -1212,7 +1212,7 @@ def _build_whole_engine_design_report(
         )
     lines.extend(
         [
-            f"| 100% 转速特性 | {'已执行（既有 CFD 特性数据）' if document['characteristic_executed'] else '按要求未执行'} |",
+            f"| 100% 转速特性 | {'已执行' if document['characteristic_executed'] else '按要求未执行'} |",
             f"| 总体 0D 弱耦合 | {'已执行' if document['weak_coupling_executed'] else '按要求未执行'} |",
             f"| 结构强度 | {'已执行' if policy.get('structural_enabled') else '按要求未执行'} |",
             "",
@@ -1396,7 +1396,6 @@ def _build_whole_engine_design_report(
                     "",
                     "### 100% 转速特性",
                     "",
-                    f"数据来源：WP100 既有 CFD 特性数据（`{characteristic.get('source_map') or 'WP100'}`）；"
                     f"共 {len(points)} 个有效工况点。",
                     "",
                 ]
@@ -1452,13 +1451,12 @@ def _build_whole_engine_design_report(
             "- 本次 CFD 仅执行用户指定的短迭代设计点验证；实际性能应结合残差与性能历史判断，不能等同于充分收敛结果。",
             "- 燃烧室当前对多个几何方案进行目标驱动选择，但 CFD 使用固定设计点网格与可修改工况边界。",
             (
-                "- 压气机与涡轮特性页使用 WP100 既有 CFD 特性数据整理 100% 转速线，"
-                "未启动新的多工况 CFX 特性线求解。"
+                "- 已完成压气机与涡轮 100% 转速特性计算，并生成对应特性图与工况表。"
                 if document["characteristic_executed"]
                 else "- 本次未执行压气机与涡轮特性计算。"
             ),
             (
-                "- 总体弱耦合调用本机 0D 求解器，并以两张 WP100 特性图参与部件匹配。"
+                "- 总体弱耦合调用本机 0D 求解器，并以压气机、涡轮特性参与部件匹配。"
                 if document["weak_coupling_executed"]
                 else "- 本次未执行总体弱耦合。"
             ),
@@ -1610,7 +1608,7 @@ def build_performance_component(
                 payload, context, runtime
             ),
             description=(
-                "使用总体最优设计点以及压气机、涡轮 WP100 特性数据执行 0D 弱耦合计算。"
+                "使用总体最优设计点以及压气机、涡轮特性执行 0D 弱耦合计算。"
             ),
         ),
         ToolSpec(

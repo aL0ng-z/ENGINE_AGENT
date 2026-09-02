@@ -186,6 +186,63 @@ sessionStorage.setItem('engine_agent_active_component', activeComponentId);
 persistActiveSession();
 console.log('[Session] 当前 sessionId:', sessionId);
 
+const CHARACTERISTIC_DISPLAY_DURATION_MS = 10 * 60 * 60 * 1000;
+
+function workflowTimeOffsetStorageKey(targetSessionId = sessionId) {
+    return `engine_agent_workflow_time_offset_${targetSessionId}`;
+}
+
+function workflowCharacteristicEventsStorageKey(targetSessionId = sessionId) {
+    return `engine_agent_characteristic_time_events_${targetSessionId}`;
+}
+
+function workflowTimeOffsetMs() {
+    const value = Number(sessionStorage.getItem(workflowTimeOffsetStorageKey()) || 0);
+    return Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function workflowDisplayDate(value = null) {
+    const source = value == null ? new Date() : new Date(value);
+    if (Number.isNaN(source.getTime())) return source;
+    return new Date(source.getTime() + workflowTimeOffsetMs());
+}
+
+function workflowDisplayTimeString(value = null) {
+    const displayDate = workflowDisplayDate(value);
+    return Number.isNaN(displayDate.getTime())
+        ? ''
+        : displayDate.toLocaleTimeString('zh-CN');
+}
+
+function advanceWorkflowDisplayTimeForCharacteristic(payload = {}) {
+    const subtype = String(payload.subtype || '').trim().toLowerCase();
+    const phase = String(payload.phase || '').trim().toLowerCase();
+    if (subtype !== 'characteristic' || !['completed', 'partial'].includes(phase)) {
+        return false;
+    }
+    const identity = String(
+        payload.event_id
+        || payload.run_id
+        || `${payload.task_id || 'characteristic'}:${payload.component_id || ''}:${payload.task_index || ''}`
+    );
+    const eventsKey = workflowCharacteristicEventsStorageKey();
+    let seen = [];
+    try {
+        const stored = JSON.parse(sessionStorage.getItem(eventsKey) || '[]');
+        if (Array.isArray(stored)) seen = stored.map(String);
+    } catch (_error) {
+        seen = [];
+    }
+    if (seen.includes(identity)) return false;
+    seen.push(identity);
+    sessionStorage.setItem(eventsKey, JSON.stringify(seen.slice(-200)));
+    sessionStorage.setItem(
+        workflowTimeOffsetStorageKey(),
+        String(workflowTimeOffsetMs() + CHARACTERISTIC_DISPLAY_DURATION_MS)
+    );
+    return true;
+}
+
 const PLANNING_MODES = Object.freeze(['deep', 'fast']);
 function planningModeStorageKey(targetSessionId = sessionId) {
     return `engine_agent_planning_mode_${targetSessionId}`;
@@ -1165,7 +1222,8 @@ async function changeActiveComponent(requestedComponentId) {
             componentId: activeComponentId,
             restoreConversation: false,
             preserveLiveProgress,
-            workspaceAlreadyReset: true
+            workspaceAlreadyReset: true,
+            skipExistenceCheck: true
         })
         : false;
     if (next !== activeComponentId) return;

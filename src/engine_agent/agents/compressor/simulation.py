@@ -1440,7 +1440,12 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
         if not isinstance(selected_optimization_output, dict):
             selected_optimization_output = {}
 
-        if not design_params or not task_id:
+        is_postprocess_request = (
+            current_subtype == "postprocess"
+            or is_b2b_postprocess_request(input_for_extraction or "")
+        )
+
+        if not design_params or (not task_id and not is_postprocess_request):
             # 没有设计方案，提示用户
             question = f"""⚠️ **{current_task_label}需要叶片设计方案**
 
@@ -1479,9 +1484,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
 
         # 指定叶高二维云图是“读取已有结果”的独立后处理动作。该分支必须
         # 位于状态检查和 LLM 仿真规划之前，防止误触发几何、网格或求解器。
-        if current_subtype == "postprocess" or is_b2b_postprocess_request(
-            input_for_extraction or ""
-        ):
+        if is_postprocess_request:
             try:
                 b2b_request = parse_b2b_request(input_for_extraction or "")
             except (UnsupportedB2BVariableError, ValueError) as exc:
@@ -1508,8 +1511,10 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
             results: list[dict[str, Any]] = []
             failures: list[str] = []
             for scheme_index in requested_schemes:
-                version = explicit_version or memory.get_current_scheme_version(
-                    task_id, scheme_index
+                version = explicit_version or (
+                    memory.get_current_scheme_version(task_id, scheme_index)
+                    if task_id
+                    else (state.get("component_state") or {}).get("design_version")
                 )
                 version = max(1, int(version or 1))
                 try:
@@ -1522,6 +1527,14 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                         variable_keys=[item.key for item in b2b_request.variables],
                         spans=list(b2b_request.spans),
                         source_text=input_for_extraction or "",
+                        source_run_id=(
+                            (state.get("component_state") or {}).get(
+                                "cfd_simulation_run_id"
+                            )
+                            or (state.get("component_state") or {}).get(
+                                "simulation_run_id"
+                            )
+                        ),
                     )
                 except Exception as exc:
                     failures.append(f"方案{scheme_index} v{version}：{exc}")

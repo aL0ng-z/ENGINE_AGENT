@@ -142,6 +142,49 @@ def _is_presentation_artifact(
     return analysis_type == "structural" and kind.endswith("_structural_results")
 
 
+def _result_view_projection(
+    artifacts: list[Mapping[str, Any]],
+    analysis_type: str,
+) -> dict[str, str]:
+    """Expose one safe static result image when no directory Viewer exists."""
+
+    if analysis_type == "structural":
+        return {}
+    ranked: list[tuple[int, Mapping[str, Any]]] = []
+    for artifact in artifacts:
+        if artifact.get("is_directory") or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES:
+            continue
+        name = str(
+            artifact.get("name") or artifact.get("relative_path") or ""
+        ).casefold()
+        kind = str(artifact.get("kind") or "").casefold()
+        if not name.endswith(".png"):
+            continue
+        if analysis_type == "characteristic":
+            if "characteristic" not in name and "characteristic" not in kind:
+                continue
+            priority = 20 if "100" in name else 10
+        else:
+            if "performance_history" in name:
+                priority = 20
+            elif "convergence" in name or "residual" in name:
+                priority = 10
+            else:
+                continue
+        ranked.append((priority, artifact))
+    if not ranked:
+        return {}
+    artifact = max(ranked, key=lambda item: item[0])[1]
+    artifact_id = str(artifact.get("artifact_id") or "")
+    if not artifact_id:
+        return {}
+    return {
+        "artifact_id": artifact_id,
+        "url": f"/api/artifacts/{artifact_id}",
+        "label": "特性图" if analysis_type == "characteristic" else "CFD 结果图",
+    }
+
+
 def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, Any]]:
     """Project persisted run/events/artifacts into refresh-safe UI cards."""
 
@@ -221,6 +264,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
             run_id=run_id,
             analysis_type=analysis_type,
         )
+        result_view = _result_view_projection(artifacts, analysis_type)
         projected.append(
             {
                 "run_id": run_id,
@@ -230,6 +274,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
                 "scheme_index": int(run.get("scheme_index") or 1),
                 "version": int(run.get("design_version") or 1),
                 "performance": performance,
+                "result_view": result_view,
                 "target_task": str(
                     presentation_detail.get("target_task")
                     or monitor_detail.get("target_task")

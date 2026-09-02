@@ -24,9 +24,13 @@ from engine_agent.platform.run_manager import RunManager
 from engine_agent.tooling import ExecutionContext, TaskStatus
 
 
-def _mesh() -> dict:
+def _mesh(*, z_max: float = 1.0) -> dict:
     return {
-        "vertices": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 1.0]],
+        "vertices": [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, z_max],
+        ],
         "indices": [[0, 1, 2]],
     }
 
@@ -47,15 +51,19 @@ def _write_sources(root) -> dict[str, object]:
         ("compressor.json", "centrifugal-assembly-v1"),
         ("turbine.json", "turbine-assembly-v1"),
     ):
+        is_turbine = filename == "turbine.json"
         (data_root / filename).write_text(
             json.dumps(
                 {
                     "schema_version": schema,
-                    "bounds": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]},
+                    "bounds": {
+                        "min": [0.0, 0.0, 0.0],
+                        "max": [1.0, 1.0, 40.0 if is_turbine else 1.0],
+                    },
                     "components": [
                         {
                             "id": "row",
-                            "mesh": _mesh(),
+                            "mesh": _mesh(z_max=40.0 if is_turbine else 1.0),
                             "periodicity": 1,
                             "instances": [_rotation_identity()],
                         }
@@ -72,7 +80,14 @@ def _write_sources(root) -> dict[str, object]:
                     "minimum": [2.0, -1.0, -1.0],
                     "maximum": [3.0, 1.0, 1.0],
                 },
-                "mesh": _mesh(),
+                "mesh": {
+                    "vertices": [
+                        [2.0, -1.0, -1.0],
+                        [3.0, -1.0, -1.0],
+                        [2.0, 1.0, 1.0],
+                    ],
+                    "indices": [[0, 1, 2]],
+                },
             }
         ),
         encoding="utf-8",
@@ -87,6 +102,10 @@ def _write_sources(root) -> dict[str, object]:
 def test_whole_engine_scene_embeds_three_validated_component_scenes(tmp_path):
     source_root = tmp_path / "preview"
     source_paths = _write_sources(source_root)
+    original_sources = {
+        component: path.read_bytes()
+        for component, path in source_paths.items()
+    }
     output = tmp_path / "result" / "whole_engine_assembly.json"
 
     scene = build_whole_engine_scene_from_files(
@@ -104,6 +123,25 @@ def test_whole_engine_scene_embeds_three_validated_component_scenes(tmp_path):
     ]
     assert scene["components"][1]["coordinate_mapping"] == [1, 2, 0]
     assert scene["components"][1]["sector_instances"] == 5
+    assert scene["assembly_adjustments"]["combustion"] == {
+        "mode": "assembly-display-only",
+        "translation_mm": [0.0, 0.0, 25.0],
+        "source_axial_range_mm": [2.0, 3.0],
+        "assembly_axial_range_mm": [27.0, 28.0],
+    }
+    assert scene["assembly_adjustments"]["turbine"] == {
+        "mode": "assembly-display-only",
+        "inlet_trim_mm": 20.0,
+        "source_axial_range_mm": [0.0, 40.0],
+        "assembly_axial_range_mm": [20.0, 40.0],
+    }
+    turbine_source = scene["components"][2]["assembly_data"]
+    assert turbine_source["bounds"]["min"][2] == pytest.approx(20.0)
+    assert min(
+        vertex[2]
+        for component in turbine_source["components"]
+        for vertex in component["mesh"]["vertices"]
+    ) == pytest.approx(20.0)
     assert scene["default_view"]["layout"] == "four-panel-interactive-v1"
     assert scene["default_view"]["panels"] == [
         "compressor",
@@ -112,8 +150,12 @@ def test_whole_engine_scene_embeds_three_validated_component_scenes(tmp_path):
         "assembly",
     ]
     assert scene["bounds"]["min"] == pytest.approx([-2**0.5, -2**0.5, 0.0])
-    assert scene["bounds"]["max"] == pytest.approx([2**0.5, 2**0.5, 3.0])
+    assert scene["bounds"]["max"] == pytest.approx([2**0.5, 2**0.5, 40.0])
     assert json.loads(output.read_text(encoding="utf-8")) == scene
+    assert {
+        component: path.read_bytes()
+        for component, path in source_paths.items()
+    } == original_sources
 
 
 def test_whole_engine_scene_rejects_a_broken_source_mesh(tmp_path):

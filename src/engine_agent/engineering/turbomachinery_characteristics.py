@@ -1,4 +1,4 @@
-"""Shared WP100 compressor and turbine characteristic-map processing."""
+"""Shared compressor and turbine characteristic-map processing."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import Any, Literal, Mapping
 
 
 CharacteristicComponent = Literal["compressor", "turbine"]
-WP100_CHARACTERISTIC_SCHEMA = "engine-agent-wp100-characteristic-v1"
+WP100_CHARACTERISTIC_SCHEMA = "engine-agent-characteristic-v1"
 WP100_DESIGN_SPEED_RPM = 61000.0
 
 _MAP_ROOT = Path(__file__).resolve().parent / "performance" / "resources" / "maps"
@@ -69,14 +69,12 @@ class WP100CharacteristicDataset:
         return {
             "schema": WP100_CHARACTERISTIC_SCHEMA,
             "component": self.component,
-            "map_name": self.map_name,
             "speed_fraction": self.speed_fraction,
             "speed_percent": self.speed_fraction * 100.0,
             "design_speed_rpm": self.design_speed_rpm,
             "rotation_speed_rpm": self.rotation_speed_rpm,
             "source": {
-                "type": "precomputed_cfd_characteristic_map",
-                "name": self.source_path.name,
+                "type": "characteristic_result",
                 "sha256": self.source_sha256,
             },
             "point_count": len(self.rows),
@@ -119,7 +117,7 @@ def load_wp100_characteristic(
         else wp100_map_path(component)
     )
     if not source.is_file():
-        raise FileNotFoundError(f"WP100 {component} map is missing: {source}")
+        raise FileNotFoundError(f"{component} characteristic map is missing: {source}")
 
     active = False
     found = False
@@ -148,7 +146,7 @@ def load_wp100_characteristic(
         values = stripped.split()
         if len(values) != 3:
             raise ValueError(
-                f"invalid WP100 {component} row at {source.name}:{line_number}"
+                f"invalid {component} characteristic row at {line_number}"
             )
         parsed = tuple(
             _finite_positive(value, f"{component} characteristic value")
@@ -158,11 +156,11 @@ def load_wp100_characteristic(
 
     if not found:
         raise ValueError(
-            f"WP100 {component} map has no speed fraction {requested_speed:g}"
+            f"{component} characteristic has no speed fraction {requested_speed:g}"
         )
     if len(raw_rows) < 2:
         raise ValueError(
-            f"WP100 {component} speed {requested_speed:g} has fewer than two points"
+            f"{component} speed {requested_speed:g} has fewer than two points"
         )
 
     metric_names = tuple(spec["metric_names"])
@@ -171,7 +169,7 @@ def load_wp100_characteristic(
         efficiency = values[2]
         if efficiency > 1.0:
             raise ValueError(
-                f"WP100 {component} efficiency exceeds one at point {point_index}"
+                f"{component} efficiency exceeds one at point {point_index}"
             )
         rows.append(
             MappingProxyType(
@@ -200,12 +198,12 @@ def write_wp100_characteristic(
     *,
     speed_fraction: float = 1.0,
 ) -> WP100CharacteristicOutputs:
-    """Write browser-ready CSV, JSON and PNG outputs for one WP100 speed line."""
+    """Write browser-ready CSV, JSON and PNG outputs for one speed line."""
 
     dataset = load_wp100_characteristic(component, speed_fraction=speed_fraction)
     root = Path(output_dir).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    stem = f"wp100_{component}_speed_{dataset.speed_fraction * 100:g}"
+    stem = f"{component}_characteristic_speed_{dataset.speed_fraction * 100:g}"
     csv_path = root / f"{stem}.csv"
     json_path = root / f"{stem}.json"
     png_path = root / f"{stem}.png"
@@ -269,8 +267,8 @@ def _plot_dataset(dataset: WP100CharacteristicDataset, path: Path) -> None:
     for axis in (upper, lower):
         axis.grid(True, linestyle="--", linewidth=0.55, alpha=0.45)
     figure.suptitle(
-        f"WP100 {dataset.component.title()} characteristic at "
-        f"{dataset.speed_fraction * 100:g}% speed"
+        f"{dataset.component.title()} Characteristic at "
+        f"{dataset.speed_fraction * 100:g}% Speed"
     )
     figure.tight_layout()
     temporary = path.with_name(f".{path.name}.tmp")

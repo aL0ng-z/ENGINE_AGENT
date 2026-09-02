@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,6 +71,12 @@ def test_wp100_characteristics_publish_exact_100_percent_speed_line(
     assert outputs.json_path.is_file()
     assert outputs.png_path.is_file()
     assert outputs.png_path.stat().st_size > 0
+    assert outputs.csv_path.name == f"{component}_characteristic_speed_100.csv"
+    assert outputs.json_path.name == f"{component}_characteristic_speed_100.json"
+    assert outputs.png_path.name == f"{component}_characteristic_speed_100.png"
+    assert "wp100" not in outputs.png_path.name.casefold()
+    public_metadata = json.loads(outputs.json_path.read_text(encoding="utf-8"))
+    assert "wp100" not in json.dumps(public_metadata, ensure_ascii=False).casefold()
 
 
 @pytest.mark.unit

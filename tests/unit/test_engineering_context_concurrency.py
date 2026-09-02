@@ -280,4 +280,5 @@ def test_versioned_visualization_streams_pathless_counts_and_identified_images(
     assert all(not any(str(key).endswith("_path") for key in event) for event in count_events)
     image_events = [event for event in progress.events if event["stage"] == "visualization_image"]
     assert [event["scheme_index"] for event in image_events] == [4, 4, 5, 5]
+    assert all(event["component_id"] == "compressor" for event in progress.events)
     assert all(event["generation_id"] == "viz_generation_contract" for event in progress.events)

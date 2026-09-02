@@ -490,12 +490,13 @@ def build_compressor_operations(
     def render_b2b_contour(
         execution: ExecutionContext,
         *,
-        task_id: str,
+        task_id: str | None,
         scheme_index: int,
         version: int,
         variable_keys: Iterable[str],
         spans: Iterable[float],
         source_text: str = "",
+        source_run_id: str | None = None,
     ) -> dict[str, Any]:
         """Render span contours from the latest trusted CFD result only."""
 
@@ -506,29 +507,123 @@ def build_compressor_operations(
         )
 
         manager = run_manager(execution)
-        source_identity = resolve_published_cfd_source_identity(
-            execution,
-            task_id,
-            int(scheme_index),
-            int(version),
+        source_identity = None
+        result_path: Path | None = None
+        if task_id and not source_run_id:
+            source_identity = resolve_published_cfd_source_identity(
+                execution,
+                task_id,
+                int(scheme_index),
+                int(version),
+            )
+        if isinstance(source_identity, Mapping):
+            artifact_id = source_identity.get("artifact_id")
+            result_name = source_identity.get("result_file")
+            if isinstance(artifact_id, str) and isinstance(result_name, str):
+                artifact = manager.repository.get_artifact(artifact_id)
+                if artifact is not None:
+                    source_root = Path(manager.verify_artifact_record(artifact)).resolve()
+                    candidate = (
+                        source_root
+                        if source_root.is_file()
+                        else (source_root / result_name).resolve()
+                    )
+                    if source_root.is_dir():
+                        try:
+                            candidate.relative_to(source_root)
+                        except ValueError as exc:
+                            raise RuntimeError(
+                                "CFD 结果文件超出已发布 Artifact 范围"
+                            ) from exc
+                    if candidate.is_file() and candidate.suffix.casefold() == ".res":
+                        result_path = candidate
+
+        if result_path is None:
+            repository = manager.repository
+            explicit = repository.get_run(source_run_id) if source_run_id else None
+            runs = (
+                [explicit]
+                if isinstance(explicit, Mapping)
+                else list(repository.list_runs(session_id=execution.session_id))
+            )
+            eligible: list[Mapping[str, Any]] = []
+            for record in runs:
+                if not isinstance(record, Mapping):
+                    continue
+                metadata = record.get("metadata")
+                metadata = metadata if isinstance(metadata, Mapping) else {}
+                kind = str(record.get("kind") or "").casefold()
+                if (
+                    record.get("session_id") != execution.session_id
+                    or record.get("status") not in {"succeeded", "recovered"}
+                    or not (
+                        kind in {"cfd", "compressor_cfd", "compressor_simulation"}
+                        or (
+                            metadata.get("component_id") == COMPONENT_ID
+                            and metadata.get("analysis_type") == "cfd"
+                        )
+                    )
+                ):
+                    continue
+                eligible.append(record)
+            eligible.sort(
+                key=lambda record: (
+                    record.get("scheme_index") == int(scheme_index),
+                    record.get("design_version") == int(version),
+                    record.get("finished_at")
+                    or record.get("updated_at")
+                    or record.get("created_at")
+                    or "",
+                    str(record.get("run_id") or ""),
+                ),
+                reverse=True,
+            )
+            for record in eligible:
+                verified: list[tuple[Any, Path]] = []
+                for artifact in repository.list_artifacts(run_id=record["run_id"]):
+                    if artifact.get("status") not in {
+                        "ready",
+                        "published",
+                        "available",
+                    }:
+                        continue
+                    try:
+                        artifact_path = Path(
+                            manager.verify_artifact_record(artifact)
+                        ).resolve()
+                    except (OSError, TypeError, ValueError):
+                        continue
+                    if artifact_path.is_file() and artifact_path.suffix.casefold() == ".res":
+                        verified.append((artifact, artifact_path))
+                if not verified:
+                    continue
+                verified.sort(
+                    key=lambda item: (
+                        "design_point" in item[1].as_posix().casefold(),
+                        "centrifugal" in item[1].name.casefold(),
+                        item[1].name.casefold(),
+                    ),
+                    reverse=True,
+                )
+                artifact, result_path = verified[0]
+                source_identity = {
+                    "run_id": record.get("run_id"),
+                    "artifact_id": artifact.get("artifact_id"),
+                    "design_task_id": record.get("design_task_id"),
+                    "scheme_index": record.get("scheme_index"),
+                    "design_version": record.get("design_version"),
+                    "result_file": result_path.name,
+                }
+                break
+
+        if result_path is None or not isinstance(source_identity, Mapping):
+            raise RuntimeError("当前会话没有可用于后处理的已发布压气机 CFD .res 结果")
+
+        task_id = str(
+            source_identity.get("design_task_id") or task_id or execution.execution_id
         )
-        if not isinstance(source_identity, Mapping):
-            raise RuntimeError("当前方案版本没有已发布的 CFD .res 结果，请先完成设计点求解")
-        artifact_id = source_identity.get("artifact_id")
-        result_name = source_identity.get("result_file")
-        if not isinstance(artifact_id, str) or not isinstance(result_name, str):
-            raise RuntimeError("已发布 CFD 结果缺少可信的 Artifact 身份")
-        artifact = manager.repository.get_artifact(artifact_id)
-        if artifact is None:
-            raise RuntimeError("CFD 来源 Artifact 已不存在")
-        source_root = Path(manager.verify_artifact_record(artifact)).resolve()
-        result_path = (source_root / result_name).resolve()
-        try:
-            result_path.relative_to(source_root)
-        except ValueError as exc:
-            raise RuntimeError("CFD 结果文件超出已发布 Artifact 范围") from exc
-        if not result_path.is_file() or result_path.suffix.casefold() != ".res":
-            raise RuntimeError("已发布 CFD Artifact 中未找到请求的 .res 文件")
+        scheme_index = int(source_identity.get("scheme_index") or scheme_index)
+        version = int(source_identity.get("design_version") or version)
 
         request = request_from_payload(
             variable_keys=tuple(variable_keys),

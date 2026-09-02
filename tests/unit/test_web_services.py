@@ -117,7 +117,13 @@ def _container(tmp_path):
     )
 
 
-def _seed_monitor_replay(container, session_id="monitor-replay", *, with_out=True):
+def _seed_monitor_replay(
+    container,
+    session_id="monitor-replay",
+    *,
+    with_out=True,
+    kind="cfd",
+):
     turn_id = f"turn-{session_id}"
     container.session_registry.save(session_id)
     container.session_repository.begin_turn(session_id, turn_id, status="running")
@@ -128,7 +134,16 @@ def _seed_monitor_replay(container, session_id="monitor-replay", *, with_out=Tru
         design_task_id="task_20260727_160000",
         scheme_index=2,
         design_version=3,
-        kind="cfd",
+        kind=kind,
+        metadata=(
+            {
+                "component_id": "turbine",
+                "analysis_type": "cfd",
+                "target_task": "turbine_cfd",
+            }
+            if kind == "turbine_simulation"
+            else None
+        ),
     )
     history_dir = run.result_path(container.runtime_paths, "monitor-history")
     history_dir.mkdir(parents=True)
@@ -408,6 +423,30 @@ def test_monitor_activation_replays_verified_artifacts_and_projection_uses_live_
 
     container.close()
     assert stopped.wait(timeout=2)
+
+
+def test_turbine_simulation_run_exposes_recoverable_convergence_monitor(tmp_path):
+    container = _container(tmp_path)
+    services = WebServices.from_container(container)
+    run, _artifact = _seed_monitor_replay(
+        container,
+        session_id="turbine-monitor-replay",
+        kind="turbine_simulation",
+    )
+    payload = (
+        create_app({"TESTING": True}, services=services, initialize=False)
+        .test_client()
+        .get("/api/sessions/turbine-monitor-replay/simulation-runs")
+        .get_json()
+    )
+
+    projected = next(
+        item for item in payload["simulation_runs"] if item["run_id"] == run.run_id
+    )
+    assert projected["component_id"] == "turbine"
+    assert projected["target_task"] == "turbine_cfd"
+    assert projected["monitor"]["status"] == "replay_available"
+    assert projected["monitor"]["replay_available"] is True
 
 
 def test_monitor_activation_binds_multi_case_artifacts_by_monitor_case_id(
@@ -1036,6 +1075,80 @@ def test_session_gallery_and_visualization_history_hide_staged_and_tampered(tmp_
         ready_dir.artifact_id
     ]
     assert [item["artifact_id"] for item in restored["gallery_images"]] == [ready_image.artifact_id]
+
+
+@pytest.mark.parametrize(
+    ("kind", "analysis_type", "image_name", "expected_label"),
+    [
+        (
+            "turbine_simulation",
+            "cfd",
+            "design_point_performance_history.png",
+            "CFD 结果图",
+        ),
+        (
+            "turbine_characteristic",
+            "characteristic",
+            "turbine_characteristic_100.png",
+            "特性图",
+        ),
+    ],
+)
+def test_simulation_run_projection_exposes_static_result_image(
+    tmp_path,
+    kind,
+    analysis_type,
+    image_name,
+    expected_label,
+):
+    container = _container(tmp_path)
+    services = WebServices.from_container(container)
+    session_id = f"turbine-{analysis_type}-result-view"
+    turn_id = f"turn-turbine-{analysis_type}-result-view"
+    container.session_registry.save(session_id)
+    container.session_repository.begin_turn(session_id, turn_id, status="running")
+    run = container.run_manager.start(
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id=f"exec-turbine-{analysis_type}-result-view",
+        design_task_id=f"task_20260902_120000_{analysis_type}_result_view",
+        scheme_index=1,
+        design_version=1,
+        kind=kind,
+        metadata={
+            "component_id": "turbine",
+            "analysis_type": analysis_type,
+        },
+    )
+    image = run.result_path(container.runtime_paths, image_name)
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(b"png")
+    artifact = container.run_manager.register_existing(
+        image,
+        session_id=session_id,
+        turn_id=turn_id,
+        execution_id=f"exec-turbine-{analysis_type}-result-view",
+        run_context=run,
+        role="result",
+        kind=f"{kind}_file",
+        retention="successful_result",
+        status="ready",
+    )
+    container.run_manager.transition(run.run_id, "succeeded", stage="terminal")
+
+    client = create_app(
+        {"TESTING": True},
+        services=services,
+        initialize=False,
+    ).test_client()
+    payload = client.get(f"/api/sessions/{session_id}/simulation-runs").get_json()
+    projected = next(item for item in payload["simulation_runs"] if item["run_id"] == run.run_id)
+
+    assert projected["result_view"] == {
+        "artifact_id": artifact.artifact_id,
+        "url": f"/api/artifacts/{artifact.artifact_id}",
+        "label": expected_label,
+    }
 
 
 def test_simulation_run_projection_recovers_component_structural_result_directory(

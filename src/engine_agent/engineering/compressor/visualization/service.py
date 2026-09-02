@@ -74,7 +74,13 @@ def _report(
     reporter: ProgressReporter | None,
     **extra: Any,
 ) -> None:
-    event = {"stage": stage, "progress": progress, "message": message, **extra}
+    event = {
+        "stage": stage,
+        "progress": progress,
+        "message": message,
+        "component_id": "compressor",
+        **extra,
+    }
     if context is not None:
         context.report(**event)
     elif reporter is not None:

@@ -1599,10 +1599,10 @@ def _whole_engine_execution_options(text: str) -> dict[str, Any]:
             normalized, r"优化|optimization|optimise|optimize"
         )
     )
-    structural_enabled = not _negates(
-        normalized,
-        r"结构(?:强度)?|强度|structural|strength",
-    )
+    structural_pattern = r"结构(?:强度)?|强度|structure|structural|strength"
+    structural_enabled = bool(
+        re.search(structural_pattern, normalized, re.IGNORECASE)
+    ) and not _negates(normalized, structural_pattern)
     weak_coupling_enabled = bool(
         re.search(r"弱耦合|weak[ -]?coupling", normalized, re.IGNORECASE)
     ) and not _negates(
@@ -2335,7 +2335,7 @@ def _turbine_boundary_confirmation_message(
 ) -> str:
     scheme = int(component_state.get("selected_scheme_index") or 1)
     optimization = "是" if "optimize" in task_plan else "否"
-    cores = int((controls or {}).get("cores") or 1)
+    cores = int((controls or {}).get("cores") or 40)
     return (
         "⚠️ **涡轮设计点仿真边界条件确认**\n\n"
         f"当前方案：方案{scheme}\n\n"
@@ -2851,9 +2851,9 @@ def _announce_component_plan(
         notes.extend(
             [
                 (
-                    f"CFD uses {_requested_solver_cores(text, default=1)} cores"
+                    f"CFD uses {_requested_solver_cores(text, default=40)} cores"
                     if language == "en"
-                    else f"CFD 使用{_requested_solver_cores(text, default=1)}核"
+                    else f"CFD 使用{_requested_solver_cores(text, default=40)}核"
                 ),
                 (
                     "Optimization runs only when it is explicitly included in this plan"
@@ -2993,6 +2993,102 @@ def _checkpoint_pipeline(
     }
 
 
+def _completed_pipeline_state_projection(
+    pipeline: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Keep completed pipeline continuity without duplicating full tool payloads."""
+
+    projected = {
+        key: deepcopy(pipeline[key])
+        for key in (
+            "pipeline_version",
+            "pipeline_status",
+            "stage_order",
+            "stage_task_ids",
+            "task_subtypes",
+            "current_stage_index",
+            "target",
+            "target_bridge",
+            "solver_policy",
+            "component_statuses",
+            "component_runs",
+            "component_performance",
+            "characteristic_executed",
+            "weak_coupling_executed",
+            "summary_run_id",
+            "summary_path",
+            "design_report_path",
+            "intermediate_results",
+        )
+        if pipeline.get(key) is not None
+    }
+    stages = pipeline.get("stages")
+    if isinstance(stages, Mapping):
+        projected["stages"] = {
+            str(stage): {
+                key: deepcopy(value)
+                for key, value in record.items()
+                if key in {"component_id", "tool", "status"}
+            }
+            | (
+                {"run_id": record["result"].get("run_id")}
+                if isinstance(record, Mapping)
+                and isinstance(record.get("result"), Mapping)
+                and record["result"].get("run_id")
+                else {}
+            )
+            for stage, record in stages.items()
+            if isinstance(record, Mapping)
+        }
+    return projected
+
+
+def _completed_integrated_result_projection(
+    result: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Project one finished whole-engine result into resumable session state."""
+
+    projected = {
+        key: deepcopy(result[key])
+        for key in (
+            "component_id",
+            "run_id",
+            "overall_run_id",
+            "pipeline_version",
+            "pipeline_status",
+            "target",
+            "target_bridge",
+            "best_design",
+            "candidates",
+            "candidate_count",
+            "valid_candidate_count",
+            "design_params",
+            "component_statuses",
+            "component_runs",
+            "component_performance",
+            "summary_path",
+            "design_report_path",
+            "visualization_path",
+            "visualization_json_path",
+            "results_usable",
+            "publish_partial",
+            "characteristic_executed",
+            "characteristic_results",
+            "weak_coupling_executed",
+            "weak_coupling",
+            "solver_policy",
+            "error",
+        )
+        if result.get(key) is not None
+    }
+    pipeline = result.get("whole_engine_pipeline")
+    if isinstance(pipeline, Mapping):
+        projected["whole_engine_pipeline"] = _completed_pipeline_state_projection(
+            pipeline
+        )
+    return projected
+
+
 def _component_stage_workspace_update(
     state: MultiAgentState,
     component: str,
@@ -3050,6 +3146,7 @@ def _pipeline_stage_workspace_update(
             child_state["last_design_run_id"] = run_id
         if action == "simulate":
             child_state["simulation_run_id"] = run_id
+            child_state["cfd_simulation_run_id"] = run_id
         elif action == "characteristic":
             child_state["characteristic_run_id"] = run_id
         elif action == "weak_coupling":
@@ -3820,8 +3917,8 @@ def _run_whole_engine_pipeline(
                 ),
             },
             "turbine": {
-                "cores": requested_cores or 1,
-                "maximum_iterations": requested_iterations or 605,
+                "cores": requested_cores or 40,
+                "maximum_iterations": requested_iterations or 30,
             },
             "combustion": {
                 "cores": requested_cores or 24,
@@ -4686,8 +4783,8 @@ def _run_whole_engine_pipeline(
             "params_66d": turbine_params
             if isinstance(turbine_params, list) and len(turbine_params) == 66
             else None,
-            "cores": requested_cores or 1,
-            "maximum_iterations": requested_iterations or 605,
+            "cores": requested_cores or 40,
+            "maximum_iterations": requested_iterations or 30,
         },
     )
     turbine_run_id = turbine_pipeline.get("run_id")
@@ -4705,8 +4802,8 @@ def _run_whole_engine_pipeline(
                     "params_66d": turbine_params
                     if isinstance(turbine_params, list) and len(turbine_params) == 66
                     else None,
-                    "cores": requested_cores or 1,
-                    "maximum_iterations": requested_iterations or 605,
+                    "cores": requested_cores or 40,
+                    "maximum_iterations": requested_iterations or 30,
                     "rotation_speed_rpm": 61000.0,
                     "reference_map_only": True,
                 },
@@ -5529,6 +5626,11 @@ def _overall_existing_report(
             "integrated_report": True,
             "run_id": component_state.get("last_run_id")
             or component_state.get("run_id"),
+            "target": deepcopy(component_state.get("target") or {}),
+            "solver_policy": deepcopy(component_state.get("solver_policy") or {}),
+            "whole_engine_pipeline": deepcopy(
+                component_state.get("whole_engine_pipeline") or {}
+            ),
             "component_performance": deepcopy(component_performance),
             "pipeline_status": component_state.get("pipeline_status"),
         }
@@ -5664,6 +5766,11 @@ def _overall_existing_report(
             "integrated_report": True,
             "run_id": component_state.get("last_run_id")
             or component_state.get("run_id"),
+            "target": deepcopy(component_state.get("target") or {}),
+            "solver_policy": deepcopy(component_state.get("solver_policy") or {}),
+            "whole_engine_pipeline": deepcopy(
+                component_state.get("whole_engine_pipeline") or {}
+            ),
             "component_performance": deepcopy(component_performance),
             "pipeline_status": component_state.get("pipeline_status"),
         }
@@ -6086,7 +6193,7 @@ def _run_cross_compressor_action(
             "version": 1,
             "outlet_pressure": outlet_pressure / 101325.0,
             "partition": _requested_solver_cores(text, default=30),
-            "max_iterations": _requested_solver_iterations(text, default=10),
+            "max_iterations": _requested_solver_iterations(text, default=30),
             "enable_web_monitor": True,
             "force_recalculate": False,
             "web_port": 5100,
@@ -6825,7 +6932,7 @@ def _tool_request(
                     )
                     else {}
                 ).get("cores")
-                or _requested_solver_cores(text, default=1)
+                or _requested_solver_cores(text, default=40)
             ),
             "maximum_iterations": int(
                 (
@@ -6835,7 +6942,7 @@ def _tool_request(
                     )
                     else {}
                 ).get("maximum_iterations")
-                or _requested_solver_iterations(text, default=605)
+                or _requested_solver_iterations(text, default=30)
             ),
         }
         if component_state.get("params_66d"):
@@ -7273,6 +7380,36 @@ def _compressor_simulation_summary(result: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _stress_extrema_table(stress: Mapping[str, Any]) -> list[str]:
+    unit = str(stress.get("unit") or "solver_raw")
+    rows: list[tuple[str, Any, Any]] = []
+    components = stress.get("components")
+    if isinstance(components, Mapping):
+        for name in ("Sx", "Sy", "Sz", "Sxy", "Syz", "Sxz", "Seq"):
+            values = components.get(name)
+            if not isinstance(values, Mapping):
+                continue
+            rows.append((name, values.get("maximum"), values.get("minimum")))
+    if not rows:
+        rows.append(
+            (
+                "等效应力",
+                stress.get("max_equivalent"),
+                stress.get("min_equivalent"),
+            )
+        )
+    lines = [
+        "",
+        "| 应力分量 | 最大值 | 最小值 | 单位 |",
+        "|---|---:|---:|---|",
+    ]
+    lines.extend(
+        f"| {name} | {_display_number(maximum)} | {_display_number(minimum)} | {unit} |"
+        for name, maximum, minimum in rows
+    )
+    return lines
+
+
 def _compressor_structural_summary(result: Mapping[str, Any]) -> str:
     scheme = int(result.get("scheme_index") or 1)
     lines = [f"压气机方案{scheme}结构强度任务完成。"]
@@ -7289,24 +7426,7 @@ def _compressor_structural_summary(result: Mapping[str, Any]) -> str:
             lines.append("- 应力结果文件：已生成并登记为运行产物。")
         stress = solve.get("stress")
         if isinstance(stress, Mapping) and stress:
-            unit = stress.get("unit") or "solver_raw"
-            lines.append(
-                f"- 最大等效应力：{_display_number(stress.get('max_equivalent'))} {unit}；"
-                f"最小等效应力：{_display_number(stress.get('min_equivalent'))} {unit}。"
-            )
-            components = stress.get("components")
-            if isinstance(components, Mapping):
-                rendered = []
-                for name in ("Sx", "Sy", "Sz", "Sxy", "Syz", "Sxz", "Seq"):
-                    values = components.get(name)
-                    if not isinstance(values, Mapping):
-                        continue
-                    rendered.append(
-                        f"{name} max={_display_number(values.get('maximum'))}, "
-                        f"min={_display_number(values.get('minimum'))}"
-                    )
-                if rendered:
-                    lines.append("- 应力分量极值（solver_raw）：" + "；".join(rendered) + "。")
+            lines.extend(_stress_extrema_table(stress))
             lines.append("- 求解器未声明应力单位，尚未评估安全裕度。")
         conditions = solve.get("conditions")
         if isinstance(conditions, Mapping) and conditions:
@@ -7341,7 +7461,6 @@ def _characteristic_summary_message(
         f"{name} 100% 转速特性计算完成。",
         f"- 转速：{_display_number(result.get('rotation_speed_rpm') or 61000.0)} rpm",
         f"- 有效工况点：{len(points)} 个",
-        f"- 数据来源：WP100 既有 CFD 特性数据（`{result.get('source_map') or 'WP100'}`）",
     ]
     if component == "compressor":
         lines.extend(
@@ -7765,19 +7884,14 @@ def _turbine_summary_message(action: str, result: Mapping[str, Any]) -> str:
             lines.append("- 已施加载荷：" + ("、".join(active_loads) or "未返回"))
         stress = result.get("stress") or summary.get("stress")
         if isinstance(stress, Mapping):
-            lines.extend(
-                [
-                    f"- 最大等效应力：{_display_number(stress.get('max_equivalent'))} "
-                    f"{stress.get('unit') or '求解器原始单位'}",
-                    f"- 最小等效应力：{_display_number(stress.get('min_equivalent'))} "
-                    f"{stress.get('unit') or '求解器原始单位'}",
-                    "- 强度结论："
-                    + (
-                        "尚未评估安全裕度"
-                        if stress.get("verdict") in {None, "not_evaluated"}
-                        else str(stress.get("verdict"))
-                    ),
-                ]
+            lines.extend(_stress_extrema_table(stress))
+            lines.append(
+                "- 强度结论："
+                + (
+                    "尚未评估安全裕度"
+                    if stress.get("verdict") in {None, "not_evaluated"}
+                    else str(stress.get("verdict"))
+                )
             )
         else:
             lines.append("- 当前结果未返回可展示的应力数值，不推断单位或安全裕度。")
@@ -8874,6 +8988,145 @@ def _whole_engine_performance_lines(
     return lines
 
 
+def _integrated_target_comparison_lines(
+    result: Mapping[str, Any],
+    performances: Mapping[str, Any],
+    language: str = "zh",
+) -> list[str]:
+    """Compare saved final results with the immutable original overall target."""
+
+    target = result.get("target")
+    pipeline = result.get("whole_engine_pipeline")
+    if not isinstance(target, Mapping) and isinstance(pipeline, Mapping):
+        target = pipeline.get("target")
+    if not isinstance(target, Mapping):
+        target = {}
+    target = _recover_overall_target_from_candidates(result, target)
+
+    policy = result.get("solver_policy")
+    if not isinstance(policy, Mapping) and isinstance(pipeline, Mapping):
+        policy = pipeline.get("solver_policy")
+    policy = policy if isinstance(policy, Mapping) else {}
+    conditional = policy.get("conditional_optimization")
+    conditional = conditional if isinstance(conditional, Mapping) else {}
+    try:
+        tolerance = float(conditional.get("relative_error_tolerance") or 0.03)
+    except (TypeError, ValueError):
+        tolerance = 0.03
+    if not math.isfinite(tolerance) or tolerance <= 0.0:
+        tolerance = 0.03
+
+    rows: list[tuple[str, float, float, str]] = []
+
+    def append_row(label: str, target_value: Any, actual_value: Any, unit: str) -> None:
+        try:
+            expected = float(target_value)
+            actual = float(actual_value)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(expected) or not math.isfinite(actual) or expected == 0.0:
+            return
+        rows.append((label, expected, actual, unit))
+
+    overall = performances.get("overall")
+    weak = performances.get("overall_weak_coupling")
+    compressor = performances.get("compressor")
+    thrust_target = target.get("target_thrust_n")
+    if isinstance(overall, Mapping):
+        append_row(
+            "Overall thermodynamic thrust" if language == "en" else "总体热力设计点推力",
+            thrust_target,
+            overall.get("Actual_Thrust"),
+            "N",
+        )
+    if isinstance(weak, Mapping):
+        append_row(
+            "Weak-coupling thrust" if language == "en" else "100%转速弱耦合推力",
+            thrust_target,
+            weak.get("Actual_Thrust"),
+            "N",
+        )
+    if isinstance(compressor, Mapping):
+        append_row(
+            "Compressor CFD mass flow" if language == "en" else "压气机 CFD 流量",
+            target.get("compressor_inlet_actual_mass_flow_kg_s"),
+            compressor.get("MassOut"),
+            "kg/s",
+        )
+    if not rows:
+        return []
+
+    if language == "en":
+        lines = [
+            "\nComparison with the original overall target:",
+            "",
+            "| Validation item | Target | Actual | Absolute error | Relative error | Within tolerance |",
+            "|---|---:|---:|---:|---:|---|",
+        ]
+    else:
+        lines = [
+            "\n与本轮原始总体目标的误差：",
+            "",
+            "| 验证项 | 目标值 | 实际值 | 绝对误差 | 相对误差 | 是否满足误差要求 |",
+            "|---|---:|---:|---:|---:|---|",
+        ]
+    evaluated: list[tuple[str, float, float]] = []
+    for label, expected, actual, unit in rows:
+        absolute_error = abs(actual - expected)
+        relative_error = absolute_error / abs(expected)
+        evaluated.append((label, relative_error, actual - expected))
+        status = (
+            f"Yes (≤ {tolerance * 100:g}%)"
+            if language == "en" and relative_error <= tolerance
+            else f"No (> {tolerance * 100:g}%)"
+            if language == "en"
+            else f"是（≤ {tolerance * 100:g}%）"
+            if relative_error <= tolerance
+            else f"否（> {tolerance * 100:g}%）"
+        )
+        lines.append(
+            f"| {label} | {_display_number(expected)} {unit} | "
+            f"{_display_number(actual)} {unit} | "
+            f"{_display_number(absolute_error)} {unit} | "
+            f"{relative_error * 100:.3f}% | {status} |"
+        )
+
+    largest_label, largest_error, signed_difference = max(
+        evaluated, key=lambda item: item[1]
+    )
+    if language == "en":
+        lines.extend(
+            [
+                "",
+                (
+                    f"- All {len(evaluated)} available validation items satisfy the "
+                    f"{tolerance * 100:g}% criterion."
+                    if all(item[1] <= tolerance for item in evaluated)
+                    else "- At least one available validation item exceeds the "
+                    f"{tolerance * 100:g}% criterion."
+                ),
+                f"- The largest available relative error is {largest_label} at "
+                f"{largest_error * 100:.3f}%.",
+            ]
+        )
+    else:
+        direction = "偏高" if signed_difference > 0.0 else "偏低"
+        lines.extend(
+            [
+                "",
+                (
+                    f"- 当前可比较的 {len(evaluated)} 项最终验证结果均满足 "
+                    f"{tolerance * 100:g}% 误差要求。"
+                    if all(item[1] <= tolerance for item in evaluated)
+                    else f"- 当前至少一项最终验证结果超过 {tolerance * 100:g}% 误差要求。"
+                ),
+                f"- 当前最大相对误差来自“{largest_label}”："
+                f"{largest_error * 100:.3f}%（实际值{direction}），后续改进应优先围绕该项进行匹配。",
+            ]
+        )
+    return lines
+
+
 def _existing_integrated_performance_lines(
     result: Mapping[str, Any], language: str = "zh"
 ) -> list[str]:
@@ -8891,6 +9144,13 @@ def _existing_integrated_performance_lines(
             else "以下是本会话最近一次整机测试的最终实际性能；没有重新运行。"
         )
     ]
+    lines.extend(
+        _integrated_target_comparison_lines(
+            result,
+            performances,
+            language=language,
+        )
+    )
     lines.extend(_whole_engine_performance_lines(performances, language=language))
     if result.get("run_id"):
         lines.append(
@@ -9891,9 +10151,9 @@ def component_expert_node(state: MultiAgentState) -> dict[str, Any]:
             "target": deepcopy(target),
             "boundaries": boundaries,
             "controls": {
-                "cores": _requested_solver_cores(text, default=1),
+                "cores": _requested_solver_cores(text, default=40),
                 "maximum_iterations": _requested_solver_iterations(
-                    text, default=605
+                    text, default=30
                 ),
             },
             "request_text": text,
@@ -10070,8 +10330,13 @@ def component_expert_node(state: MultiAgentState) -> dict[str, Any]:
             result.setdefault(
                 "selected_scheme_index", component_state["selected_scheme_index"]
             )
-        task_results[planned_action] = result
-        component_state.update(result)
+        if component == "performance" and planned_action == "integrated":
+            state_result = _completed_integrated_result_projection(result)
+            task_results[planned_action] = deepcopy(state_result)
+            component_state.update(state_result)
+        else:
+            task_results[planned_action] = result
+            component_state.update(result)
         component_state["target"] = target
         component_state["last_action"] = planned_action
         if planned_action in {"design", "optimize"}:

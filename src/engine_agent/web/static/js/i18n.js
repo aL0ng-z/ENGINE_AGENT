@@ -22,8 +22,8 @@ const I18N = {
     translations: {
         // ==================== 页面标题和状态 ====================
         "page_title": {
-            "zh": "航空发动机目标驱动生成式设计平台",
-            "en": "Aircraft Engine Target-Driven Generative Design Platform"
+            "zh": "航空发动机生成式设计平台",
+            "en": "Aircraft Engine Generative Design Platform"
         },
         "status_active": {
             "zh": "多智能体协作中",
@@ -106,8 +106,8 @@ const I18N = {
             "en": "Compressor Design"
         },
         "welcome_compressor_desc": {
-            "zh": "离心压气机生成式设计、建模、仿真及优化",
-            "en": "Generative centrifugal-compressor design, modeling, simulation and optimization"
+            "zh": "压气机生成式设计、建模、仿真及优化",
+            "en": "Generative compressor design, modeling, simulation and optimization"
         },
         "welcome_combustion_title": {
             "zh": "燃烧室设计",

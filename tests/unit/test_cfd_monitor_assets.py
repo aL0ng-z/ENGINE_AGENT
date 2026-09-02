@@ -99,6 +99,8 @@ def test_monitor_template_serves_split_assets_and_safe_route_config(monkeypatch,
     response = client.get("/")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
+    assert html.count("CFD 统一求解监控") == 2
+    assert "CFX 统一求解监控" not in html
     assert 'href="/static/css/cfd_monitor.css"' in html
     assert 'src="/static/js/cfd_monitor.js"' in html
     assert 'src="/assets/plotly-basic-2.27.0.min.js"' in html

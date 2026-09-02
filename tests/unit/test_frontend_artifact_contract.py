@@ -11,6 +11,20 @@ def _asset(name: str) -> str:
     return (APP_ASSETS / name).read_text(encoding="utf-8")
 
 
+def test_platform_title_uses_the_short_generative_design_name():
+    template = INDEX_TEMPLATE.read_text(encoding="utf-8")
+    i18n = (
+        PROJECT_ROOT / "src" / "engine_agent" / "web" / "static" / "js" / "i18n.js"
+    ).read_text(encoding="utf-8")
+
+    assert "航空发动机生成式设计平台" in template
+    assert "航空发动机目标驱动生成式设计平台" not in template
+    assert '"zh": "航空发动机生成式设计平台"' in i18n
+    assert "Aircraft Engine Generative Design Platform" in i18n
+    assert "压气机生成式设计、建模、仿真及优化" in template
+    assert "离心压气机生成式设计、建模、仿真及优化" not in template
+
+
 def test_new_session_is_local_switch_and_history_uses_trash_only_lifecycle():
     script = _asset("sessions.js")
 
@@ -41,6 +55,8 @@ def test_session_switch_uses_one_reset_boundary_and_invalidates_stale_views():
     assert "resetVisualizationState()" in sessions
     assert "resetAgentStatus()" in sessions
     assert "isCurrentSessionView(savedSessionId, restoredEpoch)" in sessions
+    assert "options.skipExistenceCheck === true" in sessions
+    assert "skipExistenceCheck: true" in _asset("core.js")
     assert "requestedGeneration" in solutions
     assert "sessionId === requestedSessionId" in solutions
     assert "function resetVisualizationState()" in visualization

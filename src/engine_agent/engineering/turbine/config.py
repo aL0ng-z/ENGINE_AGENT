@@ -81,9 +81,9 @@ class PipelineSettings(BaseModel):
     cfx_pre_worker_count: int = Field(default=1, ge=1, le=64)
     solver_worker_count: int = Field(default=1, ge=1, le=64)
     postprocess_worker_count: int = Field(default=1, ge=1, le=64)
-    solver_partitions: int = Field(default=30, ge=1)
-    minimum_iterations: int = Field(default=600, ge=1)
-    maximum_iterations: int = Field(default=605, ge=1)
+    solver_partitions: int = Field(default=40, ge=1)
+    minimum_iterations: int = Field(default=30, ge=1)
+    maximum_iterations: int = Field(default=30, ge=1)
     save_convergence: bool = True
 
     mesh_timeout_seconds: float = Field(default=3600.0, gt=0.0)

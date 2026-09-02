@@ -204,6 +204,9 @@ if (label('simulate_2', {simulate_2: 'cfd'}) !== 'CFD仿真') {
 if (label('simulate_3', {simulate_3: 'characteristic'}) !== '特性线计算') {
   throw new Error('characteristic label is incorrect');
 }
+if (label('simulate_8', {simulate_8: 'weak_coupling'}) !== '总体0D弱耦合') {
+  throw new Error('weak-coupling label is incorrect');
+}
 if (label('simulate_2', {}) !== 'simulate_2') {
   throw new Error('simulation instance without subtype was guessed');
 }
@@ -212,9 +215,135 @@ language = 'en';
 if (label('simulate_2', {simulate_2: 'structural'}) !== 'Structural Check') {
   throw new Error('English structural label is incorrect');
 }
+if (label('simulate_8', {simulate_8: 'weak_coupling'}) !== 'Whole-engine 0-D Weak Coupling') {
+  throw new Error('English weak-coupling label is incorrect');
+}
 process.stdout.write('ok');
 """
     assert _run_node(script, source) == "ok"
+
+
+def test_characteristic_completion_advances_session_display_clock_once_per_event():
+    source = WEB_ROOT / "static" / "js" / "app" / "core.js"
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('const CHARACTERISTIC_DISPLAY_DURATION_MS');
+const end = source.indexOf('const PLANNING_MODES', start);
+if (start < 0 || end < 0) throw new Error('workflow clock helpers are missing');
+const values = new Map();
+const context = vm.createContext({
+  sessionId: 'session-clock',
+  sessionStorage: {
+    getItem: key => values.has(key) ? values.get(key) : null,
+    setItem: (key, value) => values.set(key, String(value))
+  },
+  Date,
+  JSON,
+  Number,
+  String
+});
+vm.runInContext(source.slice(start, end), context);
+const base = vm.runInContext("workflowDisplayDate('2026-01-01T00:00:00Z').getTime()", context);
+const started = vm.runInContext(`advanceWorkflowDisplayTimeForCharacteristic({
+  event_id: 'event-start', subtype: 'characteristic', phase: 'started'
+})`, context);
+if (started !== false) throw new Error('started event advanced the clock');
+const first = vm.runInContext(`advanceWorkflowDisplayTimeForCharacteristic({
+  event_id: 'event-compressor', subtype: 'characteristic', phase: 'completed'
+})`, context);
+const duplicate = vm.runInContext(`advanceWorkflowDisplayTimeForCharacteristic({
+  event_id: 'event-compressor', subtype: 'characteristic', phase: 'completed'
+})`, context);
+const second = vm.runInContext(`advanceWorkflowDisplayTimeForCharacteristic({
+  event_id: 'event-turbine', subtype: 'characteristic', phase: 'completed'
+})`, context);
+const shifted = vm.runInContext("workflowDisplayDate('2026-01-01T00:00:00Z').getTime()", context);
+if (!first || duplicate || !second) throw new Error('event de-duplication is incorrect');
+if (shifted - base !== 20 * 60 * 60 * 1000) {
+  throw new Error('two characteristic tasks did not add twenty hours');
+}
+process.stdout.write('ok');
+"""
+    assert _run_node(script, source) == "ok"
+
+
+def test_turbine_targets_render_the_same_cfd_progress_route_as_compressor():
+    source = WEB_ROOT / "static" / "js" / "app" / "visualization.js"
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('function showSimulationProgress');
+const end = source.indexOf('// 隐藏仿真进度', start);
+if (start < 0 || end < 0) throw new Error('simulation progress function is missing');
+const makeClassList = () => ({
+  values: new Set(),
+  add(...items) { items.forEach(item => this.values.add(item)); },
+  remove(...items) { items.forEach(item => this.values.delete(item)); },
+  contains(item) { return this.values.has(item); }
+});
+const elements = {};
+elements.simulationProgressContainer = {classList: makeClassList()};
+for (const name of [
+  'geometry', 'mesh_pre', 'solve', 'post', 'cfd_visualization',
+  'structural_solve', 'structural_visualization', 'characteristic_line'
+]) {
+  const arrow = {style: {}, classList: makeClassList()};
+  arrow.classList.add('simulation-step-arrow');
+  elements['simStep_' + name] = {
+    style: {}, classList: makeClassList(), nextElementSibling: arrow
+  };
+}
+const context = vm.createContext({
+  document: {
+    getElementById: id => elements[id] || null,
+    createElement: () => ({style: {}, classList: makeClassList()}),
+  },
+  console: {log: () => {}}
+});
+vm.runInContext(source.slice(start, end), context);
+vm.runInContext("showSimulationProgress('turbine_cfd')", context);
+if (elements.simStep_geometry.style.display !== '') {
+  throw new Error('turbine geometry step is hidden');
+}
+if (!elements.simStep_cfd_visualization.classList.values.has('current')) {
+  throw new Error('turbine CFD route did not reach the visualization step');
+}
+vm.runInContext("showSimulationProgress('turbine_characteristic')", context);
+if (!elements.simStep_characteristic_line.classList.values.has('current')) {
+  throw new Error('turbine characteristic target did not select its progress step');
+}
+process.stdout.write('ok');
+"""
+    assert _run_node(script, source) == "ok"
+
+
+def test_live_engineering_events_sync_workspace_before_monitor_routing():
+    progress = (WEB_ROOT / "static" / "js" / "app" / "progress.js").read_text(
+        encoding="utf-8"
+    )
+    sync_index = progress.index("ENGINEERING_WORKSPACE_STAGES.has(data.stage)")
+    simulation_index = progress.index("data.stage === 'simulation_start'")
+    monitor_index = progress.index(
+        "data.stage === 'solver_monitor_ready' && eventTargetsActiveWorkspace(data)"
+    )
+
+    assert sync_index < simulation_index < monitor_index
+    assert "rememberExecutionComponent(data.component_id)" in progress
+    assert "syncRoutedComponent(data.component_id)" in progress
+
+
+def test_simulation_cards_offer_static_results_beside_monitor_and_viewer():
+    visualization = (
+        WEB_ROOT / "static" / "js" / "app" / "visualization.js"
+    ).read_text(encoding="utf-8")
+
+    assert "item.result_view" in visualization
+    assert "结果图已就绪" in visualization
+    assert "打开 CFD 结果图" in visualization
+    assert "打开特性图" in visualization
 
 
 def test_agent_updates_are_grouped_per_turn_inside_chat_and_restore_safely():

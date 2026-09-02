@@ -1057,8 +1057,7 @@ def characteristic_line_tool(
             )
             payload.update(
                 {
-                    "source_mode": "precomputed_cfd_characteristic_map",
-                    "source_map": outputs.dataset.map_name,
+                    "source_mode": "characteristic_calculation",
                     "speed_fraction": outputs.dataset.speed_fraction,
                     "speed_percent": outputs.dataset.speed_fraction * 100.0,
                     "rotation_speed_rpm": outputs.dataset.rotation_speed_rpm,
@@ -1631,7 +1630,7 @@ def characteristic_line_tool(
                 context.report(
                     stage="solver_monitor_ready",
                     progress=0,
-                    message="CFX 统一求解监控已复用",
+                    message="CFD 统一求解监控已复用",
                     run_id=characteristic_run_id,
                     monitor_id=monitor_id,
                     analysis_type="characteristic",

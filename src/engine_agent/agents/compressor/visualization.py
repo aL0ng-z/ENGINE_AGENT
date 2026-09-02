@@ -48,6 +48,7 @@ def _report_visualization_progress(
                 "stage": stage,
                 "progress": progress,
                 "message": message,
+                "component_id": "compressor",
                 "event_id": f"viz_event_{uuid.uuid4().hex}",
             }
             data.update(kwargs)

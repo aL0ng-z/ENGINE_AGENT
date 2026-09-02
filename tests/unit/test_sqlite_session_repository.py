@@ -119,12 +119,20 @@ def test_atomic_uow_revision_run_artifact_and_latest_queries(tmp_path):
     checkpoint = repository.get_checkpoint("session-1")
     artifact = repository.get_artifact("a_0123456789abcdef")
     latest = repository.latest_successful_run("task_1", 1, 2, "cfd")
+    metadata = repository.get_session_metadata("session-1")
     summary = repository.list()[0]
     assert checkpoint["revision"] == 1
     assert artifact["scheme_index"] == 1
     assert artifact["design_version"] == 2
     assert artifact["retention_class"] == "successful_result"
     assert latest["run_id"] == "r_0123456789abcdef"
+    assert metadata == {
+        "status": "active",
+        "last_turn_status": "running",
+        "artifact_bytes": 123,
+    }
+    assert repository.get_session_status("session-1") == "active"
+    assert repository.get_session_metadata("missing-session") is None
     assert summary["last_turn_status"] == "running"
     assert summary["artifact_bytes"] == 123
     assert summary["total_artifact_bytes"] == 123

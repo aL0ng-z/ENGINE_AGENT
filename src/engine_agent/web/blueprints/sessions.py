@@ -98,6 +98,27 @@ def _truthy(value: str | None) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _checkpoint_continuation(checkpoint: dict | None) -> dict | None:
+    if not isinstance(checkpoint, dict) or checkpoint.get("stage") is None:
+        return None
+    continuation = {
+        "stage": checkpoint["stage"],
+        "revision": checkpoint.get("revision"),
+        "resumable": checkpoint["stage"] == "waiting",
+    }
+    state = checkpoint.get("state")
+    if isinstance(state, dict):
+        for key in (
+            "pending_agent",
+            "user_question",
+            "task_queue",
+            "current_task_index",
+        ):
+            if key in state:
+                continuation[key] = state[key]
+    return continuation
+
+
 def _artifact_url(artifact_id: str) -> str:
     return f"/api/artifacts/{artifact_id}"
 
@@ -136,6 +157,13 @@ def _characteristic_image_rank(artifact: dict) -> tuple[int, int, str, str]:
         plot_rank = 2
     depth = len([part for part in relative_path.split("/") if part])
     return plot_rank, depth, relative_path, str(artifact.get("artifact_id") or "")
+
+
+def _characteristic_gallery_label(component_id: str | None) -> str:
+    return {
+        "compressor": "压气机 100% 转速特性图",
+        "turbine": "涡轮 100% 转速特性图",
+    }.get(component_id, "100% 转速特性图")
 
 
 def _component_by_run(services, session_id: str) -> dict[str, str]:
@@ -211,7 +239,7 @@ def _artifact_gallery(
         if not (name.lower().endswith(".json") or media_type == "application/json"):
             continue
         artifact_id = str(artifact.get("artifact_id") or "")
-        if not artifact_id or services.artifacts.resolve_artifact(artifact_id) is None:
+        if not artifact_id:
             continue
         run_id = str(artifact.get("run_id") or "")
         stem = name.rsplit(".", 1)[0].lower()
@@ -231,14 +259,14 @@ def _artifact_gallery(
             continue
         if _is_preview_diagnostic_image(artifact):
             continue
-        if services.artifacts.resolve_artifact(str(artifact["artifact_id"])) is None:
-            continue
         media_type = str(artifact.get("media_type") or "")
         suffix = str(artifact.get("name") or "").lower()
         if not (
             media_type.startswith("image/")
             or suffix.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"))
         ):
+            continue
+        if services.artifacts.resolve_artifact(str(artifact["artifact_id"])) is None:
             continue
         characteristic = _is_characteristic_image(artifact)
         optimization = "optimization" in str(artifact.get("kind") or "").lower()
@@ -257,6 +285,10 @@ def _artifact_gallery(
             continue
         image_stem = str(artifact.get("name") or "").rsplit(".", 1)[0].lower()
         scene = scenes.get((run_id, image_stem))
+        if scene is not None and services.artifacts.resolve_artifact(
+            str(scene.get("artifact_id") or "")
+        ) is None:
+            scene = None
         combustion_geometry = (
             component_id == "combustion"
             and artifact.get("kind") == "combustion_geometry_preview"
@@ -274,9 +306,13 @@ def _artifact_gallery(
                     "artifact_id": artifact["artifact_id"],
                     "path": _artifact_url(str(artifact["artifact_id"])),
                     "label": (
-                        f"方案{int(scheme_index)}"
-                        if isinstance(scheme_index, int)
-                        else artifact.get("name") or artifact.get("kind") or "Artifact"
+                        _characteristic_gallery_label(component_id)
+                        if characteristic
+                        else (
+                            f"方案{int(scheme_index)}"
+                            if isinstance(scheme_index, int)
+                            else artifact.get("name") or artifact.get("kind") or "Artifact"
+                        )
                     ),
                     "type": (
                         "characteristic"
@@ -692,21 +728,14 @@ def get_session_simulation_runs(session_id):
 @blueprint.route("/api/sessions/<session_id>/restore", methods=["POST"])
 def restore_session(session_id):
     services = get_web_services()
-    if not services.state.begin_exclusive():
-        return system_busy_response()
     try:
         session_id = validate_session_id(session_id)
-        summaries = services.container.session_repository.list_sessions(
-            include_archived=True,
-            include_trashed=True,
+        session_metadata = services.container.session_repository.get_session_metadata(
+            session_id
         )
-        summary = next(
-            (item for item in summaries if item.get("session_id") == session_id),
-            None,
-        )
-        if summary is None:
+        if session_metadata is None:
             return jsonify({"status": "error", "message": "会话不存在"}), 404
-        if summary.get("status") == "trashed":
+        if session_metadata.get("status") == "trashed":
             return jsonify({"status": "error", "message": "会话位于回收站，请先恢复"}), 409
         memory = services.container.session_registry.load(session_id)
         if memory is None:
@@ -745,7 +774,6 @@ def restore_session(session_id):
             "performance_by_scheme",
             memory.current_state.get("performance_by_scheme", {}),
         )
-        services.state.get_or_create_state(session_id)["state"] = restored_state
         snapshot = memory.snapshot()
         latest_component_id = str(
             snapshot.get("current_state", {}).get("component_id")
@@ -762,6 +790,12 @@ def restore_session(session_id):
                     "message": "component_id 必须是 compressor、performance、turbine 或 combustion",
                 }
             ), 400
+        if not services.state.begin_exclusive():
+            return system_busy_response()
+        try:
+            services.state.get_or_create_state(session_id)["state"] = restored_state
+        finally:
+            services.state.end_exclusive()
         selected_workspace, _component_workspaces = select_component_workspace(
             restored_state, requested_component_id
         )
@@ -770,6 +804,36 @@ def restore_session(session_id):
             selected_workspace = restored_state
         design_tasks = snapshot.get("current_state", {}).get("design_tasks", {})
         conversation_count = len(snapshot.get("conversation_history", []))
+        gallery_images = _artifact_gallery(
+            services,
+            session_id,
+            requested_component_id,
+        )
+        chat_images = _merge_chat_images(
+            _chat_image_artifacts(
+                services,
+                session_id,
+                requested_component_id,
+            ),
+            _state_chat_image_artifacts(
+                services,
+                selected_workspace.get("component_state"),
+            ),
+        )
+        simulation_runs = [
+            item
+            for item in project_simulation_runs(services, session_id)
+            if item.get("component_id") == requested_component_id
+        ]
+        interactive_visualizations = (
+            []
+            if simulation_runs
+            else _interactive_artifacts(
+                services,
+                session_id,
+                requested_component_id,
+            )
+        )
         return jsonify(
             _sanitize_public_payload(
                 {
@@ -798,34 +862,14 @@ def restore_session(session_id):
                     "has_optimization": (
                         selected_workspace.get("optimization_result") is not None
                     ),
-                    "gallery_images": _artifact_gallery(
-                        services,
-                        session_id,
-                        requested_component_id,
-                    ),
-                    "chat_images": _merge_chat_images(
-                        _chat_image_artifacts(
-                            services,
-                            session_id,
-                            requested_component_id,
-                        ),
-                        _state_chat_image_artifacts(
-                            services,
-                            selected_workspace.get("component_state"),
-                        ),
-                    ),
-                    "interactive_visualizations": _interactive_artifacts(
-                        services, session_id, requested_component_id
-                    ),
-                    "simulation_runs": [
-                        item
-                        for item in project_simulation_runs(services, session_id)
-                        if item.get("component_id") == requested_component_id
-                    ],
-                    "session_status": summary.get("status"),
-                    "last_turn_status": summary.get("last_turn_status"),
-                    "artifact_bytes": int(summary.get("artifact_bytes") or 0),
-                    "continuation": summary.get("continuation"),
+                    "gallery_images": gallery_images,
+                    "chat_images": chat_images,
+                    "interactive_visualizations": interactive_visualizations,
+                    "simulation_runs": simulation_runs,
+                    "session_status": session_metadata.get("status"),
+                    "last_turn_status": session_metadata.get("last_turn_status"),
+                    "artifact_bytes": int(session_metadata.get("artifact_bytes") or 0),
+                    "continuation": _checkpoint_continuation(checkpoint),
                     "message": (f"会话已恢复，包含 " f"{conversation_count} 条对话记录"),
                 }
             )
@@ -834,8 +878,6 @@ def restore_session(session_id):
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
     except Exception as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 500
-    finally:
-        services.state.end_exclusive()
 
 
 @blueprint.route("/api/sessions/<session_id>/archive", methods=["POST"])

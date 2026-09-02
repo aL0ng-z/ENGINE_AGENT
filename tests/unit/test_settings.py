@@ -126,14 +126,14 @@ def test_settings_use_project_local_0_2_layout_by_default(tmp_path):
     assert settings.design_timesteps == 200
     assert settings.cfd_max_concurrency == 2
     assert settings.cfx_solve_partitions == 20
-    assert settings.cfx_min_iterations == 10
-    assert settings.cfx_max_iterations == 10
+    assert settings.cfx_min_iterations == 30
+    assert settings.cfx_max_iterations == 30
     assert settings.cfx_turbulence_model == "k epsilon"
     assert settings.cfd_monitor_refresh_interval_ms == 2000
     assert settings.cfd_monitor_idle_ttl_seconds == 1800
     assert settings.cfd_monitor_log_tail_chars == 120000
-    assert settings.cfx_convergence_rms_limit == 5e-3
-    assert settings.cfx_convergence_max_limit == 5e-1
+    assert settings.cfx_convergence_rms_limit == 1e-2
+    assert settings.cfx_convergence_max_limit == 1.0
     assert settings.cfx_convergence_gate is False
     assert settings.demo_performance_projection is False
     assert settings.structural_max_concurrency == 2

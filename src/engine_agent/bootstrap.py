@@ -321,6 +321,9 @@ def create_application_container(
     from engine_agent.engineering.combustion import build_combustion_component
     from engine_agent.engineering.performance import build_performance_component
     from engine_agent.engineering.turbine import build_turbine_component
+    from engine_agent.engineering.turbine.component import (
+        request_turbine_stop_details,
+    )
 
     runtime_paths = RuntimePaths.from_settings(configured)
     runtime_paths.ensure_layout()
@@ -351,13 +354,29 @@ def create_application_container(
         max_instances=max_instances,
     )
 
-    runtime_holder: dict[str, CompressorRuntime] = {}
+    runtime_holder: dict[str, Any] = {}
 
     def request_stop(
         session_id: str | None = None,
         scheme_index: int | None = None,
         run_id: str | None = None,
     ) -> Any:
+        if run_id:
+            record = session_repository.get_run(run_id)
+            if (
+                isinstance(record, Mapping)
+                and str(record.get("kind") or "")
+                in {"turbine_simulation", "turbine_characteristic"}
+            ):
+                turbine_runtime = runtime_holder.get("turbine")
+                if turbine_runtime is None:
+                    raise RuntimeError("涡轮 runtime 尚未完成装配")
+                return request_turbine_stop_details(
+                    turbine_runtime,
+                    session_repository,
+                    session_id=session_id,
+                    run_id=run_id,
+                )
         runtime = runtime_holder.get("compressor")
         if runtime is None:
             raise RuntimeError("压气机 runtime 尚未完成装配")
@@ -395,7 +414,13 @@ def create_application_container(
         )
 
     performance_built = build_performance_component(configured, runtime_paths)
-    turbine_built = build_turbine_component(configured, runtime_paths)
+    turbine_built = build_turbine_component(
+        configured,
+        runtime_paths,
+        monitor_launcher=selected_monitor_launcher,
+        viewer_launcher=compressor_built.runtime.viewer_launcher,
+    )
+    runtime_holder["turbine"] = turbine_built.runtime
     combustion_built = build_combustion_component(configured, runtime_paths)
 
     registry = ToolRegistry()

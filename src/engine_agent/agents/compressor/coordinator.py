@@ -7,6 +7,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.messages import AIMessage, HumanMessage
 
+from engine_agent.engineering.turbomachinery_postprocess import (
+    is_b2b_postprocess_request,
+)
+
 from .prompts import get_lang_from_state, get_msg
 
 from ..shared import callbacks, task_results as task_result_contract
@@ -356,7 +360,7 @@ def _request_cfd_boundary_confirmation(
         ),
         "max_iterations": int(
             controls.get("iterations")
-            or _configured_positive_int("ENGINE_AGENT_CFX_MAX_ITERATIONS", 10)
+            or _configured_positive_int("ENGINE_AGENT_CFX_MAX_ITERATIONS", 30)
         ),
     }
     outlet_pressure_pa = inherited.get("outlet_static_pressure_pa")
@@ -551,6 +555,25 @@ def coordinator_node(state: MultiAgentState) -> MultiAgentState:
         }
         if normalized_plan != legacy_plan:
             _emit_task_plan_normalized(state, "legacy_checkpoint")
+
+    # A span-contour request is an explicit read-only action on an existing .res
+    # file. It supersedes a stale CFD confirmation/acceptance gate from a prior
+    # turn and must never be interpreted as permission to launch that pending solve.
+    if is_b2b_postprocess_request(user_input):
+        state["pending_action"] = None
+        state["pending_cfd_acceptance"] = None
+        state["pending_agent"] = None
+        state["pending_interaction"] = None
+        state["pending_condition"] = None
+        state["pending_task_decision"] = None
+        state["waiting_for_user"] = False
+        state["user_question"] = None
+        state["task_queue"] = []
+        state["task_contexts"] = {}
+        state["task_subtypes"] = {}
+        state["task_conditions"] = {}
+        state["task_parameters"] = {}
+        state["current_task_index"] = 0
 
     cfd_acceptance_decision = normalize_cfd_acceptance_decision(state.get("pending_cfd_acceptance"))
     if state.get("pending_cfd_acceptance") is not None and cfd_acceptance_decision is None:

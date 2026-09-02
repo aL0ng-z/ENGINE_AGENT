@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import math
 from pathlib import Path
@@ -12,6 +13,8 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 WHOLE_ENGINE_SCHEMA_VERSION = "whole-engine-assembly-v1"
 WHOLE_ENGINE_COMPOSITE_VERSION = "whole-engine-four-panel-v1"
+COMBUSTOR_ASSEMBLY_TRANSLATION_MM = 25.0
+TURBINE_ASSEMBLY_INLET_TRIM_MM = 20.0
 
 _SOURCE_SPECS = (
     {
@@ -39,6 +42,153 @@ _SOURCE_SPECS = (
         "color": "#d85c5c",
     },
 )
+
+
+def _mutable_bounds(
+    source: dict[str, Any],
+) -> tuple[list[float], list[float]]:
+    bounds = source["bounds"]
+    lower_key = "min" if "min" in bounds else "minimum"
+    upper_key = "max" if "max" in bounds else "maximum"
+    lower = [float(value) for value in bounds[lower_key]]
+    upper = [float(value) for value in bounds[upper_key]]
+    bounds[lower_key] = lower
+    bounds[upper_key] = upper
+    return lower, upper
+
+
+def _translate_mesh_axis(mesh: dict[str, Any], *, axis: int, delta: float) -> None:
+    for vertex in mesh["vertices"]:
+        vertex[axis] = float(vertex[axis]) + delta
+
+
+def _clip_mesh_minimum_axis(
+    mesh: dict[str, Any],
+    *,
+    axis: int,
+    minimum: float,
+) -> None:
+    """Clip one indexed surface at a minimum coordinate without closing the cut."""
+
+    source_vertices = [
+        [float(coordinate) for coordinate in vertex]
+        for vertex in mesh["vertices"]
+    ]
+    if min(vertex[axis] for vertex in source_vertices) >= minimum:
+        mesh["vertices"] = source_vertices
+        return
+
+    vertices: list[list[float]] = []
+    indices: list[list[int]] = []
+    original_indices: dict[int, int] = {}
+    edge_indices: dict[tuple[int, int], int] = {}
+
+    def original_vertex(source_index: int) -> int:
+        if source_index not in original_indices:
+            original_indices[source_index] = len(vertices)
+            vertices.append(source_vertices[source_index])
+        return original_indices[source_index]
+
+    def edge_vertex(first: int, second: int) -> int:
+        first_point = source_vertices[first]
+        second_point = source_vertices[second]
+        if math.isclose(first_point[axis], minimum, abs_tol=1e-9):
+            return original_vertex(first)
+        if math.isclose(second_point[axis], minimum, abs_tol=1e-9):
+            return original_vertex(second)
+        key = tuple(sorted((first, second)))
+        if key not in edge_indices:
+            fraction = (minimum - first_point[axis]) / (
+                second_point[axis] - first_point[axis]
+            )
+            point = [
+                first_value + fraction * (second_value - first_value)
+                for first_value, second_value in zip(
+                    first_point,
+                    second_point,
+                    strict=True,
+                )
+            ]
+            point[axis] = minimum
+            edge_indices[key] = len(vertices)
+            vertices.append(point)
+        return edge_indices[key]
+
+    for face in mesh["indices"]:
+        source_face = [int(index) for index in face]
+        polygon: list[int] = []
+        previous = source_face[-1]
+        previous_inside = source_vertices[previous][axis] >= minimum
+        for current in source_face:
+            current_inside = source_vertices[current][axis] >= minimum
+            if current_inside:
+                if not previous_inside:
+                    polygon.append(edge_vertex(previous, current))
+                polygon.append(original_vertex(current))
+            elif previous_inside:
+                polygon.append(edge_vertex(previous, current))
+            previous = current
+            previous_inside = current_inside
+        for offset in range(1, len(polygon) - 1):
+            indices.append([polygon[0], polygon[offset], polygon[offset + 1]])
+
+    if not vertices or not indices:
+        raise ValueError("涡轮进口展示裁剪移除了完整几何部件")
+    mesh["vertices"] = vertices
+    mesh["indices"] = indices
+
+
+def _apply_assembly_adjustment(
+    source: dict[str, Any],
+    *,
+    component_id: str,
+) -> dict[str, Any]:
+    """Adjust only the embedded whole-engine display copy of a component."""
+
+    lower, upper = _mutable_bounds(source)
+    if component_id == "combustion":
+        source_start = lower[0]
+        source_end = upper[0]
+        _translate_mesh_axis(
+            source["mesh"],
+            axis=0,
+            delta=COMBUSTOR_ASSEMBLY_TRANSLATION_MM,
+        )
+        lower[0] += COMBUSTOR_ASSEMBLY_TRANSLATION_MM
+        upper[0] += COMBUSTOR_ASSEMBLY_TRANSLATION_MM
+        return {
+            "mode": "assembly-display-only",
+            "translation_mm": [0.0, 0.0, COMBUSTOR_ASSEMBLY_TRANSLATION_MM],
+            "source_axial_range_mm": [source_start, source_end],
+            "assembly_axial_range_mm": [lower[0], upper[0]],
+        }
+
+    if component_id == "turbine":
+        source_start = lower[2]
+        cutoff = source_start + TURBINE_ASSEMBLY_INLET_TRIM_MM
+        if cutoff >= upper[2]:
+            raise ValueError("涡轮进口展示裁剪量超过涡轮轴向长度")
+        for component in source["components"]:
+            _clip_mesh_minimum_axis(
+                component["mesh"],
+                axis=2,
+                minimum=cutoff,
+            )
+        lower[2] = cutoff
+        center = source.get("center")
+        if isinstance(center, list) and len(center) == 3:
+            center[2] = (lower[2] + upper[2]) / 2.0
+        return {
+            "mode": "assembly-display-only",
+            "inlet_trim_mm": TURBINE_ASSEMBLY_INLET_TRIM_MM,
+            "source_axial_range_mm": [source_start, upper[2]],
+            "assembly_axial_range_mm": [lower[2], upper[2]],
+        }
+
+    return {
+        "mode": "assembly-display-only",
+        "translation_mm": [0.0, 0.0, 0.0],
+    }
 
 
 def _finite_triplet(value: Any, *, label: str) -> list[float]:
@@ -141,15 +291,23 @@ def build_whole_engine_scene_from_files(
 
     components: list[dict[str, Any]] = []
     mapped_bounds: list[tuple[list[float], list[float]]] = []
+    assembly_adjustments: dict[str, dict[str, Any]] = {}
     for spec in _SOURCE_SPECS:
         source_path = source_paths.get(spec["id"])
         if source_path is None:
             raise ValueError(f"缺少 {spec['id']} 几何场景文件")
-        source = _load_source(
-            Path(source_path),
-            expected_schema=spec["schema"],
-            label=spec["label"],
+        source = deepcopy(
+            _load_source(
+                Path(source_path),
+                expected_schema=spec["schema"],
+                label=spec["label"],
+            )
         )
+        adjustment = _apply_assembly_adjustment(
+            source,
+            component_id=spec["id"],
+        )
+        assembly_adjustments[spec["id"]] = adjustment
         lower, upper = _bounds(source, label=spec["label"])
         mapping = list(spec["mapping"])
         mapped_lower = [lower[index] for index in mapping]
@@ -171,6 +329,7 @@ def build_whole_engine_scene_from_files(
             "coordinate_mapping": mapping,
             "color": spec["color"],
             "default_visible": True,
+            "assembly_adjustment": adjustment,
             "assembly_data": source,
         }
         if spec["id"] == "combustion":
@@ -185,9 +344,10 @@ def build_whole_engine_scene_from_files(
         "assembly": "compressor-combustor-turbine",
         "source_mode": "current-session-component-artifacts",
         "provenance": dict(provenance or {}),
+        "assembly_adjustments": assembly_adjustments,
         "scope": (
-            "three-existing-component-geometries; no invented transition casing, shaft, "
-            "nacelle, bypass duct, or volute"
+            "three-existing-component-geometries with display-only axial placement; "
+            "no invented transition casing, shaft, nacelle, bypass duct, or volute"
         ),
         "units": "millimeter",
         "coordinate_system": {

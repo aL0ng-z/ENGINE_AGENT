@@ -10,7 +10,9 @@ async function addMessageWithTypingEffect(type, content, speed = 15) {
 
     const metaDiv = document.createElement('div');
     metaDiv.className = 'message-meta';
-    metaDiv.textContent = new Date().toLocaleTimeString('zh-CN');
+    metaDiv.textContent = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString('zh-CN');
 
     messageDiv.appendChild(contentDiv);
     messageDiv.appendChild(metaDiv);
@@ -68,7 +70,9 @@ function startLLMStream() {
 
     const metaDiv = document.createElement('div');
     metaDiv.className = 'message-meta';
-    metaDiv.textContent = new Date().toLocaleTimeString('zh-CN');
+    metaDiv.textContent = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString('zh-CN');
 
     streamingMessageDiv.appendChild(streamingContentDiv);
     streamingMessageDiv.appendChild(metaDiv);

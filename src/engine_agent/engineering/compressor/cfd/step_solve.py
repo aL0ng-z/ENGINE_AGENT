@@ -354,12 +354,12 @@ def _run_cfd_solve(
                         rms_limit=getattr(
                             runtime.settings,
                             "cfx_convergence_rms_limit",
-                            5.0e-3,
+                            1.0e-2,
                         ),
                         max_limit=getattr(
                             runtime.settings,
                             "cfx_convergence_max_limit",
-                            5.0e-1,
+                            1.0,
                         ),
                         cfx_mondata_executable=getattr(
                             runtime.settings,
@@ -433,7 +433,7 @@ def _run_cfd_solve(
                 _report_progress(
                     "solver_monitor_ready",
                     55,
-                    "CFX 统一求解监控已就绪",
+                    "CFD 统一求解监控已就绪",
                     run_id=run_id,
                     monitor_id=monitor_group.monitor_id,
                     analysis_type="cfd",

@@ -9,7 +9,7 @@ import re
 import shutil
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from ._project_config import read_project_env
 from .monitor import (
@@ -77,6 +77,20 @@ from .full_pipeline_contracts import TurbineConditionResult, TurbinePipelineResu
 _CASE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
+def _notify_progress(
+    callback: Callable[[str, Mapping[str, Any]], None] | None,
+    event: str,
+    **payload: Any,
+) -> None:
+    if callback is None:
+        return
+    try:
+        callback(event, payload)
+    except Exception:
+        # Progress presentation must never interrupt an engineering program.
+        return
+
+
 def run_turbine_pipeline(
     *,
     case_id: str,
@@ -96,6 +110,7 @@ def run_turbine_pipeline(
     pipeline_settings: PipelineSettings | None = None,
     design_settings: TurbineDesignSettings | None = None,
     optimization_settings: TurbineOptimizationSettings | None = None,
+    progress_callback: Callable[[str, Mapping[str, Any]], None] | None = None,
 ) -> TurbinePipelineResult:
     """Run the target → Design → Optimization → one-geometry turbine chain."""
 
@@ -220,6 +235,7 @@ def run_turbine_pipeline(
             result.message = "turbine design chain completed"
             return result
 
+        _notify_progress(progress_callback, "geometry_start")
         final_parameters = run_context.geometry_input_dir / "design_table.csv"
         result.selected_parameters_csv = _write_final_parameters_csv(
             final_parameters,
@@ -272,12 +288,18 @@ def run_turbine_pipeline(
                 "formal turbine geometry did not produce one quality-approved case"
             )
         geometry_case_id = geometry_ids[0]
+        _notify_progress(
+            progress_callback,
+            "geometry_complete",
+            geometry_case_id=geometry_case_id,
+        )
 
         if not (run_cfd_design_point or run_characteristic):
             result.status = "success"
             result.message = "turbine geometry chain completed"
             return result
 
+        _notify_progress(progress_callback, "mesh_start")
         resources = load_resource_bundle(settings=settings)
         result.mesh = run_mesh_stage(
             run_dir,
@@ -294,6 +316,11 @@ def run_turbine_pipeline(
         )
         if mesh_summary is None or mesh_summary.status != "completed":
             raise RuntimeError("formal turbine mesh did not complete")
+        _notify_progress(
+            progress_callback,
+            "mesh_complete",
+            geometry_case_id=geometry_case_id,
+        )
 
         boundary_defaults = read_turbine_design_boundary_conditions(
             settings, resources.cfx_template
@@ -362,6 +389,7 @@ def run_turbine_pipeline(
             run_metadata={"target": target},
         )
 
+        _notify_progress(progress_callback, "cfx_pre_start")
         result.cfx_pre = _prepare_cfx_pairs(
             run_dir,
             geometry_case_id,
@@ -374,6 +402,11 @@ def run_turbine_pipeline(
             (item.case_id, item.condition_id): item
             for item in result.cfx_pre.manifest.conditions
         }
+        _notify_progress(
+            progress_callback,
+            "cfx_pre_complete",
+            condition_count=len(requested),
+        )
 
         accepted_pool: list[tuple[Any, Any, Path]] = []
         reference_units: dict[str, str | None] | None = None
@@ -415,6 +448,16 @@ def run_turbine_pipeline(
                 condition.condition_id,
                 message="CFX Solver running",
             )
+            _notify_progress(
+                progress_callback,
+                "solve_start",
+                condition_id=condition.condition_id,
+                is_design_point=bool(condition.is_design_point),
+                out_file=str(solver_paths["out_file"]),
+                res_file=str(solver_paths["res_file"]),
+                performance_source=str(solver_paths["performance_source"]),
+                definition_file=str(run_dir / cfx_summary.definition_path),
+            )
             solver_result, solver_summary = _solve_condition(
                 run_dir,
                 condition,
@@ -423,6 +466,20 @@ def run_turbine_pipeline(
                 settings,
             )
             condition_result.solver = solver_summary
+            _notify_progress(
+                progress_callback,
+                "solve_complete",
+                condition_id=condition.condition_id,
+                is_design_point=bool(condition.is_design_point),
+                status=(
+                    "success"
+                    if solver_summary is not None
+                    and solver_summary.status == "completed"
+                    else "error"
+                ),
+                out_file=str(solver_paths["out_file"]),
+                res_file=str(solver_paths["res_file"]),
+            )
             try:
                 terminal_evidence = publish_final_evidence(
                     out_file=solver_paths["out_file"],
@@ -488,6 +545,12 @@ def run_turbine_pipeline(
                 condition_rows.append(_condition_row(condition_result, run_dir))
                 continue
 
+            _notify_progress(
+                progress_callback,
+                "postprocess_start",
+                condition_id=condition.condition_id,
+                is_design_point=bool(condition.is_design_point),
+            )
             post_result, post_manifest = _postprocess_condition(
                 run_dir,
                 solver_result.manifest,
@@ -497,6 +560,17 @@ def run_turbine_pipeline(
             )
             result.postprocess.append(post_result)
             condition_result.postprocess = post_manifest
+            _notify_progress(
+                progress_callback,
+                "postprocess_complete",
+                condition_id=condition.condition_id,
+                is_design_point=bool(condition.is_design_point),
+                status=(
+                    "success"
+                    if post_manifest is not None and post_manifest.status == "success"
+                    else "error"
+                ),
+            )
             if post_manifest is None or post_manifest.status != "success":
                 condition_result.execution_status = "error"
                 condition_result.message = "CFD-Post did not complete"

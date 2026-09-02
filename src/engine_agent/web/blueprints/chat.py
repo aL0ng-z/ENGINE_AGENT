@@ -852,6 +852,17 @@ def chat():
                 )
             except Exception:
                 traceback.print_exc()
+                try:
+                    repository.update_turn(
+                        turn_id,
+                        status='failed',
+                        error={
+                            'type': type(exc).__name__,
+                            'message': str(exc),
+                        },
+                    )
+                except Exception:
+                    traceback.print_exc()
         services.progress.publish(
             session_id,
             {

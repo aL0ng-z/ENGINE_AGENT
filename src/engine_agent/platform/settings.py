@@ -395,14 +395,14 @@ class Settings:
             ),
             cfx_min_iterations=_read_int(
                 "ENGINE_AGENT_CFX_MIN_ITERATIONS",
-                10,
+                30,
                 environ=source,
                 minimum=1,
                 maximum=1_000_000,
             ),
             cfx_max_iterations=_read_int(
                 "ENGINE_AGENT_CFX_MAX_ITERATIONS",
-                10,
+                30,
                 environ=source,
                 minimum=1,
                 maximum=1_000_000,
@@ -463,14 +463,14 @@ class Settings:
             ),
             cfx_convergence_rms_limit=_read_float(
                 "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT",
-                5.0e-3,
+                1.0e-2,
                 environ=source,
                 minimum=1.0e-300,
                 finite=True,
             ),
             cfx_convergence_max_limit=_read_float(
                 "ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT",
-                5.0e-1,
+                1.0,
                 environ=source,
                 minimum=1.0e-300,
                 finite=True,

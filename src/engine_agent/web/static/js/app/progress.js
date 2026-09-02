@@ -104,8 +104,24 @@ let activeAgentUpdateGroup = null;
 
 // ==================== 阶段结果渐进展示 ====================
 
-const TASK_RESULT_REVEAL_DELAY_MS = 220;
+const TASK_RESULT_REVEAL_DELAY_MS = 260;
+const TASK_RESULT_CARD_GAP_MS = 320;
 const TASK_RESULT_TABLE_ROW_BATCH_SIZE = 4;
+const ENGINEERING_WORKSPACE_STAGES = new Set([
+    'visualization_start',
+    'visualization_image',
+    'visualization_interactive',
+    'visualization_unavailable',
+    'simulation_start',
+    'simulation_plan',
+    'simulation_step',
+    'solver_monitor_ready',
+    'simulation_solve_start',
+    'simulation_solve_end',
+    'characteristic_progress',
+    'simulation_complete',
+    'simulation_error'
+]);
 let taskResultRevealQueue = [];
 let activeTaskResultReveal = null;
 let taskResultRevealTimer = null;
@@ -202,6 +218,17 @@ function buildTaskResultRevealFrames(markdown) {
     return frames.length ? frames : [source];
 }
 
+function revealAgentPlanMessage(textElement, message) {
+    const frames = buildTaskResultRevealFrames(message);
+    textElement.innerHTML = renderMarkdownSafe(frames[0]);
+    frames.slice(1).forEach((frame, index) => {
+        setTimeout(() => {
+            textElement.innerHTML = renderMarkdownSafe(frame);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+        }, TASK_RESULT_REVEAL_DELAY_MS * (index + 1));
+    });
+}
+
 function currentTaskResultRevealSession() {
     return typeof sessionId === 'undefined' ? '' : String(sessionId || '');
 }
@@ -275,7 +302,7 @@ function processTaskResultRevealQueue() {
     if (isFinal) activeTaskResultReveal = null;
     taskResultRevealTimer = setTimeout(
         processTaskResultRevealQueue,
-        isFinal ? Math.min(80, TASK_RESULT_REVEAL_DELAY_MS) : TASK_RESULT_REVEAL_DELAY_MS
+        isFinal ? TASK_RESULT_CARD_GAP_MS : TASK_RESULT_REVEAL_DELAY_MS
     );
 }
 
@@ -359,9 +386,12 @@ function createAgentUpdateGroup(turnId, timestamp = null) {
     const metaElement = document.createElement('div');
     metaElement.className = 'message-meta';
     const parsedTimestamp = timestamp ? new Date(timestamp) : new Date();
+    const liveDisplayTime = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString('zh-CN');
     metaElement.textContent = Number.isNaN(parsedTimestamp.getTime())
-        ? new Date().toLocaleTimeString('zh-CN')
-        : parsedTimestamp.toLocaleTimeString('zh-CN');
+        ? liveDisplayTime
+        : (timestamp ? parsedTimestamp.toLocaleTimeString('zh-CN') : liveDisplayTime);
 
     messageElement.append(contentElement, metaElement);
     chatContainer.appendChild(messageElement);
@@ -393,7 +423,7 @@ function showAgentUpdateMessage(message, thinkingType = 'info', options = {}) {
     const textEl = document.createElement('span');
     textEl.className = 'agent-update-text';
     if (safeType === 'plan') {
-        textEl.innerHTML = renderMarkdownSafe(message);
+        revealAgentPlanMessage(textEl, message);
     } else {
         textEl.textContent = message == null ? '' : String(message);
     }
@@ -493,6 +523,21 @@ function connectProgressStream(turnId = null) {
                     && typeof syncRoutedComponent === 'function'
                 ) {
                     syncRoutedComponent(data.component_id);
+                }
+
+                // 整机长任务会在同一 SSE 中依次切换部件。工程事件到达时先同步
+                // 执行部件，再判断右侧工作区，避免涡轮等后续部件的实时监控事件
+                // 因仍停留在上一部件而被丢弃。用户主动固定工作区时仍尊重其选择。
+                if (
+                    data.component_id
+                    && ENGINEERING_WORKSPACE_STAGES.has(data.stage)
+                ) {
+                    if (typeof rememberExecutionComponent === 'function') {
+                        rememberExecutionComponent(data.component_id);
+                    }
+                    if (typeof syncRoutedComponent === 'function') {
+                        syncRoutedComponent(data.component_id);
+                    }
                 }
 
                 // ✅ 处理Agent协作状态更新
@@ -657,27 +702,28 @@ function connectProgressStream(turnId = null) {
                     }
                 }
 
-                // ✅ 处理仿真进度开始
-                if (data.stage === 'simulation_start' && eventTargetsActiveWorkspace(data)) {
+                // 仿真流程卡属于统一聊天区，不应受右侧当前工作区筛选影响。
+                // 运行卡与 Viewer 仍只投影到事件所属的活动部件工作区。
+                if (data.stage === 'simulation_start') {
                     console.log('[SSE] ✅ CFD仿真开始, target:', data.target_task);
                     currentSimulationTargetTask = data.target_task || 'cfd_visualization';
-                    upsertSimulationRun(data, {
-                        analysisType: data.analysis_type || (
-                            String(data.target_task || '').startsWith('structural_') ? 'structural' : 'cfd'
-                        ),
-                        computationStatus: 'running',
-                        viewerStatus: 'pending',
-                        artifactId: '',
-                        visualizationUrl: ''
-                    });
-                    if (!hasRunningSimulationSolves()) {
-                        showSimulationProgress(currentSimulationTargetTask);
+                    showSimulationProgress(currentSimulationTargetTask);
+                    if (eventTargetsActiveWorkspace(data)) {
+                        upsertSimulationRun(data, {
+                            analysisType: data.analysis_type || (
+                                String(data.target_task || '').startsWith('structural_') ? 'structural' : 'cfd'
+                            ),
+                            computationStatus: 'running',
+                            viewerStatus: 'pending',
+                            artifactId: '',
+                            visualizationUrl: ''
+                        });
+                        filterHistoryByType('flowfield_interactive');
                     }
-                    filterHistoryByType('flowfield_interactive');
                 }
 
                 // ✅ 处理仿真步骤更新
-                if (data.stage === 'simulation_step' && eventTargetsActiveWorkspace(data)) {
+                if (data.stage === 'simulation_step') {
                     console.log('[SSE] ✅ 仿真步骤:', data.message);
                     updateSimulationStep(data.message, data.progress);
                 }
@@ -738,7 +784,7 @@ function connectProgressStream(turnId = null) {
                 }
 
                 // ✅ 处理特性线计算进度
-                if (data.stage === 'characteristic_progress' && eventTargetsActiveWorkspace(data)) {
+                if (data.stage === 'characteristic_progress') {
                     console.log('[SSE] ✅ 特性线进度:', data.event, '方案:', data.scheme_index);
                     const charEvent = data.event;
                     const charScheme = data.scheme_index || 1;
@@ -856,56 +902,73 @@ function connectProgressStream(turnId = null) {
                             `方案${charScheme} 特性图${completionLabel}：完整 ${successfulLines} 根，部分 ${partialLines} 根，取消 ${cancelledLines} 根，失败 ${failedLines} 根，有效工况点 ${Math.floor(actualPoints)}${cacheSummary}`,
                             100
                         );
-                        hideSimulationSolveUI(
-                            data.monitor_id || data.run_id || charScheme,
-                            false,
-                            Boolean(data.monitor_id)
-                        );
+                        if (eventTargetsActiveWorkspace(data)) {
+                            hideSimulationSolveUI(
+                                data.monitor_id || data.run_id || charScheme,
+                                false,
+                                Boolean(data.monitor_id)
+                            );
+                        }
                     }
                 }
 
                 // ✅ 处理仿真执行计划
-                if (data.stage === 'simulation_plan' && eventTargetsActiveWorkspace(data)) {
+                if (data.stage === 'simulation_plan') {
                     console.log('[SSE] ✅ 仿真执行计划:', data.message);
                     document.getElementById('simulationProgressTitle').textContent = data.message;
                 }
 
                 // ✅ 处理仿真完成
-                if (data.stage === 'simulation_complete' && eventTargetsActiveWorkspace(data)) {
+                if (data.stage === 'simulation_complete') {
                     console.log('[SSE] ✅ CFD仿真完成');
                     hideSimulationProgress();
-                    hideSimulationSolveUI(data.run_id || data.scheme_index);
-                    upsertSimulationRun(data, {
-                        analysisType: data.analysis_type || 'cfd',
-                        computationStatus: 'completed'
-                    });
-                    renderSimulationRunCards();
+                    if (eventTargetsActiveWorkspace(data)) {
+                        hideSimulationSolveUI(data.run_id || data.scheme_index);
+                        const resultImageUrl = artifactUrlFromPayload(
+                            data,
+                            ['image_artifact_id'],
+                            ['result_image_path', 'image_path']
+                        );
+                        upsertSimulationRun(data, {
+                            analysisType: data.analysis_type || 'cfd',
+                            computationStatus: 'completed',
+                            resultImageUrl,
+                            resultImageLabel: data.label || (
+                                data.analysis_type === 'characteristic'
+                                    ? '特性图'
+                                    : 'CFD 结果图'
+                            )
+                        });
+                        renderSimulationRunCards();
 
-                    // 🆕 仿真完成后，刷新方案预览（可能生成了新版本）
-                    if (activeComponentId === 'compressor') {
-                        console.log('[SolutionPreview] 检测到仿真完成，重新加载方案预览');
-                        SolutionPreview.loadCurrentSession();
+                        // 🆕 仿真完成后，刷新方案预览（可能生成了新版本）
+                        if (activeComponentId === 'compressor') {
+                            console.log('[SolutionPreview] 检测到仿真完成，重新加载方案预览');
+                            SolutionPreview.loadCurrentSession();
+                        }
                     }
                 }
 
                 // ✅ 处理仿真错误
-                if (data.stage === 'simulation_error' && eventTargetsActiveWorkspace(data)) {
+                if (data.stage === 'simulation_error') {
                     console.log('[SSE] ❌ CFD仿真错误:', data.message);
                     hideSimulationProgress();
-                    if (data.run_id || data.scheme_index) {
-                        hideSimulationSolveUI(data.run_id || data.scheme_index, false);
+                    if (eventTargetsActiveWorkspace(data)) {
+                        if (data.run_id || data.scheme_index) {
+                            hideSimulationSolveUI(data.run_id || data.scheme_index, false);
+                        }
+                        upsertSimulationRun(data, {
+                            analysisType: data.analysis_type || 'cfd',
+                            computationStatus: 'failed',
+                            presentationMessage: data.message || ''
+                        });
+                        if (hasRunningSimulationSolves()) {
+                            renderSimulationMonitorUI();
+                        } else {
+                            renderSimulationRunCards();
+                        }
                     }
-                    upsertSimulationRun(data, {
-                        analysisType: data.analysis_type || 'cfd',
-                        computationStatus: 'failed',
-                        presentationMessage: data.message || ''
-                    });
-                    if (hasRunningSimulationSolves()) {
-                        renderSimulationMonitorUI();
-                        addMessage('assistant', `⚠️ ${data.message || '部分仿真任务失败，其余方案继续运行'}`);
-                    } else {
-                        renderSimulationRunCards();
-                    }
+                    addMessage('assistant', `⚠️ ${data.message || '部分仿真任务失败，其余方案继续运行'}`);
                 }
 
                 // ✅ 只处理扩散采样阶段 (stage === 'sampling')
@@ -1181,7 +1244,10 @@ function connectProgressStream(turnId = null) {
                         resultMessage += `\n\n🔄 *${nextTaskHint}*`;
                     }
 
-                    addMessage('assistant', resultMessage);
+                    if (typeof advanceWorkflowDisplayTimeForCharacteristic === 'function') {
+                        advanceWorkflowDisplayTimeForCharacteristic(data);
+                    }
+                    enqueueTaskResultReveal(resultMessage, {turnId: streamTurnId});
 
                     // 🆕 如果是设计任务完成，刷新方案预览
                     if (
@@ -1612,7 +1678,9 @@ function addMessage(type, content) {
 
     const metaDiv = document.createElement('div');
     metaDiv.className = 'message-meta';
-    metaDiv.textContent = new Date().toLocaleTimeString('zh-CN');
+    metaDiv.textContent = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString('zh-CN');
 
     messageDiv.appendChild(contentDiv);
     messageDiv.appendChild(metaDiv);
