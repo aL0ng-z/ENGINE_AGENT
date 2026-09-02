@@ -22,17 +22,17 @@ dependencies = [
     "flask-cors==6.0.5",
     "python-dotenv==1.2.2",
     "requests==2.34.2",
-    "numpy==1.24.3",
+    "numpy==2.4.6",
     "h5py==3.16.0",
-    "pandas==2.0.3",
+    "pandas==3.0.3",
     "pymoo==0.6.1.6",
-    "scipy==1.11.1",
+    "scipy==1.17.1",
     # Preserve compatibility with the existing serialized model checkpoints.
     "torch==2.5.1",
     "torchsummary==1.5.1",
     "einops==0.8.1",
-    "matplotlib==3.7.2",
-    "pydantic==2.12.5",
+    "matplotlib==3.11.0",
+    "pydantic==2.13.4",
     "typing-extensions==4.15.0",
 ]
 
