@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 from engine_agent.engineering.compressor.optimization import pymoo_runner, service
 from engine_agent.engineering.compressor.optimization.artifacts import (
     FilesystemOptimizationArtifactWriter,
@@ -19,19 +20,21 @@ from engine_agent.engineering.compressor.optimization.pymoo_runner import (
     run_pymoo,
 )
 from engine_agent.engineering.compressor.optimization.tool import BladeOptimizationInput
+from engine_agent.engineering.compressor.run_lifecycle import infer_run_identity
+from engine_agent.tooling import ExecutionContext
 
 
 def _performance(flow: float, efficiency: float, pressure_ratio: float = 1.5) -> dict[str, float]:
     return {
-        "flow": flow,
-        "efficiency": efficiency,
-        "pressure_ratio": pressure_ratio,
+        "MassOut": flow,
+        "IsEff2": efficiency,
+        "PressRatio": pressure_ratio,
     }
 
 
 def test_tool_contract_keeps_scalar_all_but_rejects_all_in_algorithm_list() -> None:
     base = {
-        "initial_design": [0.0] * 21,
+        "params_22d": list(BLADE_22D_BASELINE),
         "initial_performance": _performance(15.0, 0.85),
     }
     assert BladeOptimizationInput(**base, algorithm="all").algorithm == "all"
@@ -41,17 +44,44 @@ def test_tool_contract_keeps_scalar_all_but_rejects_all_in_algorithm_list() -> N
         BladeOptimizationInput(**base, algorithms=["unknown"])
 
 
+def test_optimization_run_identity_uses_design_reference_not_output_filename() -> None:
+    payload = BladeOptimizationInput(
+        params_22d=list(BLADE_22D_BASELINE),
+        initial_performance=_performance(15.0, 0.85),
+        design_task_id="task_20260721_190000",
+        scheme_index=2,
+        design_version=3,
+        task_id="20260721_190100_scheme2",
+    )
+    context = ExecutionContext(
+        session_id="session-identity",
+        execution_id="execution-identity",
+        turn_id="turn-identity",
+    )
+
+    identity = infer_run_identity(
+        "blade_optimization_tool",
+        payload,
+        context,
+        "optimization",
+    )
+
+    assert identity.design_task_id == "task_20260721_190000"
+    assert identity.scheme_index == 2
+    assert identity.design_version == 3
+
+
 def test_soft_and_hard_constraint_math_uses_configured_tolerances() -> None:
-    objectives = ({"metric": "efficiency", "type": "maximize", "weight": 1.0},)
+    objectives = ({"metric": "IsEff2", "type": "maximize", "weight": 1.0},)
     constraints = (
         {
-            "metric": "flow",
+            "metric": "MassOut",
             "value": 15.0,
             "tolerance": 0.02,
             "penalty_weight": 0.01,
         },
         {
-            "metric": "pressure_ratio",
+            "metric": "PressRatio",
             "value": 1.5,
             "tolerance": 0.02,
             "penalty_weight": 0.01,
@@ -75,8 +105,8 @@ def test_soft_and_hard_constraint_math_uses_configured_tolerances() -> None:
 def test_relative_constraint_rejects_zero_target() -> None:
     with pytest.raises(ValueError, match="目标值必须是大于 0"):
         ObjectivePolicy(
-            ({"metric": "efficiency", "type": "maximize", "weight": 1.0},),
-            ({"metric": "flow", "value": 0.0, "tolerance": 0.02},),
+            ({"metric": "IsEff2", "type": "maximize", "weight": 1.0},),
+            ({"metric": "MassOut", "value": 0.0, "tolerance": 0.02},),
             "hard",
         )
 
@@ -85,23 +115,23 @@ def test_optimization_config_defaults_and_overrides_are_compatible() -> None:
     initial = _performance(15.0, 0.86, 1.5)
     defaults = service._parse_optimization_config(initial, None)
     assert defaults["constraint_mode"] == "soft"
-    assert defaults["flow_tolerance"] == 0.02
-    assert defaults["efficiency_tolerance"] == 0.02
-    assert defaults["pressure_ratio_tolerance"] == 0.02
+    assert defaults["MassOut_tolerance"] == 0.02
+    assert defaults["IsEff2_tolerance"] == 0.02
+    assert defaults["PressRatio_tolerance"] == 0.02
 
     overridden = service._parse_optimization_config(
         initial,
         {
-            "primary_objective": "efficiency",
+            "primary_objective": "IsEff2",
             "target_type": "maximize",
             "constraint_mode": "hard",
-            "flow_tolerance": 0.01,
-            "pressure_ratio_penalty_weight": 0.2,
+            "MassOut_tolerance": 0.01,
+            "PressRatio_penalty_weight": 0.2,
         },
     )
     assert overridden["constraint_mode"] == "hard"
-    assert overridden["flow_tolerance"] == 0.01
-    assert overridden["pressure_ratio_penalty_weight"] == 0.2
+    assert overridden["MassOut_tolerance"] == 0.01
+    assert overridden["PressRatio_penalty_weight"] == 0.2
 
 
 def test_isres_stochastic_ranking_uses_platform_c_long_indices(
@@ -139,7 +169,7 @@ def test_isres_stochastic_ranking_uses_platform_c_long_indices(
     monkeypatch.setattr(pymoo_runner, "load_function", fake_load_function)
     random_state = np.random.default_rng(7)
     population = FakePopulation()
-    algorithm = pymoo_runner.build_algorithm("isres", np.full(21, 0.5), 5, seed=7)
+    algorithm = pymoo_runner.build_algorithm("isres", np.full(22, 0.5), 5, seed=7)
 
     result = pymoo_runner._CCompatibleStochasticRankingSurvival(0.45)._do(
         FakeProblem(),
@@ -150,15 +180,15 @@ def test_isres_stochastic_ranking_uses_platform_c_long_indices(
 
     assert result is population
     assert isinstance(algorithm.survival, pymoo_runner._CCompatibleStochasticRankingSurvival)
-    assert captured["dtype"] == np.dtype("long")
+    assert captured["dtype"] == np.dtype(np.intp)
     assert captured["random_state"] is random_state
 
 
 @pytest.mark.parametrize("algorithm", PYMOO_ALGORITHMS)
 def test_each_pymoo_algorithm_runs_vectorized_and_keeps_initial_seed(algorithm: str) -> None:
     policy = ObjectivePolicy(
-        ({"metric": "efficiency", "type": "maximize", "weight": 1.0},),
-        ({"metric": "flow", "value": 0.5, "tolerance": 0.2, "penalty_weight": 0.01},),
+        ({"metric": "IsEff2", "type": "maximize", "weight": 1.0},),
+        ({"metric": "MassOut", "value": 0.5, "tolerance": 0.2, "penalty_weight": 0.01},),
         "hard",
     )
     batches: list[np.ndarray] = []
@@ -174,7 +204,7 @@ def test_each_pymoo_algorithm_runs_vectorized_and_keeps_initial_seed(algorithm: 
             for row in batch
         ]
 
-    initial = np.full(21, 0.5)
+    initial = np.full(22, 0.5)
     result = run_pymoo(
         algorithm,
         initial,
@@ -188,7 +218,7 @@ def test_each_pymoo_algorithm_runs_vectorized_and_keeps_initial_seed(algorithm: 
 
     assert any(np.array_equal(row, initial) for row in batches[0])
     assert len(result["history"]) == 2
-    assert result["params"].shape == (21,)
+    assert result["params"].shape == (22,)
     assert np.all((0.0 <= result["params"]) & (result["params"] <= 1.0))
     assert result["evaluations"] == sum(len(batch) for batch in batches)
 
@@ -199,7 +229,7 @@ def test_all_runs_five_pymoo_algorithms_and_llm_separately(monkeypatch: pytest.M
 
     monkeypatch.setattr(
         service,
-        "_raw_unit_batch_adapter",
+        "_unit_batch_evaluator",
         lambda runtime, context: lambda rows: [_performance(15.0, 0.85) for _ in rows],
     )
 
@@ -222,19 +252,22 @@ def test_all_runs_five_pymoo_algorithms_and_llm_separately(monkeypatch: pytest.M
 
     def fake_llm(*args, **kwargs):
         llm_calls.append(True)
-        return np.full(21, 0.5), 0.85, 5, []
+        return np.full(22, 0.5), 0.85, 5, []
 
     monkeypatch.setattr(service, "run_pymoo", fake_pymoo)
     monkeypatch.setattr(service, "run_llm", fake_llm)
-    monkeypatch.setattr(service, "save_optimization_history", lambda *args, **kwargs: None)
-    monkeypatch.setattr(service, "plot_optimization_history", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_write_artifacts",
+        lambda *args, **kwargs: {"history": "history.json"},
+    )
     runtime = SimpleNamespace(
         optimization_llm_factory=lambda **kwargs: object(),
         optimization_artifact_writer=object(),
     )
 
     result = service.optimize_blade_simple(
-        service.params_to_actual(np.full(21, 0.5)),
+        service.params_to_actual(np.full(22, 0.5)),
         algorithm="all",
         max_generations=1,
         population_size=5,
@@ -256,7 +289,7 @@ def test_all_keeps_all_results_when_only_one_algorithm_succeeds(
 ) -> None:
     monkeypatch.setattr(
         service,
-        "_raw_unit_batch_adapter",
+        "_unit_batch_evaluator",
         lambda runtime, context: lambda rows: [_performance(15.0, 0.85) for _ in rows],
     )
 
@@ -282,15 +315,18 @@ def test_all_keeps_all_results_when_only_one_algorithm_succeeds(
     monkeypatch.setattr(
         service, "run_llm", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError())
     )
-    monkeypatch.setattr(service, "save_optimization_history", lambda *args, **kwargs: None)
-    monkeypatch.setattr(service, "plot_optimization_history", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_write_artifacts",
+        lambda *args, **kwargs: {"history": "history.json"},
+    )
     runtime = SimpleNamespace(
         optimization_llm_factory=lambda **kwargs: object(),
         optimization_artifact_writer=object(),
     )
 
     result = service.optimize_blade_simple(
-        service.params_to_actual(np.full(21, 0.5)),
+        service.params_to_actual(np.full(22, 0.5)),
         algorithm="all",
         max_generations=1,
         population_size=5,
@@ -300,8 +336,23 @@ def test_all_keeps_all_results_when_only_one_algorithm_succeeds(
     )
 
     assert result["success"] is True
-    assert [item["algorithm"] for item in result["all_results"]] == ["ga"]
-    assert result["all_results"][0]["constraint_mode"] == "soft"
+    assert [item["algorithm"] for item in result["all_results"]] == [
+        "ga",
+        "de",
+        "pso",
+        "es",
+        "isres",
+        "llm",
+    ]
+    assert [item["status"] for item in result["all_results"]] == [
+        "success",
+        "error",
+        "error",
+        "error",
+        "error",
+        "error",
+    ]
+    assert {item["constraint_mode"] for item in result["all_results"]} == {"soft"}
 
 
 def test_algorithm_subset_keeps_order_diagnostics_and_selects_nonfinal_best(
@@ -310,7 +361,7 @@ def test_algorithm_subset_keeps_order_diagnostics_and_selects_nonfinal_best(
     calls: list[tuple[str, int, np.ndarray]] = []
     monkeypatch.setattr(
         service,
-        "_raw_unit_batch_adapter",
+        "_unit_batch_evaluator",
         lambda runtime, context: lambda rows: [_performance(15.0, 0.85) for _ in rows],
     )
 
@@ -336,15 +387,18 @@ def test_algorithm_subset_keeps_order_diagnostics_and_selects_nonfinal_best(
         }
 
     monkeypatch.setattr(service, "run_pymoo", fake_pymoo)
-    monkeypatch.setattr(service, "save_optimization_history", lambda *args, **kwargs: None)
-    monkeypatch.setattr(service, "plot_optimization_history", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_write_artifacts",
+        lambda *args, **kwargs: {"history": "history.json"},
+    )
     runtime = SimpleNamespace(
         optimization_llm_factory=lambda **kwargs: object(),
         optimization_artifact_writer=object(),
     )
 
     result = service.optimize_blade_simple(
-        service.params_to_actual(np.full(21, 0.5)),
+        service.params_to_actual(np.full(22, 0.5)),
         algorithms=["ga", "pso", "ga", "de"],
         algorithm="pso",
         max_generations=1,
@@ -380,7 +434,7 @@ def test_hard_mode_excludes_infeasible_results_and_returns_diagnostics(
 ) -> None:
     monkeypatch.setattr(
         service,
-        "_raw_unit_batch_adapter",
+        "_unit_batch_evaluator",
         lambda runtime, context: lambda rows: [_performance(15.0, 0.85) for _ in rows],
     )
 
@@ -401,24 +455,29 @@ def test_hard_mode_excludes_infeasible_results_and_returns_diagnostics(
         }
 
     monkeypatch.setattr(service, "run_pymoo", infeasible_pymoo)
-    monkeypatch.setattr(service, "save_optimization_history", lambda *args, **kwargs: None)
-    monkeypatch.setattr(service, "plot_optimization_history", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        service,
+        "_write_artifacts",
+        lambda *args, **kwargs: {"history": "history.json"},
+    )
     runtime = SimpleNamespace(
         optimization_llm_factory=lambda **kwargs: object(),
         optimization_artifact_writer=object(),
     )
 
     result = service.optimize_blade_simple(
-        service.params_to_actual(np.full(21, 0.5)),
+        service.params_to_actual(np.full(22, 0.5)),
         algorithms=["ga", "de"],
         max_generations=1,
         population_size=5,
         runtime=runtime,
         verbose=False,
         seed=3,
-        constraint_mode="hard",
-        flow_target="equal",
-        flow_value=15.0,
+        optimization_config={
+            "constraint_mode": "hard",
+            "MassOut_target": "equal",
+            "MassOut_value": 15.0,
+        },
     )
 
     assert result["success"] is False
@@ -440,16 +499,13 @@ def test_invalid_structured_algorithm_contract_is_rejected(algorithms: list[str]
         optimization_llm_factory=lambda **kwargs: object(),
         optimization_artifact_writer=object(),
     )
-    result = service.optimize_blade_simple(
-        service.params_to_actual(np.full(21, 0.5)),
-        algorithms=algorithms,
-        runtime=runtime,
-        verbose=False,
-    )
-
-    assert result["success"] is False
-    assert result["status"] == "error"
-    assert result["selected_output"] is None
+    with pytest.raises(ValueError):
+        service.optimize_blade_simple(
+            service.params_to_actual(np.full(22, 0.5)),
+            algorithms=algorithms,
+            runtime=runtime,
+            verbose=False,
+        )
 
 
 def test_comprehensive_history_keeps_algorithm_errors_in_request_order() -> None:
@@ -465,7 +521,7 @@ def test_comprehensive_history_keeps_algorithm_errors_in_request_order() -> None
             {
                 "algorithm": "ga",
                 "status": "success",
-                "optimized_design": [0.1] * 21,
+                "optimized_design": [0.1] * 22,
                 "optimized_performance": _performance(15.0, 0.9),
                 "history": [],
             },
@@ -476,7 +532,7 @@ def test_comprehensive_history_keeps_algorithm_errors_in_request_order() -> None
             },
         ],
         _performance(15.0, 0.85),
-        [{"metric": "efficiency", "type": "maximize"}],
+        [{"metric": "IsEff2", "type": "maximize"}],
         [],
         2,
         5,

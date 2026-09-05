@@ -459,7 +459,16 @@ class FlowAnalysisMixin:
             print(f"\n[Info] 计算激波拟合线...")
             for h_key in active_heights:
                 if h_key in self.shock_meshes:
-                    shock_points = self.shock_meshes[h_key].points
+                    shock_mesh = self.shock_meshes[h_key]
+                    shock_points = shock_mesh.points
+                    domain_scalar = getattr(
+                        self, "domain_id_scalar", "__engine_agent_domain_id"
+                    )
+                    shock_domain_ids = (
+                        np.asarray(shock_mesh[domain_scalar], dtype=np.int16)
+                        if domain_scalar in shock_mesh.point_data
+                        else None
+                    )
 
                     # 根据中心点分组拟合
                     if h_key in self.shock_centers:
@@ -474,6 +483,13 @@ class FlowAnalysisMixin:
                             n_points_for_fit = max(10, len(shock_points) // len(centers))
                             closest_indices = np.argsort(distances)[:n_points_for_fit]
                             group_points = shock_points[closest_indices]
+                            domain_id = None
+                            if shock_domain_ids is not None:
+                                ids, counts = np.unique(
+                                    shock_domain_ids[closest_indices], return_counts=True
+                                )
+                                if ids.size:
+                                    domain_id = int(ids[np.argmax(counts)])
 
                             # 提取前缘点并拟合
                             if self.fitted_line_params.get("use_all_points", False):
@@ -486,6 +502,12 @@ class FlowAnalysisMixin:
 
                             fitted_line = self.fit_line_to_points(fit_points)
                             if fitted_line:
+                                if domain_id is not None:
+                                    fitted_line[domain_scalar] = np.full(
+                                        fitted_line.n_points,
+                                        domain_id,
+                                        dtype=np.int16,
+                                    )
                                 fitted_lines.append(fitted_line)
                                 print(f"[Info] ✓ 切片 {h_key}: 激波拟合线 {i+1} 创建成功")
 
@@ -497,7 +519,16 @@ class FlowAnalysisMixin:
             print(f"\n[Info] 计算泄漏流拟合线...")
             for h_key in active_heights:
                 if h_key in self.leakage_meshes:
-                    leakage_points = self.leakage_meshes[h_key].points
+                    leakage_mesh = self.leakage_meshes[h_key]
+                    leakage_points = leakage_mesh.points
+                    domain_scalar = getattr(
+                        self, "domain_id_scalar", "__engine_agent_domain_id"
+                    )
+                    leakage_domain_ids = (
+                        np.asarray(leakage_mesh[domain_scalar], dtype=np.int16)
+                        if domain_scalar in leakage_mesh.point_data
+                        else None
+                    )
 
                     # 根据中心点分组拟合
                     if h_key in self.leakage_centers:
@@ -510,6 +541,13 @@ class FlowAnalysisMixin:
                             n_points_for_fit = max(10, len(leakage_points) // len(centers))
                             closest_indices = np.argsort(distances)[:n_points_for_fit]
                             group_points = leakage_points[closest_indices]
+                            domain_id = None
+                            if leakage_domain_ids is not None:
+                                ids, counts = np.unique(
+                                    leakage_domain_ids[closest_indices], return_counts=True
+                                )
+                                if ids.size:
+                                    domain_id = int(ids[np.argmax(counts)])
 
                             # 提取前缘点并拟合
                             if self.fitted_line_params.get("use_all_points", False):
@@ -522,6 +560,12 @@ class FlowAnalysisMixin:
 
                             fitted_line = self.fit_line_to_points(fit_points)
                             if fitted_line:
+                                if domain_id is not None:
+                                    fitted_line[domain_scalar] = np.full(
+                                        fitted_line.n_points,
+                                        domain_id,
+                                        dtype=np.int16,
+                                    )
                                 fitted_lines.append(fitted_line)
                                 print(f"[Info] ✓ 切片 {h_key}: 泄漏流拟合线 {i+1} 创建成功")
 
@@ -649,6 +693,11 @@ class FlowAnalysisMixin:
                     s_mesh["wall_distance"] = mesh[wall_distance_var][shock_mask]
                 if mach_variable in mesh.point_data:
                     s_mesh["mach_number"] = mesh[mach_variable][shock_mask]
+                domain_scalar = getattr(
+                    self, "domain_id_scalar", "__engine_agent_domain_id"
+                )
+                if domain_scalar in mesh.point_data:
+                    s_mesh[domain_scalar] = mesh[domain_scalar][shock_mask]
 
                 self.shock_meshes[h_key] = s_mesh
 
@@ -809,6 +858,11 @@ class FlowAnalysisMixin:
                 l_mesh["entropy"] = entropy[selected_indices]
                 if "Wall Distance [ m ]" in mesh.point_data:
                     l_mesh["wall_distance"] = mesh["Wall Distance [ m ]"][selected_indices]
+                domain_scalar = getattr(
+                    self, "domain_id_scalar", "__engine_agent_domain_id"
+                )
+                if domain_scalar in mesh.point_data:
+                    l_mesh[domain_scalar] = mesh[domain_scalar][selected_indices]
 
                 self.leakage_meshes[h_key] = l_mesh
 

@@ -46,10 +46,8 @@ def structural_simulation_tool(
         * "structural_visualization" - 完整流程（默认）
     - task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）
     - version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）
-    - rotation_speed (float): 转速(rpm)，默认22080
-    - density (float): 材料密度(kg/m³)，默认7850（钢）
-    - youngs_modulus (float): 杨氏模量(Pa)，默认2.1e11（钢）
-    - poisson_ratio (float): 泊松比，默认0.3（钢）
+    - rotation_speed (float): 转速(rpm)，默认61000；写入求解器前转换为rad/s
+    - density / youngs_modulus / poisson_ratio: 可选显式材料覆盖；未传时保留迁移模板
 
     返回值：
     包含执行状态、完成步骤、各步骤结果的字典
@@ -99,7 +97,11 @@ def structural_simulation_tool(
         }
 
 
-def structural_status_check_tool(scheme_index: int = 1) -> dict:
+def structural_status_check_tool(
+    scheme_index: int = 1,
+    task_id: str = None,
+    version: int = None,
+) -> dict:
     """
     检查指定方案的结构强度分析文件状态
 
@@ -110,6 +112,8 @@ def structural_status_check_tool(scheme_index: int = 1) -> dict:
 
     参数说明：
     - scheme_index (int): 方案索引（1-indexed，默认1）
+    - task_id (str): 设计任务ID（可选，与 version 一起精确查询）
+    - version (int): 设计版本号（可选）
 
     返回值：
     包含文件状态和可执行任务的字典
@@ -117,12 +121,22 @@ def structural_status_check_tool(scheme_index: int = 1) -> dict:
     try:
         from engine_agent.engineering.compressor.geometry.status import (
             detect_scheme_structural_status,
+            detect_versioned_scheme_status,
             latest_manifest_status,
         )
 
-        status = latest_manifest_status("structural", scheme_index)
+        status = latest_manifest_status(
+            "structural",
+            scheme_index,
+            design_task_id=task_id,
+            design_version=version,
+        )
         if status is None:
-            status = detect_scheme_structural_status(scheme_index)
+            status = (
+                detect_versioned_scheme_status(task_id, scheme_index, version)
+                if task_id
+                else detect_scheme_structural_status(scheme_index)
+            )
         return {"status": "success", "scheme_index": scheme_index, "structural_status": status}
     except ExecutionCancelled:
         raise

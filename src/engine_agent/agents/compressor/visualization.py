@@ -13,7 +13,8 @@ from .design_state import (
 from .prompts import get_lang_from_state, get_msg
 from ..shared import callbacks
 from .planning import (
-    BLADE_21D_PARAMS,
+    BLADE_22D_PARAMS,
+    BLADE_22D_PARAMS_ORDER,
     _extract_version_info,
     _handle_next_task,
     clear_followup_state,
@@ -47,6 +48,7 @@ def _report_visualization_progress(
                 "stage": stage,
                 "progress": progress,
                 "message": message,
+                "component_id": "compressor",
                 "event_id": f"viz_event_{uuid.uuid4().hex}",
             }
             data.update(kwargs)
@@ -55,13 +57,80 @@ def _report_visualization_progress(
             print(f"[可视化进度回调错误] {exc}")
 
 
+def _geometry_gallery_entries(
+    scheme_index: int,
+    visualization: Dict[str, Any],
+    generation_id: str,
+) -> List[Dict[str, Any]]:
+    """Return ordered 2D-then-3D gallery entries for one scheme."""
+
+    raw_views = visualization.get("views")
+    if isinstance(raw_views, list) and raw_views:
+        entries: List[Dict[str, Any]] = []
+        for view in raw_views:
+            if not isinstance(view, dict) or not view.get("image_path"):
+                continue
+            entries.append(
+                {
+                    "scheme": int(scheme_index),
+                    "type": "visualization",
+                    "view": view.get("view", ""),
+                    "label": view.get("label") or f"方案{scheme_index}",
+                    "image_path": view.get("image_path", ""),
+                    "json_path": view.get("json_path", ""),
+                    "generation_id": generation_id,
+                }
+            )
+        if entries:
+            return entries
+    return [
+        {
+            "scheme": int(scheme_index),
+            "type": "visualization",
+            "label": f"方案{scheme_index}",
+            "image_path": visualization.get("image_path", ""),
+            "json_path": visualization.get("json_path", ""),
+            "generation_id": generation_id,
+        }
+    ]
+
+
+def _record_whole_engine_geometry_provenance(
+    state: Dict[str, Any],
+    *,
+    task_id: str,
+    scheme_index: int,
+    design_version: int,
+) -> None:
+    component_state = state.get("component_state")
+    source = (
+        component_state.get("overall_requirement_source")
+        if isinstance(component_state, dict)
+        else None
+    )
+    if not isinstance(source, dict):
+        state.pop("geometry_provenance", None)
+        return
+    state["geometry_provenance"] = {
+        "component_id": "compressor",
+        "overall_run_id": source.get("overall_run_id"),
+        "overall_scheme_index": int(source.get("overall_scheme_index") or 1),
+        "design_task_id": task_id,
+        "design_version": int(design_version),
+        "component_scheme_index": int(scheme_index),
+        "geometry_run_id": None,
+        "visualization_path": state.get("visualization_path"),
+        "visualization_json_path": state.get("visualization_json_path"),
+    }
+
+
 def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
     """
     可视化专家Agent - 增强版（支持多方案可视化）
 
     功能：
     1. 支持从设计结果CSV可视化指定方案
-    2. 支持用户手动输入21维参数的可视化
+    2. 支持用户手动输入22维参数的可视化
     3. 支持多方案选择（类似评估和优化专家）
     4. 通过几何生成模块生成真实DAT文件
     5. 使用Plot_blade进行高级3D可视化
@@ -93,7 +162,11 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
             print(f"[VisualizationExpert] 从task_results加载设计结果")
 
         # ==================== 情况1：使用已有设计结果（支持多方案选择） ====================
-        if use_existing is True and design_params and "第1个设计结果" in design_params:
+        if (
+            use_existing is not False
+            and design_params
+            and design_params.get("designs")
+        ):
             print(f"[VisualizationExpert] 使用已有设计结果进行可视化")
 
             # 获取可用方案数量
@@ -231,14 +304,9 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
                     viz_info = visualizations[idx]
                     state["visualization_path"] = viz_info.get("image_path", "")
                     state["visualization_json_path"] = viz_info.get("json_path", "")
-                    state["_visualization_all_schemes"] = [
-                        {
-                            "scheme": int(idx),
-                            "image_path": state["visualization_path"],
-                            "json_path": state["visualization_json_path"],
-                            "generation_id": visualization_generation_id,
-                        }
-                    ]
+                    state["_visualization_all_schemes"] = _geometry_gallery_entries(
+                        int(idx), viz_info, visualization_generation_id
+                    )
 
                     lang = get_lang_from_state(state)
                     scheme_label = f"Scheme {idx}" if lang == "en" else f"方案{idx}"
@@ -283,13 +351,10 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
                         img_path = viz_info.get("image_path", "")
                         json_path = viz_info.get("json_path", "")
 
-                        all_paths.append(
-                            {
-                                "scheme": idx,
-                                "image_path": img_path,
-                                "json_path": json_path,
-                                "generation_id": visualization_generation_id,
-                            }
+                        all_paths.extend(
+                            _geometry_gallery_entries(
+                                int(idx), viz_info, visualization_generation_id
+                            )
                         )
 
                         scheme_label = f"Scheme {idx}" if lang == "en" else f"方案{idx}"
@@ -330,14 +395,9 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 state["visualization_path"] = viz_result.get("image_path", "")
                 state["visualization_json_path"] = viz_result.get("json_path", "")
                 selected_scheme = int(selected_schemes[0]) if selected_schemes else 1
-                state["_visualization_all_schemes"] = [
-                    {
-                        "scheme": selected_scheme,
-                        "image_path": state["visualization_path"],
-                        "json_path": state["visualization_json_path"],
-                        "generation_id": visualization_generation_id,
-                    }
-                ]
+                state["_visualization_all_schemes"] = _geometry_gallery_entries(
+                    selected_scheme, viz_result, visualization_generation_id
+                )
                 response_msg = get_msg("viz_completed_existing", lang) + "\n\n"
                 response_msg += get_msg("image_path", lang, path=state["visualization_path"])
 
@@ -350,6 +410,15 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
                     task_id,
                     selected_schemes,
                     scheme_versions,
+                )
+                visualized_scheme = int(
+                    next(iter(viz_result.get("visualizations") or {}), selected_schemes[0])
+                )
+                _record_whole_engine_geometry_provenance(
+                    state,
+                    task_id=task_id,
+                    scheme_index=visualized_scheme,
+                    design_version=int(scheme_versions[visualized_scheme]),
                 )
 
             # ==================== 记录到对话记忆 ====================
@@ -412,8 +481,8 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
                     invalid_info = []
 
                     for param_key, param_value in extracted_params.items():
-                        if param_key in BLADE_21D_PARAMS:
-                            param_info = BLADE_21D_PARAMS[param_key]
+                        if param_key in BLADE_22D_PARAMS:
+                            param_info = BLADE_22D_PARAMS[param_key]
                             min_val, max_val = param_info["range"]
 
                             if min_val <= param_value <= max_val:
@@ -440,12 +509,12 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
                     if valid_params:
                         error_msg += f"\n\n✅ **本次已接受的合理参数：**\n"
                         for key in valid_params.keys():
-                            param_info = BLADE_21D_PARAMS[key]
+                            param_info = BLADE_22D_PARAMS[key]
                             error_msg += f"  • {param_info['name']}（{key}）\n"
 
                     # 显示当前累积进度
                     total_accumulated = len(state["partial_blade_params"])
-                    error_msg += f"\n📊 **当前累积参数：{total_accumulated}/21**"
+                    error_msg += f"\n📊 **当前累积参数：{total_accumulated}/22**"
 
                     state["waiting_for_user"] = True
                     state["user_question"] = error_msg
@@ -457,19 +526,19 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
                 # 所有参数都合理，累积参数
                 state["partial_blade_params"].update(extracted_params)
                 print(
-                    f"[VisualizationExpert] 当前累积参数数量: {len(state['partial_blade_params'])}/21"
+                    f"[VisualizationExpert] 当前累积参数数量: {len(state['partial_blade_params'])}/22"
                 )
             else:
                 print(f"[VisualizationExpert] 未能从输入中提取参数")
 
         # 从state中获取累积的参数（直接访问，因为已在TypedDict中定义）
         partial_params = state["partial_blade_params"]
-        print(f"[VisualizationExpert] 当前state中的累积参数: {len(partial_params)}/21")
+        print(f"[VisualizationExpert] 当前state中的累积参数: {len(partial_params)}/22")
 
         # 情况1：用户提供了部分参数，需要继续补充
-        if partial_params and len(partial_params) < 21:
+        if partial_params and len(partial_params) < 22:
             # 参数不完整 → 详细列出缺失参数
-            print(f"[VisualizationExpert] 参数不完整（{len(partial_params)}/21），反问用户")
+            print(f"[VisualizationExpert] 参数不完整（{len(partial_params)}/22），反问用户")
 
             question = format_missing_params_question(partial_params, "可视化")
 
@@ -481,7 +550,7 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
             return state
 
         # 情况2：参数完整，需要验证
-        if partial_params and len(partial_params) == 21:
+        if partial_params and len(partial_params) == 22:
             print(f"[VisualizationExpert] 参数完整，验证合理性...")
             is_valid, errors = validate_blade_params(partial_params)
 
@@ -511,14 +580,11 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
 
             question = """📋 **您要进行一次新的3D可视化**
 
-请提供21维叶片设计参数进行可视化。您可以：
-1. 直接提供参数，例如：「叶根弦长0.17m，叶根进口角57度，叶根出口角-33度...」
+请提供正式22维离心压气机参数进行可视化。您可以：
+1. 逐项提供正式字段，例如：「span=0.angle_in_metal=-43.2」
 2. 或者说「先设计一个叶片」，然后再可视化
 
-**需要的参数包括：**
-- 叶根(7个): 进口角、出口角、弦长、最大厚度、最大厚度位置、SWA、BOWA
-- 叶中(7个): 进口角、出口角、弦长、最大厚度、最大厚度位置、SWA、BOWA
-- 叶顶(7个): 进口角、出口角、弦长、最大厚度、最大厚度位置、SWA、BOWA"""
+**参数分组：** Span 0（11个）与 Span 1（11个），字段顺序以22维契约为准。"""
 
             state["waiting_for_user"] = True
             state["user_question"] = question
@@ -527,46 +593,23 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
 
             return state
 
-        # 情况3：没有用户参数，但有design_params（从设计专家获得，且未明确拒绝使用已有结果）
-        elif design_params and "第1个设计结果" in design_params:
-            print(f"[VisualizationExpert] 使用设计专家提供的参数...")
-            # 提取参数
-            first_design = design_params.get("第1个设计结果", {})
-
-            # 键名映射
-            viz_params = {
-                "root_Angle_in": first_design.get("root_Angle_in（叶根进口金属角[°]）", 57),
-                "root_Angle_out": first_design.get("root_Angle_out（叶根出口金属角[°]）", -33),
-                "root_Chord": first_design.get("root_Chord（叶根弦长[m]）", 0.17),
-                "root_THmax_CH": first_design.get("root_THmax_CH（叶根最大相对厚度[%]）", 15.73),
-                "root_THmaxP": first_design.get("root_THmaxP（叶根最大相对厚度位置[-]）", 0.76),
-                "root_SWA": first_design.get("root_SWA（叶根掠[m]）", 0.01),
-                "root_BOWA": first_design.get("root_BOWA（叶根弯[m]）", 0.01),
-                "mid_Angle_in": first_design.get("mid_Angle_in（叶中进口金属角[°]）", 55),
-                "mid_Angle_out": first_design.get("mid_Angle_out（叶中出口金属角[°]）", 25),
-                "mid_Chord": first_design.get("mid_Chord（叶中弦长[m]）", 0.2),
-                "mid_THmax_CH": first_design.get("mid_THmax_CH（叶中最大相对厚度[%]）", 6.7),
-                "mid_THmaxP": first_design.get("mid_THmaxP（叶中最大相对厚度位置[-]）", 0.6),
-                "mid_SWA": first_design.get("mid_SWA（叶中掠[m]）", 0.02),
-                "mid_BOWA": first_design.get("mid_BOWA（叶中弯[m]）", 0.01),
-                "tip_Angle_in": first_design.get("tip_Angle_in（叶顶进口金属角[°]）", 68),
-                "tip_Angle_out": first_design.get("tip_Angle_out（叶顶出口金属角[°]）", 61),
-                "tip_Chord": first_design.get("tip_Chord（叶顶弦长[m]）", 0.13),
-                "tip_THmax_CH": first_design.get("tip_THmax_CH（叶顶最大相对厚度[%]）", 6.3),
-                "tip_THmaxP": first_design.get("tip_THmaxP（叶顶最大相对厚度位置[-]）", 0.6),
-                "tip_SWA": first_design.get("tip_SWA（叶顶掠[m]）", -0.01),
-                "tip_BOWA": first_design.get("tip_BOWA（叶顶弯[m]）", 0.02),
-            }
+        elif design_params:
+            message = "旧轴流设计记录不受支持，请重新生成离心压气机方案。"
+            state["error_message"] = message
+            state["final_result"] = f"❌ {message}"
+            state["messages"].append(AIMessage(content=state["final_result"]))
+            state["next_action"] = EdgeConditions.TO_END
+            return state
 
         # 情况4：没有任何参数
         else:
             print(f"[VisualizationExpert] 缺少设计参数，询问用户")
 
-            question = """❓ 3D可视化需要21维设计参数。
+            question = """❓ 3D可视化需要22维设计参数。
 
 您可以：
 1. **先生成设计** - 说「我需要设计一个叶片」
-2. **提供已有参数** - 直接提供21维设计参数，例如「叶根弦长为0.6m，叶根进口角为57度...」
+2. **提供已有参数** - 使用正式字段名直接提供完整22维参数
 
 推荐您先生成设计，然后再进行可视化。"""
 
@@ -582,7 +625,7 @@ def visualization_expert_node(state: MultiAgentState) -> MultiAgentState:
         viz_result = invoke_registered_tool(
             "compressor",
             "blade_visualization_tool",
-            viz_params,
+            {"params_22d": [viz_params[name] for name in BLADE_22D_PARAMS_ORDER]},
             state=state,
         )
 

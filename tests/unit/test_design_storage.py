@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from engine_agent.engineering.compressor.contracts import (
+    BLADE_22D_BASELINE,
+    BLADE_22D_PARAM_BOUNDS,
+)
 from engine_agent.engineering.compressor.geometry import step as geometry_step
 from engine_agent.engineering.compressor.paths import (
     CompressorPaths,
@@ -62,7 +66,7 @@ def test_bound_compressor_paths_use_runtime_design_root(tmp_path):
 
 def test_parameter_csv_is_idempotent_and_rejects_overwrite(monkeypatch, tmp_path):
     designs = _bind_design_root(monkeypatch, tmp_path)
-    first = [float(index) for index in range(21)]
+    first = list(BLADE_22D_BASELINE)
 
     csv_path = Path(geometry_step.save_versioned_scheme_csv(TASK_ID, 1, 1, first))
     original = csv_path.read_bytes()
@@ -76,7 +80,11 @@ def test_parameter_csv_is_idempotent_and_rejects_overwrite(monkeypatch, tmp_path
     assert identity["design_task_id"] == TASK_ID
 
     changed = list(first)
-    changed[-1] += 0.5
+    changed[-1] = (
+        BLADE_22D_PARAM_BOUNDS[-1][1]
+        if changed[-1] != BLADE_22D_PARAM_BOUNDS[-1][1]
+        else BLADE_22D_PARAM_BOUNDS[-1][0]
+    )
     with pytest.raises(DesignVersionConflictError, match="immutable design artifact"):
         geometry_step.save_versioned_scheme_csv(TASK_ID, 1, 1, changed)
     assert csv_path.read_bytes() == original
@@ -84,7 +92,7 @@ def test_parameter_csv_is_idempotent_and_rejects_overwrite(monkeypatch, tmp_path
 
 def test_geometry_publish_and_manifest_are_immutable(monkeypatch, tmp_path):
     _bind_design_root(monkeypatch, tmp_path)
-    geometry_step.save_versioned_scheme_csv(TASK_ID, 2, 3, [1.0] * 21)
+    geometry_step.save_versioned_scheme_csv(TASK_ID, 2, 3, BLADE_22D_BASELINE)
     source = tmp_path / "source.geomTurbo"
     source.write_text("geometry-v1", encoding="utf-8")
     destination = VersionedPaths.get_versioned_geomturbo_path(TASK_ID, 2, 3)

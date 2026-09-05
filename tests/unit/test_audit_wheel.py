@@ -18,6 +18,14 @@ def _write_wheel(path: Path, *, extra: dict[str, str] | None = None) -> Path:
         "engine_agent/tooling/langchain.py": "value = 1\n",
         "engine_agent/tooling/mcp.py": "value = 1\n",
         "engine_agent/engineering/compressor/component.py": "value = 1\n",
+        "engine_agent/engineering/compressor/cfd/centrifugal.py": "value = 1\n",
+        "engine_agent/engineering/compressor/contracts/blade.py": "value = 1\n",
+        "engine_agent/engineering/compressor/contracts/model_input_parameter_ranges.csv": (
+            "order,column_name,lower_bound,upper_bound,baseline_value\n"
+        ),
+        "engine_agent/engineering/compressor/geometry/assembly.py": "value = 1\n",
+        "engine_agent/engineering/compressor/models/centrifugal_vit.py": "value = 1\n",
+        "engine_agent/engineering/compressor/models/flow_matching.py": "value = 1\n",
         "engine_agent/web/app.py": "value = 1\n",
         "engine_agent/web/static/vendor/PLOTLY-LICENSE.txt": "The MIT License\n",
         "engine_agent/web/static/vendor/plotly-basic-2.27.0.min.js": (
@@ -44,7 +52,7 @@ def _write_wheel(path: Path, *, extra: dict[str, str] | None = None) -> Path:
 def test_audit_wheel_accepts_minimal_0_3_distribution(tmp_path):
     wheel = _write_wheel(tmp_path / "engine_agent-0.3.0-py3-none-any.whl")
     report = audit_wheel(wheel)
-    assert report["entry_count"] == 14
+    assert report["entry_count"] == 20
     assert main([str(wheel)]) == 0
 
 
@@ -88,6 +96,11 @@ def test_audit_wheel_rejects_full_plotly_distribution(tmp_path):
         ("engine_agent/leak.py", "import Tools\n", "legacy imports"),
         ("engine_agent/path.py", "import sys\nsys.path.insert(0, 'x')\n", "sys.path mutation"),
         ("engine_agent/model.pth", "weights", "local machine assets"),
+        (
+            "engine_agent/engineering/compressor/models/vit.py",
+            "value = 1\n",
+            "forbidden wheel entries",
+        ),
     ],
 )
 def test_audit_wheel_rejects_release_boundary_violation(tmp_path, name, content, message):

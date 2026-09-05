@@ -27,10 +27,10 @@ from .command_log import record_characteristic_command, redact_characteristic_ou
 
 _NUMBER_PATTERN = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 _RELATIVE_PRESSURE_PATTERN = re.compile(
-    rf"(?m)^(\s*Relative\s+Pressure\s*=\s*){_NUMBER_PATTERN}" r"(\s*\[\s*Pa\s*\]\s*)$"
+    rf"(?m)^(\s*BCPsOut\s*=\s*){_NUMBER_PATTERN}" r"(\s*\[\s*atm\s*\]\s*)$"
 )
 _ANGULAR_VELOCITY_PATTERN = re.compile(
-    rf"(?m)^(\s*Angular\s+Velocity\s*=\s*){_NUMBER_PATTERN}" r"(\s*\[\s*rev\s+min\^-1\s*\]\s*)$"
+    rf"(?m)^(\s*BCRotSpeed\s*=\s*){_NUMBER_PATTERN}" r"(\s*\[\s*rev\s+min\^-1\s*\]\s*)$"
 )
 
 
@@ -98,12 +98,12 @@ END
 
 TABLE:Performance
   TABLE CELLS:
-    A1="MassFlow"
-    B1="Efficiency"
-    C1="PressureRatio"
-    A2="=-massFlow()@outlet*16"
-    B2="=massFlowAve(Isentropic Compression Efficiency)@outlet"
-    C2="=(massFlowAve(Total Pressure in Stn Frame)@outlet+1[atm])/(massFlowAve(Total Pressure in Stn Frame)@inlet+1[atm])"
+    A1="IsEff2"
+    B1="MassOut"
+    C1="PressRatio"
+    A2="=IsEff2"
+    B2="=MassOut"
+    C2="=PressRatio"
   END
 END
 
@@ -186,7 +186,7 @@ def run_cfx_characteristic_solve_post(
     cfx_post_exe: str,
     partition: int = 30,
     angular_velocity: float = None,
-    design_angular_velocity: float = 22080.0,
+    design_angular_velocity: float = 61000.0,
     solve_timeout: int | None = 7200,
     post_timeout: int = 600,
     stop_event=None,
@@ -201,7 +201,7 @@ def run_cfx_characteristic_solve_post(
     angular_velocity : float, optional
         目标转速 (rev/min)。若为 None 则不修改CCL中的转速。
     design_angular_velocity : float
-        CCL模板中的设计转速 (rev/min)，用于定位替换，默认 22080。
+        CCL模板中的设计转速 (rev/min)，用于定位替换，默认 61000。
     """
 
     # 格式化背压为文件名
@@ -214,8 +214,8 @@ def run_cfx_characteristic_solve_post(
     new_content, pressure_error = _replace_unique_ccl_value(
         content,
         pattern=_RELATIVE_PRESSURE_PATTERN,
-        value=pressure,
-        label="Relative Pressure",
+        value=float(pressure) / 101325.0,
+        label="BCPsOut",
     )
     if pressure_error is not None or new_content is None:
         return {"error": pressure_error or "CCL 背压替换失败"}
@@ -226,7 +226,7 @@ def run_cfx_characteristic_solve_post(
             new_content,
             pattern=_ANGULAR_VELOCITY_PATTERN,
             value=angular_velocity,
-            label="Angular Velocity",
+            label="BCRotSpeed",
         )
         if velocity_error is not None or new_content is None:
             return {"error": velocity_error or "CCL 转速替换失败"}
@@ -545,12 +545,12 @@ END
 
 TABLE:Performance
   TABLE CELLS:
-    A1="MassFlow"
-    B1="Efficiency"
-    C1="PressureRatio"
-    A2="=-massFlow()@outlet*16"
-    B2="=massFlowAve(Isentropic Compression Efficiency)@outlet"
-    C2="=(massFlowAve(Total Pressure in Stn Frame)@outlet+1[atm])/(massFlowAve(Total Pressure in Stn Frame)@inlet+1[atm])"
+    A1="IsEff2"
+    B1="MassOut"
+    C1="PressRatio"
+    A2="=IsEff2"
+    B2="=MassOut"
+    C2="=PressRatio"
   END
 END
 

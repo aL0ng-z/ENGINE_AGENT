@@ -61,6 +61,23 @@ def test_dispatch_without_run_is_reported_as_dispatch_only() -> None:
     assert state.get("pending_action") is None
 
 
+def test_unified_read_only_chat_never_creates_a_pending_engineering_action() -> None:
+    state = _state()
+    state["_unified_chat_query"] = True
+    state["user_input"] = "这个方案的几何参数是什么？"
+
+    response = _guard_execution_claim(
+        "可视化已启动。",
+        state,
+        _Memory(),
+        run_records=[],
+    )
+
+    assert "本轮是只读查询" in response
+    assert state["waiting_for_user"] is False
+    assert state.get("pending_action") is None
+
+
 def test_matching_current_turn_run_allows_the_original_claim() -> None:
     state = _state()
     original = "Optimization is now running."

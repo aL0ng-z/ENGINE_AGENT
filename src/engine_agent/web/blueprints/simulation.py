@@ -116,7 +116,6 @@ def stop_simulation():
                 run is None
                 or run.get("session_id") != session_id
                 or run.get("kind") not in {"cfd", "characteristic"}
-                or run.get("status") != "running"
             ):
                 return (
                     jsonify(
@@ -128,6 +127,12 @@ def stop_simulation():
                     ),
                     409,
                 )
+            # The in-memory SimulationController owns the live CFX handle.
+            # A second Web process or restart recovery can conservatively mark
+            # the persisted row interrupted while that solver handle is still
+            # alive.  Do not reject the safe-stop request before consulting the
+            # authoritative controller; an old run with no handle still returns
+            # the normal zero-match 409 below.
         else:
             run = None
         scheme_index = data.get("scheme_index")

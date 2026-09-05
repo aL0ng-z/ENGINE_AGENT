@@ -207,6 +207,12 @@ def classify_pending_reply(text: Any) -> PendingReply:
         "好",
         "可以",
         "确认",
+        "确认执行",
+        "确认开始",
+        "可以启动",
+        "可以执行",
+        "同意启动",
+        "同意执行",
         "yes",
         "ok",
         "okay",
@@ -247,6 +253,13 @@ def classify_pending_reply(text: Any) -> PendingReply:
     )
     if any(re.search(pattern, text, re.IGNORECASE) for pattern in switch_patterns):
         return "switch"
+    if re.search(
+        r"取消|不启动|不要启动|不执行|不要执行|不用启动|无需启动|"
+        r"\b(?:cancel|stop|do\s*not\s*(?:start|run)|don't\s*(?:start|run))\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return "reject"
     return "unclear"
 
 

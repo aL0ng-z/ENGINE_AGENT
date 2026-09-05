@@ -1,14 +1,17 @@
 """Compressor design expert, including parameter-sweep execution."""
 
+from copy import deepcopy
 from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.messages import AIMessage, HumanMessage
 
 from .prompts import get_lang_from_state, get_msg
+from .design_state import invalidate_whole_engine_geometry
 from ..shared.callbacks import _send_task_result, _send_thinking
 from .planning import (
-    BLADE_21D_PARAMS,
-    BLADE_21D_PARAMS_ORDER,
+    BLADE_22D_PARAMS,
+    BLADE_22D_PARAMS_ORDER,
+    _compressor_workspace_update,
     _handle_next_task,
     clear_followup_state,
     create_llm,
@@ -16,6 +19,7 @@ from .planning import (
     get_current_task_context,
     is_followup_response,
     store_task_result,
+    task_base_type,
     track_llm_call,
     trigger_followup_question,
 )
@@ -44,6 +48,47 @@ _SWEEP_CONFIRM_KEYWORDS = [
     "go ahead",
     "proceed",
 ]
+
+
+def _parse_small_scheme_count(value: str) -> int | None:
+    token = str(value or "").strip().lower()
+    if token.isdigit():
+        return int(token)
+    english = {
+        "one": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+        "nine": 9,
+        "ten": 10,
+    }
+    if token in english:
+        return english[token]
+    chinese_digits = {
+        "一": 1,
+        "二": 2,
+        "两": 2,
+        "三": 3,
+        "四": 4,
+        "五": 5,
+        "六": 6,
+        "七": 7,
+        "八": 8,
+        "九": 9,
+    }
+    if token in chinese_digits:
+        return chinese_digits[token]
+    if token == "十":
+        return 10
+    if token.startswith("十") and token[1:] in chinese_digits:
+        return 10 + chinese_digits[token[1:]]
+    if token.endswith("十") and token[:-1] in chinese_digits:
+        return chinese_digits[token[:-1]] * 10
+    return None
 
 
 def _parse_sweep_configuration(
@@ -95,10 +140,10 @@ def _generate_sweep_values(
 def _build_sweep_variants(
     base_scheme: Dict[str, Any], sweep_param_key: str, sweep_values: List[float]
 ) -> List[List[float]]:
-    """基于已有方案构建符合模型 21 维固定顺序的扫描变体。"""
+    """基于已有方案构建符合模型 22 维固定顺序的扫描变体。"""
     short_to_long = {}
     for scheme_key in base_scheme:
-        for short_key in BLADE_21D_PARAMS_ORDER:
+        for short_key in BLADE_22D_PARAMS_ORDER:
             if (
                 scheme_key == short_key
                 or scheme_key.startswith(short_key + "（")
@@ -114,8 +159,8 @@ def _build_sweep_variants(
         variant[long_key] = value
         variants.append(
             [
-                variant.get(short_to_long.get(key, key), BLADE_21D_PARAMS[key]["default"])
-                for key in BLADE_21D_PARAMS_ORDER
+                variant.get(short_to_long.get(key, key), BLADE_22D_PARAMS[key]["default"])
+                for key in BLADE_22D_PARAMS_ORDER
             ]
         )
     return variants
@@ -131,7 +176,7 @@ def _format_sweep_response(
     eval_result: Dict[str, Any],
 ) -> str:
     """按既有中英文文案生成参数扫描结果表格。"""
-    parameter_info = BLADE_21D_PARAMS[sweep_param_key]
+    parameter_info = BLADE_22D_PARAMS[sweep_param_key]
     parameter_name = parameter_info["name"]
     unit = parameter_info["unit"]
     baseline_marker = " \u2b05 baseline" if lang == "en" else " \u2b05 \u57fa\u51c6"
@@ -140,26 +185,30 @@ def _format_sweep_response(
         response = f"📊 **Sensitivity Analysis: Effect of {parameter_name} ({sweep_param_key}) on Performance**\n\n"
         response += f"Baseline: Scheme 1 ({sweep_param_key} = {base_value}{unit})\n"
         response += f"Sweep range: {sweep_min} ~ {sweep_max}{unit}, {len(sweep_values)} points\n\n"
-        response += f"| {parameter_name} | Flow Rate (kg/s) | Isentropic Eff. | Pressure Ratio |\n"
+        response += (
+            f"| {parameter_name} | Mass Flow (kg/s) | Total Pressure Ratio | "
+            "Isentropic Efficiency |\n"
+        )
     else:
         response = (
             f"📊 **参数敏感性分析结果：{parameter_name}（{sweep_param_key}）对性能的影响**\n\n"
         )
         response += f"基准方案：方案1（{sweep_param_key} = {base_value}{unit}）\n"
         response += f"扫描范围：{sweep_min} ~ {sweep_max}{unit}，共 {len(sweep_values)} 个点\n\n"
-        response += f"| {parameter_name} | 流量 (kg/s) | 等熵效率 | 压比 |\n"
+        response += f"| {parameter_name} | 流量 (kg/s) | 总压比 | 等熵效率 |\n"
     response += "|:---:|:---:|:---:|:---:|\n"
 
+    predictions = list(eval_result.get("predictions") or [])
     for index, value in enumerate(sweep_values):
-        prediction = eval_result.get(f"第{index + 1}个设计性能结果", {})
-        flow = prediction.get("mass flow rate（预测流量[kg/s]）", None)
-        efficiency = prediction.get("isentropic efficiency（预测等熵效率[-]）", None)
-        pressure_ratio = prediction.get("total pressure ratio（预测总压比[-]）", None)
-        if flow is not None:
+        prediction = predictions[index].get("performance", {}) if index < len(predictions) else {}
+        flow = prediction.get("MassOut")
+        IsEff2 = prediction.get("IsEff2")
+        PressRatio = prediction.get("PressRatio")
+        if flow is not None and IsEff2 is not None and PressRatio is not None:
             marker = baseline_marker if abs(value - base_value) < 1e-6 else ""
             response += (
-                f"| {value}{unit}{marker} | {flow:.3f} | {efficiency:.4f} | "
-                f"{pressure_ratio:.4f} |\n"
+                f"| {value}{unit}{marker} | {flow:.3f} | {PressRatio:.4f} | "
+                f"{IsEff2:.4f} |\n"
             )
 
     if lang == "en":
@@ -173,6 +222,105 @@ def _format_sweep_response(
             f"从 {sweep_min} 到 {sweep_max} 的性能变化趋势。"
         )
     return response
+
+
+def _format_response_number(value: Any) -> str:
+    """Render one generated-design value without exposing Python float noise."""
+    try:
+        return f"{float(value):.8g}"
+    except (TypeError, ValueError):
+        return "N/A"
+
+
+def _design_parameter_mapping(design: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the canonical 22D parameter mapping carried by one design."""
+    params_by_name = design.get("params_by_name")
+    if isinstance(params_by_name, dict) and params_by_name:
+        return params_by_name
+    params_22d = design.get("params_22d")
+    if isinstance(params_22d, (list, tuple)) and len(params_22d) == len(
+        BLADE_22D_PARAMS_ORDER
+    ):
+        return dict(zip(BLADE_22D_PARAMS_ORDER, params_22d, strict=True))
+    return {}
+
+
+def _format_generated_design_response(
+    designs: List[Dict[str, Any]], targets: Dict[str, Any], lang: str
+) -> str:
+    """Present generated geometry variables first and predictions as supporting data."""
+    is_english = lang == "en"
+    response_lines = [
+        "✅ Centrifugal compressor design completed"
+        if is_english
+        else "✅ 离心压气机设计完成",
+        "",
+        (
+            f"Targets: mass flow={targets['MassOut']} kg/s, "
+            f"total pressure ratio={targets['PressRatio']}, "
+            f"isentropic efficiency={targets['IsEff2']}"
+            if is_english
+            else f"目标：流量={targets['MassOut']} kg/s，总压比={targets['PressRatio']}，"
+            f"等熵效率={targets['IsEff2']}"
+        ),
+        "",
+        (
+            "Design parameters (22D, canonical model-input order):"
+            if is_english
+            else "设计参数（22维，按模型输入顺序）："
+        ),
+    ]
+
+    # Keep wide multi-scheme replies readable by placing at most four schemes
+    # in one parameter table. Every generated scheme is still included.
+    for start in range(0, len(designs), 4):
+        group = designs[start : start + 4]
+        if start:
+            response_lines.append("")
+        labels = [
+            f"Scheme {design.get('rank', start + index + 1)}"
+            if is_english
+            else f"方案 {design.get('rank', start + index + 1)}"
+            for index, design in enumerate(group)
+        ]
+        parameter_header = "Parameter" if is_english else "参数"
+        response_lines.append(f"| {parameter_header} | " + " | ".join(labels) + " |")
+        response_lines.append("|:---|" + "---:|" * len(group))
+        mappings = [_design_parameter_mapping(design) for design in group]
+        for parameter_name in BLADE_22D_PARAMS_ORDER:
+            values = [
+                _format_response_number(mapping.get(parameter_name)) for mapping in mappings
+            ]
+            response_lines.append(
+                f"| `{parameter_name}` | " + " | ".join(values) + " |"
+            )
+
+    response_lines.extend(
+        [
+            "",
+            (
+                "Predicted performance (surrogate-model estimate, not CFD results):"
+                if is_english
+                else "预测性能（代理模型预测，并非 CFD 实际结果）："
+            ),
+            (
+                "| Scheme | Mass Flow (kg/s) | Total Pressure Ratio | "
+                "Isentropic Efficiency |"
+                if is_english
+                else "| 方案 | 流量 (kg/s) | 总压比 | 等熵效率 |"
+            ),
+            "|---:|---:|---:|---:|",
+        ]
+    )
+    for index, design in enumerate(designs):
+        performance = design.get("predicted_performance") or {}
+        response_lines.append(
+            f"| {design.get('rank', index + 1)} | "
+            f"{_format_response_number(performance.get('MassOut'))} | "
+            f"{_format_response_number(performance.get('PressRatio'))} | "
+            f"{_format_response_number(performance.get('IsEff2'))} |"
+        )
+    return "\n".join(response_lines)
 
 
 def _finish_sweep_tasks(state: MultiAgentState, skip_contiguous_only: bool) -> None:
@@ -220,7 +368,7 @@ def _execute_parameter_sweep(
     log_evaluation_failure: bool,
 ) -> bool:
     """生成、评估并收尾一次参数扫描；成功时返回 ``True``。"""
-    parameter_info = BLADE_21D_PARAMS[sweep_param_key]
+    parameter_info = BLADE_22D_PARAMS[sweep_param_key]
     parameter_name = parameter_info["name"]
     sweep_values = _generate_sweep_values(sweep_min, sweep_max, num_points, base_value)
 
@@ -253,7 +401,7 @@ def _execute_parameter_sweep(
     eval_result = invoke_registered_tool(
         "compressor",
         "blade_performance_evaluation_tool",
-        {"design_params": variants},
+        {"params_22d": variants},
         state=state,
     )
     if not eval_result or "error" in eval_result:
@@ -288,6 +436,8 @@ def _execute_parameter_sweep(
             result=response,
             task_index=state.get("current_task_index", 0) + 1,
             total_tasks=len(state.get("task_queue", [])),
+            component_id="compressor",
+            workspace_update=_compressor_workspace_update(state),
         )
 
     _finish_sweep_tasks(state, skip_contiguous_only)
@@ -334,8 +484,22 @@ def design_expert_node(state: MultiAgentState) -> MultiAgentState:
             )
         elif design_context:
             # 多任务模式：使用分离后的设计任务子句
-            input_for_extraction = design_context
-            print(f"[DesignExpert] 【任务分离】使用设计专属子句: {design_context[:60]}...")
+            task_queue = list(state.get("task_queue") or [])
+            original_input = str(state.get("original_user_input") or "").strip()
+            if (
+                len(task_queue) == 1
+                and task_base_type(str(task_queue[0])) == "design"
+                and original_input
+            ):
+                input_for_extraction = original_input
+                print(
+                    f"[DesignExpert] 【单任务】使用完整原始输入: {original_input[:60]}..."
+                )
+            else:
+                input_for_extraction = design_context
+                print(
+                    f"[DesignExpert] 【任务分离】使用设计专属子句: {design_context[:60]}..."
+                )
         else:
             # 单任务模式：使用用户输入
             input_for_extraction = user_input
@@ -380,8 +544,8 @@ def design_expert_node(state: MultiAgentState) -> MultiAgentState:
 
                 # 第1级：别名模糊匹配（覆盖中英文自然语言表达）
                 best_match_key = None
-                best_match_len = 0  # 最长匹配优先，避免 "tip" 误匹配 "tip_Angle_in"
-                for param_key, p_info in BLADE_21D_PARAMS.items():
+                best_match_len = 0  # 最长匹配优先，避免字段子串误匹配。
+                for param_key, p_info in BLADE_22D_PARAMS.items():
                     # 检查中文名（去括号后也检查）
                     cn_name = p_info["name"]
                     cn_name_short = re.sub(r"\(.*?\)", "", cn_name)  # 去括号
@@ -415,11 +579,11 @@ def design_expert_node(state: MultiAgentState) -> MultiAgentState:
                         param_list_str = "\n".join(
                             [
                                 f"  - {k}: {v['name']} (aliases: {', '.join(v.get('aliases', [])[:3])})"
-                                for k, v in BLADE_21D_PARAMS.items()
+                                for k, v in BLADE_22D_PARAMS.items()
                             ]
                         )
                         llm_match = create_llm(temperature=0.0)
-                        match_prompt = f"""从以下21个叶片设计参数中，识别用户想要扫描/研究的参数。
+                        match_prompt = f"""从以下22个离心压气机设计参数中，识别用户想要扫描/研究的参数。
 
 用户输入: "{input_for_extraction}"
 
@@ -435,7 +599,7 @@ def design_expert_node(state: MultiAgentState) -> MultiAgentState:
                             "param_match",
                         )
                         match_result = extract_json_from_text(match_response.content)
-                        if match_result and match_result.get("param_key") in BLADE_21D_PARAMS:
+                        if match_result and match_result.get("param_key") in BLADE_22D_PARAMS:
                             sweep_param_key = match_result["param_key"]
                             print(
                                 f"[DesignExpert] LLM识别参数: {sweep_param_key} (理由: {match_result.get('reason', '')})"
@@ -449,10 +613,10 @@ def design_expert_node(state: MultiAgentState) -> MultiAgentState:
                     print(f"[DesignExpert] 最终匹配参数: {sweep_param_key}")
 
                 if sweep_param_key:
-                    p_info = BLADE_21D_PARAMS[sweep_param_key]
+                    p_info = BLADE_22D_PARAMS[sweep_param_key]
                     param_name = p_info["name"]
                     p_min, p_max = p_info["range"]
-                    # 从 base_scheme 提取基准值（key 可能是长格式 "tip_Chord（叶顶弦长[m]）"）
+                    # 从正式 params_by_name 字段提取基准值。
                     base_value = None
                     for sk, sv in base_scheme.items():
                         if (
@@ -600,7 +764,7 @@ def design_expert_node(state: MultiAgentState) -> MultiAgentState:
             extraction_prompt = f"""You are a parameter extraction assistant for a blade design system.
 
 The design task uses a diffusion model to generate blade designs with the following parameters:
-- Performance targets: flow_rate (mass flow in kg/s), efficiency (isentropic efficiency, 0-1), pressure_ratio (total pressure ratio)
+- Performance targets: MassOut (mass flow in kg/s), IsEff2 (isentropic IsEff2, 0-1), PressRatio (total pressure ratio)
 - Sampling config: top_k (number of schemes/designs to return), batch_size (batch size), timesteps (diffusion steps)
 
 IMPORTANT for top_k: If the user mentions a specific number of designs/schemes/方案 (e.g., "three schemes", "generate 5 designs", "生成3个方案"), extract that number as top_k.
@@ -608,14 +772,14 @@ Examples: "three design schemes" → top_k=3, "generate 5 designs" → top_k=5, 
 
 User input: "{input_for_extraction}"
 
-Extract explicitly mentioned parameters. Convert efficiency percentages (e.g., 87%) to decimals (0.87).
+Extract explicitly mentioned parameters. Convert IsEff2 percentages (e.g., 87%) to decimals (0.87).
 Set unmentioned parameters to null.
 
 Return JSON:
 {{
-    "flow_rate": number or null,
-    "efficiency": number or null,
-    "pressure_ratio": number or null,
+    "MassOut": number or null,
+    "IsEff2": number or null,
+    "PressRatio": number or null,
     "top_k": integer or null,
     "batch_size": integer or null,
     "timesteps": integer or null
@@ -636,14 +800,14 @@ Return JSON:
                 if extracted:
                     # ✅ 后处理：效率值自动转换（如果>1，可能是百分比形式）
                     if (
-                        "efficiency" in extracted
-                        and extracted["efficiency"] is not None
-                        and extracted["efficiency"] > 1
+                        "IsEff2" in extracted
+                        and extracted["IsEff2"] is not None
+                        and extracted["IsEff2"] > 1
                     ):
-                        original_value = extracted["efficiency"]
-                        extracted["efficiency"] = extracted["efficiency"] / 100
+                        original_value = extracted["IsEff2"]
+                        extracted["IsEff2"] = extracted["IsEff2"] / 100
                         print(
-                            f"[DesignExpert] 效率值自动转换: {original_value} → {extracted['efficiency']}"
+                            f"[DesignExpert] 效率值自动转换: {original_value} → {extracted['IsEff2']}"
                         )
 
                     print(f"[DesignExpert] 本次提取到参数: {extracted}")
@@ -658,26 +822,26 @@ Return JSON:
                             continue
 
                         # 验证每个参数的范围
-                        if param_key == "flow_rate":
-                            if 12.5 <= param_value <= 16.5:
+                        if param_key == "MassOut":
+                            if 0.7501 <= param_value <= 0.8857:
                                 valid_params[param_key] = param_value
                             else:
                                 invalid_params.append(
-                                    f"流量 {param_value} kg/s 超出合理范围（12.5-16.5）"
+                                    f"流量 {param_value} kg/s 超出合理范围（0.7501-0.8857）"
                                 )
-                        elif param_key == "efficiency":
-                            if 0.83 <= param_value <= 0.89:
+                        elif param_key == "IsEff2":
+                            if 0.7334 <= param_value <= 0.7698:
                                 valid_params[param_key] = param_value
                             else:
                                 invalid_params.append(
-                                    f"效率 {param_value} 超出合理范围（0.83-0.89）"
+                                    f"等熵效率 {param_value} 超出合理范围（0.7334-0.7698）"
                                 )
-                        elif param_key == "pressure_ratio":
-                            if 1.35 <= param_value <= 1.7:
+                        elif param_key == "PressRatio":
+                            if 4.6437 <= param_value <= 4.6875:
                                 valid_params[param_key] = param_value
                             else:
                                 invalid_params.append(
-                                    f"压比 {param_value} 超出合理范围（1.35-1.7）"
+                                    f"总压比 {param_value} 超出合理范围（4.6437-4.6875）"
                                 )
                         # ✅ 新增：验证配置参数
                         elif param_key == "top_k":
@@ -720,9 +884,9 @@ Return JSON:
                         if valid_params:
                             error_msg += f"\n\n✅ **已接受的参数：**\n"
                             param_names = {
-                                "flow_rate": "目标流量",
-                                "efficiency": "目标效率",
-                                "pressure_ratio": "目标压比",
+                                "MassOut": "目标流量",
+                                "PressRatio": "目标总压比",
+                                "IsEff2": "目标等熵效率",
                                 "top_k": "返回方案数",
                                 "batch_size": "批量大小",
                                 "timesteps": "扩散步数",
@@ -752,20 +916,6 @@ Return JSON:
             text_lower = input_for_extraction.lower()
             topk_val = None
 
-            # 英文数词映射
-            word_to_num = {
-                "one": 1,
-                "two": 2,
-                "three": 3,
-                "four": 4,
-                "five": 5,
-                "six": 6,
-                "seven": 7,
-                "eight": 8,
-                "nine": 9,
-                "ten": 10,
-            }
-
             # 英文模式: "three design schemes", "generate 5 designs", "5 schemes"
             # 允许中间有最多5个修饰词: "three distinct preliminary design schemes"
             en_match = re.search(
@@ -778,16 +928,15 @@ Return JSON:
             # 中文模式: "生成3个方案" / "返回5个设计"
             if not en_match:
                 cn_match = re.search(
-                    r"(?:生成|返回|输出|给我|设计)\s*(\d+)\s*(?:个|种)?\s*(?:方案|设计)", text_lower
+                    r"(?:需要|生成|返回|输出|给我|设计)?\s*"
+                    r"(\d+|[一二两三四五六七八九十]+)\s*(?:个|种)?\s*(?:方案|设计)",
+                    text_lower,
                 )
                 if cn_match:
-                    topk_val = int(cn_match.group(1))
+                    topk_val = _parse_small_scheme_count(cn_match.group(1))
 
             if en_match and topk_val is None:
-                num_str = en_match.group(1)
-                topk_val = word_to_num.get(num_str, None) or (
-                    int(num_str) if num_str.isdigit() else None
-                )
+                topk_val = _parse_small_scheme_count(en_match.group(1))
 
             if topk_val and 1 <= topk_val <= 20:
                 state["performance_targets"]["top_k"] = topk_val
@@ -795,42 +944,48 @@ Return JSON:
 
         # ==================== Fallback：正则提取性能目标参数 ====================
         # 当LLM不可用时，用正则从用户输入中提取流量、效率、压比
-        if input_for_extraction and not state["performance_targets"]:
+        if input_for_extraction and any(
+            key not in state["performance_targets"]
+            or state["performance_targets"].get(key) is None
+            for key in ("MassOut", "IsEff2", "PressRatio")
+        ):
             print(f"[DesignExpert] LLM提取无结果，尝试正则Fallback...")
             fallback_extracted = {}
             text = input_for_extraction
 
-            # 流量：匹配 "流量15.4" / "流量为15.4" / "flow_rate=15.4" 等
+            # 流量：匹配“流量0.83”/“MassOut=0.83”等。
             flow_match = re.search(r"流量[为是:=\s]*([0-9]+\.?[0-9]*)", text)
             if not flow_match:
                 flow_match = re.search(
                     r"flow[_\s]?rate[=:\s]*([0-9]+\.?[0-9]*)", text, re.IGNORECASE
                 )
             if flow_match:
-                fallback_extracted["flow_rate"] = float(flow_match.group(1))
+                fallback_extracted["MassOut"] = float(flow_match.group(1))
 
-            # 效率：匹配 "效率0.89" / "效率89%" / "efficiency=0.89" 等
+            # 效率：匹配 "效率0.7698" / "效率89%" / "IsEff2=0.7698" 等
             eff_match = re.search(r"效率[为是:=\s]*([0-9]+\.?[0-9]*)%?", text)
             if not eff_match:
-                eff_match = re.search(r"efficiency[=:\s]*([0-9]+\.?[0-9]*)%?", text, re.IGNORECASE)
+                eff_match = re.search(r"IsEff2[=:\s]*([0-9]+\.?[0-9]*)%?", text, re.IGNORECASE)
             if eff_match:
                 eff_val = float(eff_match.group(1))
                 if eff_val > 1:
                     eff_val = eff_val / 100  # 百分比转小数
-                fallback_extracted["efficiency"] = eff_val
+                fallback_extracted["IsEff2"] = eff_val
 
-            # 压比：匹配 "压比1.5" / "压比为1.5" / "pressure_ratio=1.5" 等
+            # 压比：匹配“压比4.67”/“PressRatio=4.67”等。
             pr_match = re.search(r"压比[为是:=\s]*([0-9]+\.?[0-9]*)", text)
             if not pr_match:
                 pr_match = re.search(
                     r"pressure[_\s]?ratio[=:\s]*([0-9]+\.?[0-9]*)", text, re.IGNORECASE
                 )
             if pr_match:
-                fallback_extracted["pressure_ratio"] = float(pr_match.group(1))
+                fallback_extracted["PressRatio"] = float(pr_match.group(1))
 
             # top_k：匹配 "生成3个方案" / "top_k=3" / "three schemes" 等
             topk_match = re.search(
-                r"(?:生成|返回|输出)\s*([0-9]+)\s*(?:个|种)?\s*(?:方案|设计)", text
+                r"(?:需要|生成|返回|输出|给我|设计)?\s*"
+                r"([0-9]+|[一二两三四五六七八九十]+)\s*(?:个|种)?\s*(?:方案|设计)",
+                text,
             )
             if not topk_match:
                 topk_match = re.search(r"top[_\s]?k[=:\s]*([0-9]+)", text, re.IGNORECASE)
@@ -839,20 +994,22 @@ Return JSON:
                     r"(\d+)\s+(?:design\s+)?(?:scheme|design|variant)s?", text, re.IGNORECASE
                 )
             if topk_match:
-                fallback_extracted["top_k"] = int(topk_match.group(1))
+                parsed_top_k = _parse_small_scheme_count(topk_match.group(1))
+                if parsed_top_k is not None:
+                    fallback_extracted["top_k"] = parsed_top_k
 
             if fallback_extracted:
                 print(f"[DesignExpert] 正则Fallback提取到: {fallback_extracted}")
                 # 验证范围并累积
                 for param_key, param_value in fallback_extracted.items():
-                    if param_key == "flow_rate" and 12.5 <= param_value <= 16.5:
-                        state["performance_targets"][param_key] = param_value
-                    elif param_key == "efficiency" and 0.83 <= param_value <= 0.89:
-                        state["performance_targets"][param_key] = param_value
-                    elif param_key == "pressure_ratio" and 1.35 <= param_value <= 1.7:
-                        state["performance_targets"][param_key] = param_value
+                    if param_key == "MassOut" and 0.7501 <= param_value <= 0.8857:
+                        state["performance_targets"].setdefault(param_key, param_value)
+                    elif param_key == "IsEff2" and 0.7334 <= param_value <= 0.7698:
+                        state["performance_targets"].setdefault(param_key, param_value)
+                    elif param_key == "PressRatio" and 4.6437 <= param_value <= 4.6875:
+                        state["performance_targets"].setdefault(param_key, param_value)
                     elif param_key == "top_k" and 1 <= param_value <= 20:
-                        state["performance_targets"][param_key] = param_value
+                        state["performance_targets"].setdefault(param_key, param_value)
                 print(f"[DesignExpert] Fallback后累积参数: {state['performance_targets']}")
             else:
                 print(f"[DesignExpert] 正则Fallback也未提取到参数")
@@ -864,7 +1021,7 @@ Return JSON:
         # ==================== 自动继承：从已有结果/记忆中补全缺失的性能目标 ====================
         # 当用户进行参数敏感性分析、基于已有方案修改等场景时，
         # 性能目标不在当前输入中，需要从之前的设计结果中继承
-        required_params = ["flow_rate", "efficiency", "pressure_ratio"]
+        required_params = ["MassOut", "IsEff2", "PressRatio"]
         missing_params = [p for p in required_params if p not in targets or targets[p] is None]
 
         if missing_params:
@@ -888,24 +1045,19 @@ Return JSON:
                     "evaluate"
                 )
                 if eval_results and isinstance(eval_results, dict):
-                    # 评估结果中可能有 predicted_flow_rate, predicted_efficiency 等
-                    eval_key_map = {
-                        "flow_rate": ["predicted_flow_rate", "flow_rate", "avg_flow_rate"],
-                        "efficiency": ["predicted_efficiency", "efficiency", "avg_efficiency"],
-                        "pressure_ratio": [
-                            "predicted_pressure_ratio",
-                            "pressure_ratio",
-                            "avg_pressure_ratio",
-                        ],
-                    }
+                    predictions = list(eval_results.get("predictions") or [])
+                    first_prediction = predictions[0] if predictions else {}
+                    eval_performance = (
+                        first_prediction.get("performance")
+                        if isinstance(first_prediction, dict)
+                        else {}
+                    )
                     inherited2 = {}
                     for p in missing_params:
-                        for ek in eval_key_map.get(p, []):
-                            val = eval_results.get(ek)
-                            if val is not None:
-                                targets[p] = float(val)
-                                inherited2[p] = float(val)
-                                break
+                        val = eval_performance.get(p) if isinstance(eval_performance, dict) else None
+                        if val is not None:
+                            targets[p] = float(val)
+                            inherited2[p] = float(val)
                     if inherited2:
                         print(f"[DesignExpert] 从评估结果中继承性能目标: {inherited2}")
                         state["performance_targets"] = targets
@@ -921,16 +1073,16 @@ Return JSON:
             lang = get_lang_from_state(state)
             if lang == "en":
                 param_names = {
-                    "flow_rate": "Target flow rate (unit: kg/s, range: 12.5-16.5, recommended: 14.5)",
-                    "efficiency": "Target efficiency (range: 0.83-0.89, recommended: 0.86)",
-                    "pressure_ratio": "Target pressure ratio (range: 1.35-1.7, recommended: 1.52)",
+                    "MassOut": "Target MassOut (kg/s, range: 0.7501-0.8857, original design: 0.879786372184753)",
+                    "IsEff2": "Target IsEff2 (range: 0.7334-0.7698, original design: 0.754687190055847)",
+                    "PressRatio": "Target PressRatio (range: 4.6437-4.6875, original design: 4.68271732330322)",
                 }
                 question_parts = ["❓ Please provide the following missing design parameters:\n"]
             else:
                 param_names = {
-                    "flow_rate": "目标流量（单位：kg/s，范围：12.5-16.5，推荐14.5）",
-                    "efficiency": "目标效率（范围：0.83-0.89，推荐0.86）",
-                    "pressure_ratio": "目标压比（范围：1.35-1.7，推荐1.52）",
+                    "MassOut": "目标 MassOut（kg/s，范围：0.7501-0.8857，原始设计0.879786372184753）",
+                    "IsEff2": "目标 IsEff2（范围：0.7334-0.7698，原始设计0.754687190055847）",
+                    "PressRatio": "目标 PressRatio（范围：4.6437-4.6875，原始设计4.68271732330322）",
                 }
                 question_parts = ["❓ 请提供以下缺失的设计参数：\n"]
             for param in missing_params:
@@ -959,23 +1111,23 @@ Return JSON:
         # 验证参数范围
         lang = get_lang_from_state(state)
         validation_errors = []
-        if targets["flow_rate"] < 12.5 or targets["flow_rate"] > 16.5:
+        if targets["MassOut"] < 0.7501 or targets["MassOut"] > 0.8857:
             validation_errors.append(
-                f"Flow rate {targets['flow_rate']} kg/s out of range (12.5-16.5)"
+                f"Flow rate {targets['MassOut']} kg/s out of range (0.7501-0.8857)"
                 if lang == "en"
-                else f"流量 {targets['flow_rate']} kg/s 超出合理范围（12.5-16.5）"
+                else f"流量 {targets['MassOut']} kg/s 超出合理范围（0.7501-0.8857）"
             )
-        if targets["efficiency"] < 0.83 or targets["efficiency"] > 0.89:
+        if targets["IsEff2"] < 0.7334 or targets["IsEff2"] > 0.7698:
             validation_errors.append(
-                f"Efficiency {targets['efficiency']} out of range (0.83-0.89)"
+                f"IsEff2 {targets['IsEff2']} out of range (0.7334-0.7698)"
                 if lang == "en"
-                else f"效率 {targets['efficiency']} 超出合理范围（0.83-0.89）"
+                else f"等熵效率 {targets['IsEff2']} 超出合理范围（0.7334-0.7698）"
             )
-        if targets["pressure_ratio"] < 1.35 or targets["pressure_ratio"] > 1.7:
+        if targets["PressRatio"] < 4.6437 or targets["PressRatio"] > 4.6875:
             validation_errors.append(
-                f"Pressure ratio {targets['pressure_ratio']} out of range (1.35-1.7)"
+                f"Pressure ratio {targets['PressRatio']} out of range (4.6437-4.6875)"
                 if lang == "en"
-                else f"压比 {targets['pressure_ratio']} 超出合理范围（1.35-1.7）"
+                else f"总压比 {targets['PressRatio']} 超出合理范围（4.6437-4.6875）"
             )
 
         if validation_errors:
@@ -1031,9 +1183,9 @@ Return JSON:
             "compressor",
             "blade_design_tool",
             {
-                "flow_rate": targets["flow_rate"],
-                "efficiency": targets["efficiency"],
-                "pressure_ratio": targets["pressure_ratio"],
+                "MassOut": targets["MassOut"],
+                "IsEff2": targets["IsEff2"],
+                "PressRatio": targets["PressRatio"],
                 "top_k": top_k,
                 "batch_size": batch_size,
                 "timesteps": timesteps,
@@ -1052,6 +1204,7 @@ Return JSON:
         print(f"[DesignExpert] 设计生成成功")
 
         # 保存结果
+        invalidate_whole_engine_geometry(state)
         state["design_params"] = design_result
         state["active_design_ref"] = design_result.get("design_ref")
         state["selected_scheme_indices"] = [1]
@@ -1059,221 +1212,37 @@ Return JSON:
         # 获取语言设置
         lang = get_lang_from_state(state)
 
-        # ==================== 构建响应消息（支持i18n）====================
-        response_msg = get_msg("design_completed", lang) + "\n\n"
-
-        # 显示配置信息
-        response_msg += get_msg("design_config", lang) + "\n"
-        response_msg += f"  • {get_msg('target_flow_rate', lang)}: {targets['flow_rate']} kg/s\n"
-        response_msg += f"  • {get_msg('target_efficiency', lang)}: {targets['efficiency']}\n"
-        response_msg += (
-            f"  • {get_msg('target_pressure_ratio', lang)}: {targets['pressure_ratio']}\n"
-        )
-        response_msg += f"  • {get_msg('num_schemes', lang)}: Top-{top_k}\n"
-        response_msg += f"  • {get_msg('batch_size', lang)}: {batch_size}\n"
-        response_msg += f"  • {get_msg('diffusion_steps', lang)}: {timesteps}\n\n"
-
-        # 定义参数顺序和格式化（简化版，用于表格）- 支持 i18n
-        param_names_zh = [
-            "根β₁(前缘角)[°]",
-            "根β₂(尾缘角)[°]",
-            "根C(弦长)[m]",
-            "根T(厚度)[%]",
-            "根TP(厚度位置)",
-            "根RS(掠)[m]",
-            "根RB(弯)[m]",
-            "中β₁(前缘角)[°]",
-            "中β₂(尾缘角)[°]",
-            "中C(弦长)[m]",
-            "中T(厚度)[%]",
-            "中TP(厚度位置)",
-            "中RS(掠)[m]",
-            "中RB(弯)[m]",
-            "顶β₁(前缘角)[°]",
-            "顶β₂(尾缘角)[°]",
-            "顶C(弦长)[m]",
-            "顶T(厚度)[%]",
-            "顶TP(厚度位置)",
-            "顶RS(掠)[m]",
-            "顶RB(弯)[m]",
-        ]
-        param_names_en = [
-            "Root β₁[°]",
-            "Root β₂[°]",
-            "Root C[m]",
-            "Root T[%]",
-            "Root TP",
-            "Root RS[m]",
-            "Root RB[m]",
-            "Mid β₁[°]",
-            "Mid β₂[°]",
-            "Mid C[m]",
-            "Mid T[%]",
-            "Mid TP",
-            "Mid RS[m]",
-            "Mid RB[m]",
-            "Tip β₁[°]",
-            "Tip β₂[°]",
-            "Tip C[m]",
-            "Tip T[%]",
-            "Tip TP",
-            "Tip RS[m]",
-            "Tip RB[m]",
-        ]
-        param_names = param_names_en if lang == "en" else param_names_zh
-
-        param_full_keys = [
-            "root_Angle_in（叶根进口金属角[°]）",
-            "root_Angle_out（叶根出口金属角[°]）",
-            "root_Chord（叶根弦长[m]）",
-            "root_THmax_CH（叶根最大相对厚度[%]）",
-            "root_THmaxP（叶根最大相对厚度位置[-]）",
-            "root_SWA（叶根掠[m]）",
-            "root_BOWA（叶根弯[m]）",
-            "mid_Angle_in（叶中进口金属角[°]）",
-            "mid_Angle_out（叶中出口金属角[°]）",
-            "mid_Chord（叶中弦长[m]）",
-            "mid_THmax_CH（叶中最大相对厚度[%]）",
-            "mid_THmaxP（叶中最大相对厚度位置[-]）",
-            "mid_SWA（叶中掠[m]）",
-            "mid_BOWA（叶中弯[m]）",
-            "tip_Angle_in（叶顶进口金属角[°]）",
-            "tip_Angle_out（叶顶出口金属角[°]）",
-            "tip_Chord（叶顶弦长[m]）",
-            "tip_THmax_CH（叶顶最大相对厚度[%]）",
-            "tip_THmaxP（叶顶最大相对厚度位置[-]）",
-            "tip_SWA（叶顶掠[m]）",
-            "tip_BOWA（叶顶弯[m]）",
-        ]
-        param_keys = list(zip(param_full_keys, param_names))
-
-        # 如果只有1个方案，使用详细列表展示
-        if top_k == 1:
-            design = design_result.get("第1个设计结果", {})
-            response_msg += get_msg("design_params_detail", lang) + "\n\n"
-
-            # 叶根参数
-            response_msg += get_msg("blade_root", lang) + "\n"
-            for i in range(7):
-                full_key, short_name = param_keys[i]
-                value = design.get(full_key, "N/A")
-                if isinstance(value, (int, float)):
-                    value = f"{value:.3f}"
-                response_msg += f"  • {short_name}: {value}\n"
-
-            # 叶中参数
-            response_msg += "\n" + get_msg("blade_mid", lang) + "\n"
-            for i in range(7, 14):
-                full_key, short_name = param_keys[i]
-                value = design.get(full_key, "N/A")
-                if isinstance(value, (int, float)):
-                    value = f"{value:.3f}"
-                response_msg += f"  • {short_name}: {value}\n"
-
-            # 叶顶参数
-            response_msg += "\n" + get_msg("blade_tip", lang) + "\n"
-            for i in range(14, 21):
-                full_key, short_name = param_keys[i]
-                value = design.get(full_key, "N/A")
-                if isinstance(value, (int, float)):
-                    value = f"{value:.3f}"
-                response_msg += f"  • {short_name}: {value}\n"
-        else:
-            # 多方案：使用表格展示
-            response_msg += get_msg("design_comparison_table", lang, k=top_k) + "\n\n"
-
-            # 构建Markdown表格
-            # 表头
-            param_label = get_msg("table_parameter", lang)
-            header = f"| {param_label} |"
-            separator = "|:---|"
-            for k in range(1, top_k + 1):
-                scheme_label = get_msg("scheme_n", lang, n=k)
-                header += f" {scheme_label} |"
-                separator += ":---:|"
-            response_msg += header + "\n" + separator + "\n"
-
-            # 表格内容 - 按参数分组
-            root_label = "**Root**" if lang == "en" else "**叶根**"
-            mid_label = "**Mid**" if lang == "en" else "**叶中**"
-            tip_label = "**Tip**" if lang == "en" else "**叶顶**"
-            groups = [
-                (root_label, 0, 7),
-                (mid_label, 7, 14),
-                (tip_label, 14, 21),
-            ]
-
-            for group_name, start, end in groups:
-                # 添加分组行
-                response_msg += f"| {group_name} |" + " |" * top_k + "\n"
-
-                for i in range(start, end):
-                    full_key, short_name = param_keys[i]
-                    row = f"| {short_name} |"
-                    for k in range(1, top_k + 1):
-                        design = design_result.get(f"第{k}个设计结果", {})
-                        value = design.get(full_key, "N/A")
-                        if isinstance(value, (int, float)):
-                            value = f"{value:.3f}"
-                        row += f" {value} |"
-                    response_msg += row + "\n"
-
-        response_msg += "\n" + get_msg("hint_params_ready", lang)
-
+        # 离心设计工具返回统一的 designs/params_22d/native-performance 合同。
+        designs = list(design_result.get("designs") or [])
+        response_msg = _format_generated_design_response(designs, targets, lang)
         state["final_result"] = response_msg
-
-        # ==================== 存储任务结果 ====================
         store_task_result(state, "design")
-
-        # ==================== 记录到对话记忆 ====================
         memory = get_memory()
-        # 构建方案列表
-        generated_schemes = []
-        for k in range(1, top_k + 1):
-            scheme = design_result.get(f"第{k}个设计结果", {})
-            if scheme:
-                generated_schemes.append(scheme)
-
-        # 获取task_id和版本化CSV路径（新增）
-        task_id = design_result.get("task_id")
-        design_ref = design_result.get("design_ref")
-
         memory.record_design_task(
             performance_targets={
-                "flow_rate": targets["flow_rate"],
-                "efficiency": targets["efficiency"],
-                "pressure_ratio": targets["pressure_ratio"],
+                "IsEff2": targets["IsEff2"],
+                "MassOut": targets["MassOut"],
+                "PressRatio": targets["PressRatio"],
             },
-            generated_schemes=generated_schemes,
+            generated_schemes=[dict(item.get("params_by_name") or {}) for item in designs],
             top_k=top_k,
             batch_size=batch_size,
             timesteps=timesteps,
-            csv_path=None,
-            task_id=task_id,  # 传递task_id用于版本管理
-            scheme_csv_paths=None,
-            design_ref=design_ref,
+            csv_path=design_result.get("csv_path"),
+            task_id=design_result.get("task_id"),
+            scheme_csv_paths=design_result.get("scheme_csv_paths"),
+            design_ref=design_result.get("design_ref"),
             turn_id=state.get("turn_id"),
         )
-
-        # 保存task_id到state（便于其他节点使用）
-        if task_id:
-            state["design_params"]["task_id"] = task_id
-
-        log_collaboration(
-            state,
-            from_agent=AgentNames.DESIGN_EXPERT,
-            to_agent="user",
-            action="返回设计结果",
-            details=f"生成 Top-{top_k} 设计方案（批量{batch_size}，步数{timesteps}）",
+        state["design_tasks"] = deepcopy(memory.current_state.get("design_tasks", {}))
+        state["scheme_versions"] = deepcopy(
+            memory.current_state.get("scheme_versions", {})
         )
-
-        # ==================== 检查是否有后续任务（在添加消息之前检查，避免重复）====================
         if state.get("task_mode") == "sequential" and len(state.get("task_queue", [])) > 1:
             return _handle_next_task(state, "design", response_msg)
-
-        # 非多任务序列，正常添加消息
         state["messages"].append(AIMessage(content=response_msg))
         state["next_action"] = EdgeConditions.TO_END
+        return state
 
     except Exception as e:
         import traceback

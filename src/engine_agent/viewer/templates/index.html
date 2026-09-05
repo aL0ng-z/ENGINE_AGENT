@@ -489,17 +489,45 @@
                 </select>
             </div>
 
+            {% if data_type == 'flow_field' %}
+            <div class="mb-3">
+                <label class="form-label small text-muted mb-1">Actual Full-Annulus Blade Rows</label>
+                <div class="small border rounded bg-body-tertiary px-2 py-1">
+                    {% if domain_periodicities %}
+                        {% for domain, count in domain_periodicities.items() %}
+                        <div class="d-flex justify-content-between gap-2 py-1">
+                            <span>
+                                {% if domain == 'impeller' %}Impeller (main + splitter)
+                                {% elif domain == 'diff_rad' %}Radial diffuser
+                                {% elif domain == 'diff_ax' %}Axial diffuser
+                                {% else %}{{ domain }}
+                                {% endif %}
+                            </span>
+                            <span class="badge bg-secondary">
+                                {% if domain == 'impeller' %}{{ count }} + {{ count }}
+                                {% else %}{{ count }}
+                                {% endif %}
+                            </span>
+                        </div>
+                        {% endfor %}
+                    {% else %}
+                        <span class="text-muted">Single exported sector</span>
+                    {% endif %}
+                </div>
+            </div>
+            {% else %}
             <div class="mb-3">
                 <label class="d-flex justify-content-between small text-muted mb-1">
-                    <span>Blade Count</span>
-                    <span class="badge bg-secondary" id="blade-val">1</span>
+                    <span>Blade Count (Actual Geometry)</span>
+                    <span class="badge bg-secondary" id="blade-val">{{ structural_blade_periodicity }}</span>
                 </label>
                 <input type="range" class="form-range"
                        min="1"
-                       max="16"
-                       value="1"
+                       max="{{ structural_blade_periodicity }}"
+                       value="{{ structural_blade_periodicity }}"
                        id="rng-blade">
             </div>
+            {% endif %}
 
             <div class="mb-3">
                 <label class="form-label small text-muted mb-1">Colorbar Range</label>
@@ -565,11 +593,13 @@
                     </div>
                     {% endfor %}
                 {% elif performance %}
-                    {% for k, v in performance.items() %}
+                    {% for key, label in [('MassOut', '流量'), ('PressRatio', '总压比'), ('IsEff2', '等熵效率')] %}
+                    {% if key in performance %}
                     <div class="d-flex justify-content-between border-bottom border-secondary border-opacity-10 py-1">
-                        <span>{{ k }}</span>
-                        <span class="fw-bold perf-value" data-raw="{{ v }}">{{ v }}</span>
+                        <span>{{ label }}</span>
+                        <span class="fw-bold perf-value" data-raw="{{ performance[key] }}">{{ performance[key] }}</span>
                     </div>
+                    {% endif %}
                     {% endfor %}
                 {% endif %}
             </div>

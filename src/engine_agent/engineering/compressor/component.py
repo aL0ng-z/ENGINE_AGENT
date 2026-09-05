@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
 from importlib import import_module
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -486,6 +487,244 @@ def build_compressor_operations(
             ),
         )
 
+    def render_b2b_contour(
+        execution: ExecutionContext,
+        *,
+        task_id: str | None,
+        scheme_index: int,
+        version: int,
+        variable_keys: Iterable[str],
+        spans: Iterable[float],
+        source_text: str = "",
+        source_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Render span contours from the latest trusted CFD result only."""
+
+        from engine_agent.engineering.turbomachinery_postprocess import (
+            public_image_payloads,
+            render_b2b_contours,
+            request_from_payload,
+        )
+
+        manager = run_manager(execution)
+        source_identity = None
+        result_path: Path | None = None
+        if task_id and not source_run_id:
+            source_identity = resolve_published_cfd_source_identity(
+                execution,
+                task_id,
+                int(scheme_index),
+                int(version),
+            )
+        if isinstance(source_identity, Mapping):
+            artifact_id = source_identity.get("artifact_id")
+            result_name = source_identity.get("result_file")
+            if isinstance(artifact_id, str) and isinstance(result_name, str):
+                artifact = manager.repository.get_artifact(artifact_id)
+                if artifact is not None:
+                    source_root = Path(manager.verify_artifact_record(artifact)).resolve()
+                    candidate = (
+                        source_root
+                        if source_root.is_file()
+                        else (source_root / result_name).resolve()
+                    )
+                    if source_root.is_dir():
+                        try:
+                            candidate.relative_to(source_root)
+                        except ValueError as exc:
+                            raise RuntimeError(
+                                "CFD 结果文件超出已发布 Artifact 范围"
+                            ) from exc
+                    if candidate.is_file() and candidate.suffix.casefold() == ".res":
+                        result_path = candidate
+
+        if result_path is None:
+            repository = manager.repository
+            explicit = repository.get_run(source_run_id) if source_run_id else None
+            runs = (
+                [explicit]
+                if isinstance(explicit, Mapping)
+                else list(repository.list_runs(session_id=execution.session_id))
+            )
+            eligible: list[Mapping[str, Any]] = []
+            for record in runs:
+                if not isinstance(record, Mapping):
+                    continue
+                metadata = record.get("metadata")
+                metadata = metadata if isinstance(metadata, Mapping) else {}
+                kind = str(record.get("kind") or "").casefold()
+                if (
+                    record.get("session_id") != execution.session_id
+                    or record.get("status") not in {"succeeded", "recovered"}
+                    or not (
+                        kind in {"cfd", "compressor_cfd", "compressor_simulation"}
+                        or (
+                            metadata.get("component_id") == COMPONENT_ID
+                            and metadata.get("analysis_type") == "cfd"
+                        )
+                    )
+                ):
+                    continue
+                eligible.append(record)
+            eligible.sort(
+                key=lambda record: (
+                    record.get("scheme_index") == int(scheme_index),
+                    record.get("design_version") == int(version),
+                    record.get("finished_at")
+                    or record.get("updated_at")
+                    or record.get("created_at")
+                    or "",
+                    str(record.get("run_id") or ""),
+                ),
+                reverse=True,
+            )
+            for record in eligible:
+                verified: list[tuple[Any, Path]] = []
+                for artifact in repository.list_artifacts(run_id=record["run_id"]):
+                    if artifact.get("status") not in {
+                        "ready",
+                        "published",
+                        "available",
+                    }:
+                        continue
+                    try:
+                        artifact_path = Path(
+                            manager.verify_artifact_record(artifact)
+                        ).resolve()
+                    except (OSError, TypeError, ValueError):
+                        continue
+                    if artifact_path.is_file() and artifact_path.suffix.casefold() == ".res":
+                        verified.append((artifact, artifact_path))
+                if not verified:
+                    continue
+                verified.sort(
+                    key=lambda item: (
+                        "design_point" in item[1].as_posix().casefold(),
+                        "centrifugal" in item[1].name.casefold(),
+                        item[1].name.casefold(),
+                    ),
+                    reverse=True,
+                )
+                artifact, result_path = verified[0]
+                source_identity = {
+                    "run_id": record.get("run_id"),
+                    "artifact_id": artifact.get("artifact_id"),
+                    "design_task_id": record.get("design_task_id"),
+                    "scheme_index": record.get("scheme_index"),
+                    "design_version": record.get("design_version"),
+                    "result_file": result_path.name,
+                }
+                break
+
+        if result_path is None or not isinstance(source_identity, Mapping):
+            raise RuntimeError("当前会话没有可用于后处理的已发布压气机 CFD .res 结果")
+
+        task_id = str(
+            source_identity.get("design_task_id") or task_id or execution.execution_id
+        )
+        scheme_index = int(source_identity.get("scheme_index") or scheme_index)
+        version = int(source_identity.get("design_version") or version)
+
+        request = request_from_payload(
+            variable_keys=tuple(variable_keys),
+            spans=tuple(spans),
+            source_text=source_text,
+        )
+        identity = {
+            "design_task_id": task_id,
+            "scheme_index": int(scheme_index),
+            "design_version": int(version),
+        }
+
+        def operation(managed: ExecutionContext) -> dict[str, Any]:
+            managed.report(
+                type="simulation_progress",
+                stage="simulation_step",
+                progress=10,
+                message="正在读取已有 CFX 结果并生成二维叶高云图",
+                component_id=COMPONENT_ID,
+                analysis_type="postprocess",
+                target_task="b2b_postprocess",
+                source_run_id=source_identity.get("run_id"),
+            )
+            scratch = Path(managed.metadata["run_scratch_root"]) / "b2b_postprocess"
+            rendered = render_b2b_contours(
+                component_id=COMPONENT_ID,
+                result_file=result_path,
+                output_dir=scratch,
+                request=request,
+                cfx_post_executable=Path(
+                    runtime.settings.cfx_post_executable
+                    or r"C:\Program Files\ANSYS Inc\v212\CFX\bin\cfx5post.exe"
+                ),
+                command_runner=runtime.command_runner,
+                timeout_seconds=runtime.settings.command_timeout_seconds,
+            )
+            entries: list[dict[str, Any]] = []
+            public_metadata = public_image_payloads(rendered.images)
+            for image, image_metadata in zip(rendered.images, public_metadata, strict=True):
+                image_url = managed.publish_artifact(
+                    image.path,
+                    category="b2b_contour",
+                    name=image.path.name,
+                )
+                label = f"方案{scheme_index} · {image.span * 100:g}%叶高 · {image.label_zh}"
+                entry = {
+                    **image_metadata,
+                    "image_path": image_url,
+                    "label": label,
+                    "scheme_index": int(scheme_index),
+                    "version": int(version),
+                }
+                entries.append(entry)
+                managed.report(
+                    type="visualization",
+                    stage="visualization_image",
+                    progress=90,
+                    message=f"{label}已生成",
+                    component_id=COMPONENT_ID,
+                    analysis_type="postprocess",
+                    target_task="b2b_postprocess",
+                    image_path=image_url,
+                    label=label,
+                    display_target="chat_only",
+                    scheme_index=int(scheme_index),
+                    version=int(version),
+                    source_run_id=source_identity.get("run_id"),
+                )
+            manifest_url = managed.publish_artifact(
+                rendered.manifest_path,
+                category="b2b_contour_metadata",
+                name=rendered.manifest_path.name,
+            )
+            return {
+                "status": "success",
+                "component_id": COMPONENT_ID,
+                "run_id": managed.run_context.run_id if managed.run_context else None,
+                "source_run_id": source_identity.get("run_id"),
+                "source_result_name": rendered.source_result_name,
+                "scheme_index": int(scheme_index),
+                "version": int(version),
+                "analysis_type": "postprocess",
+                "target_task": "b2b_postprocess",
+                "solver_started": False,
+                "elapsed_seconds": rendered.elapsed_seconds,
+                "images": entries,
+                "visualization_path": entries[0]["image_path"],
+                "result_image_path": entries[0]["image_path"],
+                "metadata_path": manifest_url,
+                "message": f"已从现有 CFD 结果生成 {len(entries)} 张二维叶高云图。",
+            }
+
+        return invoke_managed_operation(
+            runtime,
+            execution,
+            name="render_b2b_contour",
+            kind="b2b_postprocess",
+            identity=identity,
+            operation=operation,
+        )
+
     return MappingProxyType(
         {
             "write_versioned_scheme_csv": write_versioned_scheme_csv,
@@ -496,6 +735,7 @@ def build_compressor_operations(
             "describe_design_version": describe_design_version,
             "visualize_schemes_versioned": visualize_schemes_versioned,
             "visualize_schemes_from_csv": visualize_schemes_from_csv,
+            "render_b2b_contour": render_b2b_contour,
         }
     )
 

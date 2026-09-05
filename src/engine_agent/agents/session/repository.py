@@ -396,6 +396,37 @@ class SqliteSessionRepository:
             include_trashed=include_trashed,
         )
 
+    def get_session_metadata(self, session_id: str) -> Dict[str, Any] | None:
+        """Return lightweight lifecycle metadata without decoding saved state."""
+
+        row = self._fetch_one(
+            """
+            SELECT s.status,
+                   (SELECT t.status FROM turns AS t
+                    WHERE t.session_id = s.session_id
+                    ORDER BY t.started_at DESC, t.created_at DESC LIMIT 1)
+                       AS last_turn_status,
+                   COALESCE((SELECT SUM(a.size_bytes) FROM artifacts AS a
+                             WHERE a.session_id = s.session_id
+                               AND a.status <> 'trashed'), 0)
+                       AS artifact_bytes
+            FROM sessions AS s
+            WHERE s.session_id = ?
+            """,
+            (validate_session_id(session_id),),
+        )
+        if row is None:
+            return None
+        return {
+            "status": str(row["status"]),
+            "last_turn_status": row["last_turn_status"],
+            "artifact_bytes": int(row["artifact_bytes"] or 0),
+        }
+
+    def get_session_status(self, session_id: str) -> str | None:
+        metadata = self.get_session_metadata(session_id)
+        return None if metadata is None else str(metadata["status"])
+
     def _session_summary(self, row: sqlite3.Row) -> Dict[str, Any]:
         memory = _strict_json_loads(row["memory_json"], label="memory")
         history = memory.get("conversation_history", []) if isinstance(memory, dict) else []

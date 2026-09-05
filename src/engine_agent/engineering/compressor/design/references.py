@@ -159,7 +159,8 @@ def resolve_design_version_csv(
     task_dir = version_dir.parents[1]
     identity = _load_json(task_dir / "design.json", label="design identity")
     expected_identity = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "parameter_contract": "centrifugal-22d-v1",
         "design_storage_id": storage_id,
         "design_task_id": task_id,
     }
@@ -174,7 +175,8 @@ def resolve_design_version_csv(
         f"v{version:04d}",
     ).as_posix()
     expected_manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "parameter_contract": "centrifugal-22d-v1",
         "design_storage_id": storage_id,
         "design_task_id": task_id,
         "scheme_index": scheme_index,
@@ -227,7 +229,7 @@ def read_design_version_params(
     session_id: str | None = None,
     legacy_reference: str | os.PathLike[str] | None = None,
 ) -> list[float]:
-    """Read exactly 21 finite parameters through the verified design boundary."""
+    """Read exactly 22 finite centrifugal parameters through the verified boundary."""
 
     path = resolve_design_version_csv(
         runtime,
@@ -249,11 +251,11 @@ def read_design_version_params(
         raise DesignReferenceError("canonical design CSV is unreadable") from exc
     start = 1 if row and row[0].strip().isdigit() else 0
     try:
-        values = [float(value) for value in row[start : start + 21]]
+        values = [float(value) for value in row[start : start + 22]]
     except (TypeError, ValueError) as exc:
         raise DesignReferenceError("canonical design CSV contains non-numeric parameters") from exc
-    if len(values) != 21 or not all(math.isfinite(value) for value in values):
-        raise DesignReferenceError("canonical design CSV must contain 21 finite parameters")
+    if len(values) != 22 or not all(math.isfinite(value) for value in values):
+        raise DesignReferenceError("canonical design CSV must contain 22 finite parameters")
     return values
 
 

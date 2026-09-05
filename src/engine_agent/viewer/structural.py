@@ -41,6 +41,7 @@ class StructuralStrengthProcessor(
         self.scalar_variables: List[str] = []
         self.global_ranges: Dict[str, Tuple[float, float]] = {}
         self.stress_stats: Dict[str, Dict[str, float]] = {}
+        self.blade_periodicity = 1
 
         # 默认选择
         self.default_height: Optional[str] = None

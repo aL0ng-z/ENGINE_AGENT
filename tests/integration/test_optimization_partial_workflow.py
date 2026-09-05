@@ -7,6 +7,7 @@ import pytest
 
 from engine_agent.agents.compressor import optimization
 from engine_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
+from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 
 
 class _Memory:
@@ -97,10 +98,11 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
         task_id,
         record_fail_attempts=2 if failure_mode == "post_write_record" else 1,
     )
-    base_design = {key: float(index) for index, key in enumerate(DESIGN_PARAMETER_KEYS, start=1)}
-    initial = {"flow": 15.0, "efficiency": 0.85, "pressure_ratio": 1.5}
+    base_design = dict(zip(DESIGN_PARAMETER_KEYS, BLADE_22D_BASELINE, strict=True))
+    initial = {"IsEff2": 0.7568, "MassOut": 0.8566, "PressRatio": 4.6757}
     write_calls = 0
     handled: dict[str, object] = {}
+    progress_events: list[dict] = []
 
     def fake_component_operation(_component, operation, *args, **_kwargs):
         nonlocal write_calls
@@ -121,9 +123,9 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
 
     def result_for(name: str, offset: float, objective: float) -> dict:
         performance = {
-            "flow": 15.0,
-            "efficiency": -objective,
-            "pressure_ratio": 1.5,
+            "IsEff2": -objective,
+            "MassOut": 0.8566,
+            "PressRatio": 4.6757,
         }
         return {
             "algorithm": name,
@@ -156,9 +158,13 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
     def fake_tool(_component, tool_name, payload, *, state):
         del state
         if tool_name == "blade_performance_evaluation_tool":
-            return {}
+            return {"predictions": [{"rank": 1, "performance": dict(initial)}]}
         assert tool_name == "blade_optimization_tool"
         assert payload["algorithms"] == ["ga", "pso", "de"]
+        assert payload["design_task_id"] == task_id
+        assert payload["scheme_index"] == 1
+        assert payload["design_version"] == 1
+        assert payload["task_id"].endswith("_scheme1")
         return {
             "success": True,
             "status": "success",
@@ -205,7 +211,7 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
             content=json.dumps(
                 {
                     "algorithm": "ga",
-                    "efficiency_target": "maximize",
+                    "IsEff2_target": "maximize",
                 }
             )
         ),
@@ -231,7 +237,7 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
     monkeypatch.setattr(
         optimization.callbacks,
         "get_task_result_callback",
-        lambda: None,
+        lambda: progress_events.append,
     )
 
     design_ref = {
@@ -263,7 +269,15 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
             "task_id": task_id,
             "scheme_count": 1,
             "design_ref": design_ref,
-            "第1个设计结果": dict(base_design),
+            "parameter_contract": "centrifugal-22d-v1",
+            "designs": [
+                {
+                    "rank": 1,
+                    "params_22d": list(base_design.values()),
+                    "params_by_name": dict(base_design),
+                    "predicted_performance": dict(initial),
+                }
+            ],
         },
         "active_design_ref": design_ref,
         "task_results": {},
@@ -300,4 +314,12 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
     assert memory.record_attempts == 3
     assert handled["task"] == "optimize"
     assert handled["phase"] == "partial"
+    assert "| 流量 |" in str(handled["response"])
+    assert "| 总压比 |" in str(handled["response"])
+    assert "| 等熵效率 |" in str(handled["response"])
+    assert "`[" in str(handled["response"])
+    assert any(
+        event.get("stage") == "optimization_batch_selected"
+        for event in progress_events
+    )
     assert result["next_action"] == "to_coordinator"

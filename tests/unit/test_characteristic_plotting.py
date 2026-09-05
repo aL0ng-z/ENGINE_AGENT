@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,32 +14,123 @@ from engine_agent.engineering.compressor.characteristic import service
 from engine_agent.engineering.compressor.characteristic import stage
 from engine_agent.engineering.compressor.characteristic import step_windows
 from engine_agent.engineering.compressor.component import build_compressor_runtime
+from engine_agent.engineering.performance.model_adapter import (
+    WP100_WEAK_COUPLING_PROFILE,
+)
+from engine_agent.engineering.performance.weak_coupling import (
+    calculate_wp100_weak_coupling,
+)
+from engine_agent.engineering.turbomachinery_characteristics import (
+    load_wp100_characteristic,
+    write_wp100_characteristic,
+)
 from engine_agent.platform import RuntimePaths, Settings
 from engine_agent.tooling import ExecutionContext, RunContext
 
 SAMPLE_DATA = [
     {
         "BackPressure": 5000,
-        "MassFlow": 2.2,
-        "PressureRatio": 1.42,
-        "Efficiency": 0.84,
+        "MassOut": 2.2,
+        "PressRatio": 1.42,
+        "IsEff2": 0.84,
     },
     {
         "BackPressure": 6000,
-        "MassFlow": 2.0,
-        "PressureRatio": 1.50,
-        "Efficiency": 0.86,
+        "MassOut": 2.0,
+        "PressRatio": 1.50,
+        "IsEff2": 0.86,
     },
 ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("component", "map_name", "third_metric"),
+    (
+        ("compressor", "CompMap_WP100", "pressure_ratio"),
+        ("turbine", "TurbMap_WP100", "expansion_ratio"),
+    ),
+)
+def test_wp100_characteristics_publish_exact_100_percent_speed_line(
+    tmp_path: Path,
+    component: str,
+    map_name: str,
+    third_metric: str,
+):
+    dataset = load_wp100_characteristic(component)
+
+    assert dataset.map_name == map_name
+    assert dataset.speed_fraction == pytest.approx(1.0)
+    assert dataset.rotation_speed_rpm == pytest.approx(61000.0)
+    assert len(dataset.rows) == 22
+    assert all(row["speed_fraction"] == pytest.approx(1.0) for row in dataset.rows)
+    assert all(float(row[third_metric]) > 0.0 for row in dataset.rows)
+
+    outputs = write_wp100_characteristic(component, tmp_path / component)
+    assert outputs.csv_path.is_file()
+    assert outputs.json_path.is_file()
+    assert outputs.png_path.is_file()
+    assert outputs.png_path.stat().st_size > 0
+    assert outputs.csv_path.name == f"{component}_characteristic_speed_100.csv"
+    assert outputs.json_path.name == f"{component}_characteristic_speed_100.json"
+    assert outputs.png_path.name == f"{component}_characteristic_speed_100.png"
+    assert "wp100" not in outputs.png_path.name.casefold()
+    public_metadata = json.loads(outputs.json_path.read_text(encoding="utf-8"))
+    assert "wp100" not in json.dumps(public_metadata, ensure_ascii=False).casefold()
+
+
+@pytest.mark.unit
+def test_wp100_weak_coupling_uses_packaged_maps_and_writes_results(tmp_path: Path):
+    captured = {}
+
+    def fake_runner(design_result, condition, **kwargs):
+        captured.update(
+            design_result=design_result,
+            condition=condition,
+            kwargs=kwargs,
+        )
+        return (
+            {
+                "component_perf": {"Turbine": {"er": 2.12852}},
+                "overall_perf": {
+                    "thrust": [414.5061],
+                    "sfc": [0.1358735],
+                    "thrust_specific": [470.4387],
+                },
+                "port_and_bleed": {"port_ex_intake": {"mfr": 0.8811054}},
+                "error_total": 1.04e-5,
+            },
+            [{"iteration": 1, "error_total": 1.04e-5}],
+            True,
+        )
+
+    outputs = calculate_wp100_weak_coupling(
+        {"ref_params": {"Shaft": {}}, "ind_vars": {}},
+        (10000.0, 0.8, 61000.0),
+        tmp_path,
+        runner=fake_runner,
+    )
+
+    assert captured["kwargs"]["profile"] is WP100_WEAK_COUPLING_PROFILE
+    assert captured["kwargs"]["control_steps"] == 5
+    assert outputs.status == "success"
+    assert outputs.results_usable is True
+    assert outputs.performance["Actual_Thrust"] == pytest.approx(414.5061)
+    assert outputs.compressor_inlet_mass_flow_kg_s == pytest.approx(0.8811054)
+    assert outputs.profile["compressor_map_name"] == "CompMap_WP100"
+    assert outputs.profile["turbine_map_name"] == "TurbMap_WP100"
+    assert outputs.summary_csv.is_file()
+    assert outputs.result_json.is_file()
+    assert outputs.history_json.is_file()
 
 
 def _stub_characteristic_search(monkeypatch: pytest.MonkeyPatch) -> None:
     def post_only(_result_file, pressure, *_args, **_kwargs):
         return {
             "BackPressure": pressure,
-            "MassFlow": 2.0,
-            "PressureRatio": 1.5,
-            "Efficiency": 0.86,
+            "MassOut": 2.0,
+            "PressRatio": 1.5,
+            "IsEff2": 0.86,
         }
 
     monkeypatch.setattr(step_windows, "run_cfx_post_only", post_only)
@@ -47,9 +139,9 @@ def _stub_characteristic_search(monkeypatch: pytest.MonkeyPatch) -> None:
         "run_cfx_characteristic_solve_post",
         lambda _case_id, pressure, *_args, **_kwargs: {
             "BackPressure": pressure,
-            "MassFlow": 2.0,
-            "PressureRatio": 1.5,
-            "Efficiency": 0.86,
+            "MassOut": 2.0,
+            "PressRatio": 1.5,
+            "IsEff2": 0.86,
         },
     )
     monkeypatch.setattr(
@@ -57,9 +149,9 @@ def _stub_characteristic_search(monkeypatch: pytest.MonkeyPatch) -> None:
         "solve_point",
         lambda _self, request: {
             "BackPressure": request.pressure,
-            "MassFlow": 2.0,
-            "PressureRatio": 1.5,
-            "Efficiency": 0.86,
+            "MassOut": 2.0,
+            "PressRatio": 1.5,
+            "IsEff2": 0.86,
         },
     )
     monkeypatch.setattr(step_windows, "search_stall_point", lambda *_args, **_kwargs: [])
@@ -240,7 +332,7 @@ def _runtime(tmp_path: Path):
 def test_ccl_fallback_prefers_trusted_name_then_newest_file(tmp_path):
     root = tmp_path / "published"
     root.mkdir()
-    named = root / "liansuan1.ccl"
+    named = root / "centrifugal_template.ccl"
     newest = root / "newest.ccl"
     named.write_text("named", encoding="utf-8")
     newest.write_text("newest", encoding="utf-8")
@@ -266,8 +358,8 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
     new_dir.mkdir(parents=True)
     old_def = old_dir / "old.def"
     old_res = old_dir / "old.res"
-    new_def = new_dir / "scheme2_v4_7350.def"
-    new_res = new_dir / "scheme2_v4_7350.res"
+    new_def = new_dir / "scheme2_v4_182496.def"
+    new_res = new_dir / "scheme2_v4_182496.res"
     for path in (old_def, old_res, new_def, new_res):
         path.write_bytes(b"cfd")
     os.utime(old_def, (1, 1))
@@ -278,7 +370,7 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
 
     seed_dir = tmp_path / "trusted-seed"
     seed_dir.mkdir()
-    trusted_ccl = seed_dir / "liansuan1.ccl"
+    trusted_ccl = seed_dir / "centrifugal_template.ccl"
     trusted_ccl.write_text("trusted", encoding="utf-8")
     characteristic_dir = tmp_path / "characteristic"
     characteristic_dir.mkdir()
@@ -342,11 +434,11 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
             scheme_index=2,
             mode="map",
             speed_fractions="1.0,0.9",
-            initial_pressure=6100,
-            initial_back_pressure=6500,
-            design_angular_velocity=22080,
-            design_speed_rpm=24000,
-            binary_search_tolerance=50,
+            initial_pressure=180000,
+            initial_back_pressure=182000,
+            design_angular_velocity=60000,
+            design_speed_rpm=61000,
+            binary_search_tolerance=500,
             generate_plots=False,
         )
 
@@ -355,9 +447,9 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
     assert Path(captured["initial_res_path"]) == new_res
     assert Path(captured["ccl_template_path"]) == trusted_ccl
     assert captured["generate_plots"] is False
-    assert captured["initial_pressure"] == 6500
-    assert captured["design_angular_velocity"] == 24000
-    assert captured["binary_search_tolerance"] == 50
+    assert captured["initial_pressure"] == 182000
+    assert captured["design_angular_velocity"] == 61000
+    assert captured["binary_search_tolerance"] == 500
     assert captured["partition"] == runtime.settings.cfx_solve_partitions
     assert captured["execution_plan"]["planned_speeds"] == [1.0, 0.9]
     assert captured["execution_plan"]["max_case_budget"] > 0
@@ -371,8 +463,8 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
         fallback_result = service.characteristic_line_tool(scheme_index=2)
 
     assert fallback_result["status"] == "success"
-    assert captured["initial_pressure"] == 7350
-    assert fallback_result["parameters"]["initial_back_pressure"] == 7350
+    assert captured["initial_pressure"] == 182496
+    assert fallback_result["parameters"]["initial_back_pressure"] == 182496
     assert stop_states == [False, False]
     assert runtime.simulation_controller.request_stop("session-1", 2) == 0
 

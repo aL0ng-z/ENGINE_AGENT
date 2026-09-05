@@ -163,11 +163,13 @@ ENGINEERING_SAMPLES = {
         "to_agent": "design_expert",
     },
     "visualization_image": {
+        "display_target": "chat_and_gallery",
         "image_path": "/api/artifacts/a_1111111111111117",
         "json_path": "/api/artifacts/a_1111111111111118",
         "label": "Blade 1",
         "message": "image ready",
         "progress": 70,
+        "source_run_id": "r_1111111111111117",
         "stage": "visualization_image",
     },
     "visualization_interactive": {
@@ -229,7 +231,7 @@ ENGINEERING_SAMPLES = {
         "message": "speed complete",
         "num_points": 8,
         "progress": 90,
-        "rpm": 22080,
+        "rpm": 61000,
         "scheme_index": 1,
         "speed_fraction": 0.9,
         "speed_index": 2,
@@ -1010,9 +1012,9 @@ def test_ast_census_requires_a_contract_or_transport_exemption_for_every_event_e
     expected_entries = [*producer_entries, *exemption_entries]
     expected = {_site_key(value["site"]): value["source"] for value in expected_entries}
 
-    assert len(actual) == 37
-    assert len(producer_entries) == 34
-    assert len(exemption_entries) == 3
+    assert len(actual) == 41
+    assert len(producer_entries) == 36
+    assert len(exemption_entries) == 5
     assert len(expected) == len(expected_entries)
     assert set(actual) == set(expected)
     semantic_entries = [

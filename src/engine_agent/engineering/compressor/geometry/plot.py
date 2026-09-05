@@ -580,8 +580,7 @@ def visualize_blade_from_dat(
 
     # 设置默认文件路径（使用项目中的示例 dat 文件）
     if file_path is None:
-        project_root = selected_runtime.paths.project_root
-        file_path = project_root / "dat_file" / "0_BladeIn.dat"
+        raise ValueError("file_path is required for the legacy single-blade compatibility helper")
 
     try:
         # ---------- 读取与平滑叶片 ----------

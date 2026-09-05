@@ -57,16 +57,16 @@ def _bound_compressor_runtime(tmp_path):
 
 SAMPLE_DATA = [
     {
-        "BackPressure": 5000,
-        "MassFlow": "2.5 [kg s^-1]",
-        "PressureRatio": "1.40",
-        "Efficiency": "0.81",
+        "BackPressure": 175000,
+        "MassOut": "0.90 [kg s^-1]",
+        "PressRatio": "4.50",
+        "IsEff2": "0.74",
     },
     {
-        "BackPressure": 6000,
-        "MassFlow": 2.2,
-        "PressureRatio": "1.50 [-]",
-        "Efficiency": "0.85 [-]",
+        "BackPressure": 180000,
+        "MassOut": 0.88,
+        "PressRatio": "4.68 [-]",
+        "IsEff2": "0.755 [-]",
     },
 ]
 
@@ -109,20 +109,20 @@ def test_shared_filename_numeric_and_nearest_field_contracts():
 @pytest.mark.unit
 def test_shared_performance_parser_and_statistics():
     parsed = parse_performance_lines(
-        ["MassFlow\tEfficiency\tPressureRatio\n", "2.3 [kg/s]\t0.84\t1.5\n"],
-        pressure=6000,
+        ["IsEff2\tMassOut\tPressRatio\n", "0.754\t0.879 [kg/s]\t4.68\n"],
+        pressure=180000,
     )
     assert parsed == {
-        "BackPressure": 6000,
-        "MassFlow": "2.3 [kg/s]",
-        "Efficiency": "0.84",
-        "PressureRatio": "1.5",
+        "BackPressure": 180000,
+        "IsEff2": "0.754",
+        "MassOut": "0.879 [kg/s]",
+        "PressRatio": "4.68",
     }
 
     statistics = build_characteristic_statistics(SAMPLE_DATA)
-    assert statistics.mass_flows == (2.5, 2.2)
-    assert statistics.pressure_ratios == (1.4, 1.5)
-    assert statistics.efficiencies == (0.81, 0.85)
+    assert statistics.mass_flows == (0.9, 0.88)
+    assert statistics.pressure_ratios == (4.5, 4.68)
+    assert statistics.efficiencies == (0.74, 0.755)
     assert statistics.choke_index == 0
     assert statistics.peak_efficiency_index == 1
     assert statistics.near_stall_index == 1
@@ -133,34 +133,34 @@ def test_shared_performance_parser_and_statistics():
     ("lines", "pressure", "error_fragment"),
     [
         ([], 6000, "至少需要表头和一行数据"),
-        (["MassFlow\tEfficiency\tPressureRatio\n"], 6000, "至少需要表头和一行数据"),
+        (["IsEff2\tMassOut\tPressRatio\n"], 180000, "至少需要表头和一行数据"),
         (
-            ["MassFlow\tEfficiency\n", "2.3\t0.84\n"],
-            6000,
-            "PressureRatio",
+            ["IsEff2\tMassOut\n", "0.754\t0.879\n"],
+            180000,
+            "PressRatio",
         ),
         (
-            ["MassFlow\tEfficiency\tPressureRatio\n", "2.3\t0.84\n"],
-            6000,
+            ["IsEff2\tMassOut\tPressRatio\n", "0.754\t0.879\n"],
+            180000,
             "列数量不一致",
         ),
         (
-            ["MassFlow\tEfficiency\tPressureRatio\n", "NaN\t0.84\t1.5\n"],
-            6000,
-            "MassFlow 必须为有限数",
+            ["IsEff2\tMassOut\tPressRatio\n", "0.754\tNaN\t4.68\n"],
+            180000,
+            "MassOut 必须为有限数",
         ),
         (
-            ["MassFlow\tEfficiency\tPressureRatio\n", "2.3\tInf\t1.5\n"],
-            6000,
-            "Efficiency 必须为有限数",
+            ["IsEff2\tMassOut\tPressRatio\n", "Inf\t0.879\t4.68\n"],
+            180000,
+            "IsEff2 必须为有限数",
         ),
         (
-            ["MassFlow\tEfficiency\tPressureRatio\n", "2.3\t0.84\t-inf\n"],
-            6000,
-            "PressureRatio 必须为有限数",
+            ["IsEff2\tMassOut\tPressRatio\n", "0.754\t0.879\t-inf\n"],
+            180000,
+            "PressRatio 必须为有限数",
         ),
         (
-            ["MassFlow\tEfficiency\tPressureRatio\n", "2.3\t0.84\t1.5\n"],
+            ["IsEff2\tMassOut\tPressRatio\n", "0.754\t0.879\t4.68\n"],
             math.nan,
             "BackPressure 必须为有限数",
         ),
@@ -170,8 +170,8 @@ def test_shared_performance_parser_and_statistics():
         "header-only",
         "missing-column",
         "truncated-row",
-        "nan-mass-flow",
-        "inf-efficiency",
+        "nan-mass-out",
+        "inf-is-eff2",
         "inf-pressure-ratio",
         "nan-back-pressure",
     ],
@@ -203,11 +203,11 @@ def test_formal_artifact_helpers_keep_names_signatures_and_results(tmp_path: Pat
         rows = list(csv.reader(stream))
     assert rows[0] == [
         "BackPressure(Pa)",
-        "MassFlow(kg/s)",
-        "PressureRatio",
-        "Efficiency",
+        "MassOut(kg/s)",
+        "PressRatio",
+        "IsEff2",
     ]
-    assert rows[1] == ["5000", "2.5", "1.4", "0.81"]
+    assert rows[1] == ["175000", "0.9", "4.5", "0.74"]
 
     speed_data = {1.0: SAMPLE_DATA, 0.9: SAMPLE_DATA[:1]}
     windows_multi_csv = windows_artifacts.save_multi_speed_csv(
@@ -220,9 +220,9 @@ def test_formal_artifact_helpers_keep_names_signatures_and_results(tmp_path: Pat
         "Speed(%)",
         "RPM",
         "BackPressure(Pa)",
-        "MassFlow(kg/s)",
-        "PressureRatio",
-        "Efficiency",
+        "MassOut(kg/s)",
+        "PressRatio",
+        "IsEff2",
     ]
     assert multi_rows[1][:2] == ["100", "22080"]
 
@@ -246,7 +246,7 @@ def test_formal_artifact_helpers_keep_names_signatures_and_results(tmp_path: Pat
     assert windows_artifacts.format_speed_percentage(0.805) == "80.5"
 
     windows_report = windows_artifacts.save_txt_summary(SAMPLE_DATA, 42, str(windows_dir))
-    assert "堵点:  背压=5000Pa" in Path(windows_report).read_text(encoding="utf-8")
+    assert "堵点:  背压=175000Pa" in Path(windows_report).read_text(encoding="utf-8")
 
     assert windows_artifacts.format_pressure_for_filename(-1000) == "01000"
     assert windows_artifacts.parse_value_to_float("3.2 [kg/s]") == 3.2
@@ -263,16 +263,16 @@ def test_windows_module_has_no_parameterless_real_solver_example():
 def test_formal_performance_reader_keeps_localized_errors(tmp_path: Path):
     performance_file = tmp_path / "performance.txt"
     performance_file.write_text(
-        "MassFlow\tEfficiency\tPressureRatio\n2.4\t0.86\t1.51\n",
+        "IsEff2\tMassOut\tPressRatio\n0.754\t0.879\t4.68\n",
         encoding="utf-8",
     )
     expected = {
-        "BackPressure": 6000,
-        "MassFlow": "2.4",
-        "Efficiency": "0.86",
-        "PressureRatio": "1.51",
+        "BackPressure": 180000,
+        "IsEff2": "0.754",
+        "MassOut": "0.879",
+        "PressRatio": "4.68",
     }
-    assert windows_artifacts.read_performance_file(str(performance_file), 6000) == expected
+    assert windows_artifacts.read_performance_file(str(performance_file), 180000) == expected
 
     missing = str(tmp_path / "missing.txt")
     assert windows_artifacts.read_performance_file(missing, 6000)["error"].startswith(
@@ -327,31 +327,31 @@ def test_windows_adapter_delegates_without_changing_legacy_call(monkeypatch):
 @pytest.mark.unit
 def test_formal_adapter_follows_shared_search_curve(monkeypatch, tmp_path):
     initial = {
-        "BackPressure": 6000,
-        "MassFlow": 2.0,
-        "PressureRatio": 1.50,
-        "Efficiency": 0.84,
+        "BackPressure": 180000,
+        "MassOut": 0.88,
+        "PressRatio": 4.68,
+        "IsEff2": 0.754,
     }
     curve = {
-        7000: (1.95, 1.55, 0.85),
-        8000: (1.85, 1.60, 0.84),
-        9000: (1.70, 1.30, 0.70),
-        8500: (1.80, 1.58, 0.82),
-        8750: (1.75, 1.45, 0.78),
-        5000: (2.10, 1.45, 0.83),
-        4000: (2.11, 1.40, 0.82),
-        3000: (2.115, 1.35, 0.81),
+        185000: (0.875, 4.72, 0.756),
+        190000: (0.865, 4.76, 0.752),
+        195000: (0.82, 4.40, 0.69),
+        192500: (0.85, 4.74, 0.735),
+        193750: (0.835, 4.55, 0.71),
+        175000: (0.895, 4.58, 0.75),
+        170000: (0.899, 4.47, 0.74),
+        165000: (0.901, 4.35, 0.73),
     }
     calls = []
 
     def result_at(pressure):
         calls.append(pressure)
-        mass_flow, pressure_ratio, efficiency = curve[pressure]
+        mass_out, pressure_ratio, efficiency = curve[pressure]
         return {
             "BackPressure": pressure,
-            "MassFlow": mass_flow,
-            "PressureRatio": pressure_ratio,
-            "Efficiency": efficiency,
+            "MassOut": mass_out,
+            "PressRatio": pressure_ratio,
+            "IsEff2": efficiency,
         }
 
     monkeypatch.setattr(
@@ -360,28 +360,28 @@ def test_formal_adapter_follows_shared_search_curve(monkeypatch, tmp_path):
         lambda _case, pressure, *_args, **_kwargs: result_at(pressure),
     )
 
-    pool = {6000: str(tmp_path / "windows.res")}
+    pool = {180000: str(tmp_path / "windows.res")}
     lock = threading.Lock()
     stall = windows_entry.search_stall_point(
         42,
-        6000,
+        180000,
         str(tmp_path),
         "template.ccl",
         "case.def",
         "solver",
         "post",
         4,
-        1000,
+        5000,
         6,
         pool,
         lock,
-        250,
-        max_pressure=10000,
+        1250,
+        max_pressure=200000,
         pr_drop_threshold=0.1,
     )
     choke = windows_entry.search_choke_point(
         42,
-        6000,
+        180000,
         initial,
         str(tmp_path),
         "template.ccl",
@@ -389,26 +389,35 @@ def test_formal_adapter_follows_shared_search_curve(monkeypatch, tmp_path):
         "solver",
         "post",
         4,
-        1000,
+        5000,
         6,
         0.02,
         3,
         pool,
         lock,
-        min_pressure=0,
+        min_pressure=150000,
     )
 
     assert [point["BackPressure"] for point in stall] == [
-        7000,
-        8000,
-        8500,
+        185000,
+        190000,
+        192500,
     ]
     assert [point["BackPressure"] for point in choke] == [
-        5000,
-        4000,
-        3000,
+        175000,
+        170000,
+        165000,
     ]
-    assert calls == [7000, 8000, 9000, 8500, 8750, 5000, 4000, 3000]
+    assert calls == [
+        185000,
+        190000,
+        195000,
+        192500,
+        193750,
+        175000,
+        170000,
+        165000,
+    ]
 
 
 class _RecordingCfxRunner:
@@ -440,9 +449,9 @@ class _RecordingCfxRunner:
         return self.result
 
 
-def _write_performance_file(directory: Path, pressure: int = 6000) -> None:
+def _write_performance_file(directory: Path, pressure: int = 180000) -> None:
     (directory / f"performance_{pressure}.txt").write_text(
-        "MassFlow\tEfficiency\tPressureRatio\n2.4\t0.86\t1.51\n",
+        "IsEff2\tMassOut\tPressRatio\n0.754\t0.879\t4.68\n",
         encoding="utf-8",
     )
 
@@ -477,16 +486,16 @@ def test_formal_post_only_entry_uses_shared_cfx_runner(monkeypatch, tmp_path):
 
     assert (
         adapter_windows.run_cfx_post_only(
-            str(result_file), 6000, str(work_dir), "windows-cfx5post"
-        )["MassFlow"]
-        == "2.4"
+            str(result_file), 180000, str(work_dir), "windows-cfx5post"
+        )["MassOut"]
+        == "0.879"
     )
 
     assert _RecordingCfxRunner.calls == [
         (
             600,
             "windows-cfx5post",
-            str(work_dir / "performance_extract_6000.cse"),
+            str(work_dir / "performance_extract_180000.cse"),
             str(work_dir),
         ),
     ]
@@ -558,13 +567,13 @@ def test_formal_post_only_entry_preserves_error_contract(
 
 @pytest.mark.unit
 def test_ccl_numeric_replacement_accepts_arbitrary_template_values():
-    content = "  Relative Pressure = -2.5e3 [ Pa ]\n" "Angular Velocity = +1.8E4 [rev min^-1]\n"
+    content = "  BCPsOut = -2.5e3 [ atm ]\n" "BCRotSpeed = +1.8E4 [rev min^-1]\n"
 
     replaced, error = adapter_windows._replace_unique_ccl_value(
         content,
         pattern=adapter_windows._RELATIVE_PRESSURE_PATTERN,
-        value=7250,
-        label="Relative Pressure",
+        value=1.9,
+        label="BCPsOut",
     )
     assert error is None
     assert replaced is not None
@@ -572,12 +581,12 @@ def test_ccl_numeric_replacement_accepts_arbitrary_template_values():
         replaced,
         pattern=adapter_windows._ANGULAR_VELOCITY_PATTERN,
         value=19872.0,
-        label="Angular Velocity",
+        label="BCRotSpeed",
     )
 
     assert error is None
     assert replaced == (
-        "  Relative Pressure = 7250 [ Pa ]\n" "Angular Velocity = 19872.0 [rev min^-1]\n"
+        "  BCPsOut = 1.9 [ atm ]\n" "BCRotSpeed = 19872.0 [rev min^-1]\n"
     )
 
 
@@ -586,29 +595,29 @@ def test_ccl_numeric_replacement_accepts_arbitrary_template_values():
     ("template_content", "angular_velocity", "label", "match_count"),
     [
         (
-            "Angular Velocity = 22080 [rev min^-1]\n",
+            "BCRotSpeed = 61000 [rev min^-1]\n",
             None,
-            "Relative Pressure",
+            "BCPsOut",
             0,
         ),
         (
-            "Relative Pressure = 6000 [Pa]\n" "Relative Pressure = 7000 [Pa]\n",
+            "BCPsOut = 1.8 [atm]\n" "BCPsOut = 1.9 [atm]\n",
             None,
-            "Relative Pressure",
+            "BCPsOut",
             2,
         ),
         (
-            "Relative Pressure = 6000 [Pa]\n",
-            19872.0,
-            "Angular Velocity",
+            "BCPsOut = 1.8 [atm]\n",
+            55000.0,
+            "BCRotSpeed",
             0,
         ),
         (
-            "Relative Pressure = 6000 [Pa]\n"
-            "Angular Velocity = 22080 [rev min^-1]\n"
-            "Angular Velocity = 18000 [rev min^-1]\n",
-            19872.0,
-            "Angular Velocity",
+            "BCPsOut = 1.8 [atm]\n"
+            "BCRotSpeed = 61000 [rev min^-1]\n"
+            "BCRotSpeed = 55000 [rev min^-1]\n",
+            55000.0,
+            "BCRotSpeed",
             2,
         ),
     ],
@@ -638,7 +647,7 @@ def test_characteristic_ccl_requires_exactly_one_target_field_before_launch(
     monkeypatch.setattr(adapter_windows, "CfxRunner", forbidden_runner)
     result = adapter_windows.run_cfx_characteristic_solve_post(
         42,
-        6000,
+        180000,
         str(work_dir),
         str(ccl_template),
         "case.def",
@@ -650,7 +659,7 @@ def test_characteristic_ccl_requires_exactly_one_target_field_before_launch(
 
     assert label in result["error"]
     assert str(match_count) in result["error"]
-    assert not (work_dir / "6000.ccl").exists()
+    assert not (work_dir / "180000.ccl").exists()
 
 
 @pytest.mark.unit
@@ -672,7 +681,7 @@ def test_formal_solve_then_post_uses_shared_runner_without_external_software(mon
     work_dir = tmp_path / "formal-solve"
     work_dir.mkdir()
     ccl_template = work_dir / "template.ccl"
-    template = "Relative Pressure = 6000 [Pa]\n" + SOLVER_SETTINGS_CCL
+    template = "BCPsOut = 1.8010919 [atm]\n" + SOLVER_SETTINGS_CCL
     ccl_template.write_text(template, encoding="utf-8")
     _write_performance_file(work_dir)
 
@@ -690,7 +699,7 @@ def test_formal_solve_then_post_uses_shared_runner_without_external_software(mon
     point_monitor = RecordingPointMonitor()
     result = adapter_windows.run_cfx_characteristic_solve_post(
         42,
-        6000,
+        180000,
         str(work_dir),
         str(ccl_template),
         "case.def",
@@ -701,18 +710,21 @@ def test_formal_solve_then_post_uses_shared_runner_without_external_software(mon
         point_monitor=point_monitor,
     )
 
-    assert result["PressureRatio"] == "1.51"
+    assert result["PressRatio"] == "4.68"
     assert _RecordingCfxRunner.solve_calls[0][1] == "windows-cfx5solve"
     assert _RecordingCfxRunner.solve_calls[0][3]["partitions"] == 25
-    generated_ccl = (work_dir / "6000.ccl").read_text(encoding="utf-8")
-    assert "Maximum Number of Iterations = 300" in generated_ccl
-    assert "Option = SST" in generated_ccl
-    assert point_monitor.begin_kwargs["performance_source"] == str(work_dir / "42_6000.dir" / "mon")
+    generated_ccl = (work_dir / "180000.ccl").read_text(encoding="utf-8")
+    assert "BCPsOut = 1.776461880088823 [atm]" in generated_ccl
+    assert "Maximum Number of Iterations = 30" in generated_ccl
+    assert "Option = k epsilon" in generated_ccl
+    assert point_monitor.begin_kwargs["performance_source"] == str(
+        work_dir / "42_180000.dir" / "mon"
+    )
     assert _RecordingCfxRunner.calls == [
         (
             600,
             "windows-cfx5post",
-            str(work_dir / "performance_extract_6000.cse"),
+            str(work_dir / "performance_extract_180000.cse"),
             str(work_dir),
         ),
     ]
@@ -724,7 +736,9 @@ def test_formal_solve_then_post_uses_shared_runner_without_external_software(mon
     assert "do-not-persist" not in "\n".join(
         (log_dir / command["stdout_log"]).read_text(encoding="utf-8") for command in commands
     )
-    assert "do-not-persist" not in (work_dir / "cfx_solve_6000.log").read_text(encoding="utf-8")
+    assert "do-not-persist" not in (work_dir / "cfx_solve_180000.log").read_text(
+        encoding="utf-8"
+    )
 
 
 @pytest.mark.unit
@@ -735,8 +749,8 @@ def test_characteristic_solve_checks_stop_event_while_waiting(monkeypatch, tmp_p
     work_dir.mkdir()
     template = work_dir / "template.ccl"
     template.write_text(
-        "Relative Pressure = 6000 [Pa]\n"
-        "Angular Velocity = 22080 [rev min^-1]\n"
+        "BCPsOut = 1.8010919 [atm]\n"
+        "BCRotSpeed = 61000 [rev min^-1]\n"
         + SOLVER_SETTINGS_CCL,
         encoding="utf-8",
     )
@@ -796,7 +810,7 @@ def test_characteristic_solve_checks_stop_event_while_waiting(monkeypatch, tmp_p
     monkeypatch.setattr(adapter_windows, "CfxRunner", CancellableRunner)
     result = adapter_windows.run_cfx_characteristic_solve_post(
         42,
-        6000,
+        180000,
         str(work_dir),
         str(template),
         "case.def",

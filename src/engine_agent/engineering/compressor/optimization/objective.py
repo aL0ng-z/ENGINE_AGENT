@@ -13,12 +13,12 @@ from engine_agent.tooling.contracts import ExecutionCancelled
 from ..contracts import BLADE_PARAMETER_BOUNDS
 
 METRIC_RANGE = {
-    "efficiency": (0.8201, 0.8911),
-    "pressure_ratio": (1.3571, 1.6832),
-    "flow": (12.5093, 16.2576),
+    "IsEff2": (0.0, 1.0),
+    "MassOut": (0.0, 2.0),
+    "PressRatio": (0.0, 8.0),
 }
 PARAM_BOUNDS = list(BLADE_PARAMETER_BOUNDS)
-NUM_PARAMS = 21
+NUM_PARAMS = 22
 
 Performance = dict[str, float]
 PerformanceEvaluator = Callable[[list[list[float]]], dict[str, Any]]
@@ -50,12 +50,11 @@ def params_to_actual(unit: np.ndarray) -> list[float]:
 
 
 def _performance_from_result(result: dict[str, Any], index: int = 1) -> Performance:
-    data = result.get(f"第{index}个设计性能结果", {})
-    return {
-        "flow": data.get("mass flow rate（预测流量[kg/s]）", 0),
-        "efficiency": data.get("isentropic efficiency（预测等熵效率[-]）", 0),
-        "pressure_ratio": data.get("total pressure ratio（预测总压比[-]）", 0),
-    }
+    predictions = result.get("predictions", [])
+    if index < 1 or index > len(predictions):
+        return {"error": f"missing prediction row {index}"}
+    data = predictions[index - 1].get("performance", {})
+    return {name: float(data.get(name, 0.0)) for name in ("IsEff2", "MassOut", "PressRatio")}
 
 
 def evaluate(unit_params: np.ndarray, performance_evaluator: PerformanceEvaluator) -> Performance:
@@ -66,9 +65,9 @@ def evaluate(unit_params: np.ndarray, performance_evaluator: PerformanceEvaluato
         raise
     except Exception as exc:
         return {
-            "flow": 0,
-            "efficiency": 0,
-            "pressure_ratio": 0,
+            "IsEff2": 0,
+            "MassOut": 0,
+            "PressRatio": 0,
             "error": str(exc),
         }
 
@@ -90,9 +89,9 @@ def evaluate_batch(
     except Exception as exc:
         return [
             {
-                "flow": 0,
-                "efficiency": 0,
-                "pressure_ratio": 0,
+                "IsEff2": 0,
+                "MassOut": 0,
+                "PressRatio": 0,
                 "error": str(exc),
             }
             for _ in unit_params_list
@@ -185,20 +184,20 @@ class ObjectivePolicy:
             return False
         return all(
             np.isfinite(float(performance.get(metric, np.nan)))
-            for metric in ("flow", "efficiency", "pressure_ratio")
+            for metric in ("IsEff2", "MassOut", "PressRatio")
         )
 
     def base_objective(self, performance: Performance) -> float:
-        """返回最小化目标；默认效率最大化严格使用 ``-efficiency``。"""
+        """Return a minimization objective; default efficiency uses ``-IsEff2``."""
 
         if not self._valid(performance):
             return FAILED_OBJECTIVE
         if (
             len(self.objectives) == 1
-            and self.objectives[0].get("metric") == "efficiency"
+            and self.objectives[0].get("metric") == "IsEff2"
             and self.objectives[0].get("type", "maximize") == "maximize"
         ):
-            return -float(performance["efficiency"])
+            return -float(performance["IsEff2"])
 
         weighted = 0.0
         total_weight = 0.0

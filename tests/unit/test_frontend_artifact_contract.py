@@ -11,6 +11,20 @@ def _asset(name: str) -> str:
     return (APP_ASSETS / name).read_text(encoding="utf-8")
 
 
+def test_platform_title_uses_the_short_generative_design_name():
+    template = INDEX_TEMPLATE.read_text(encoding="utf-8")
+    i18n = (
+        PROJECT_ROOT / "src" / "engine_agent" / "web" / "static" / "js" / "i18n.js"
+    ).read_text(encoding="utf-8")
+
+    assert "航空发动机生成式设计平台" in template
+    assert "航空发动机目标驱动生成式设计平台" not in template
+    assert '"zh": "航空发动机生成式设计平台"' in i18n
+    assert "Aircraft Engine Generative Design Platform" in i18n
+    assert "压气机生成式设计、建模、仿真及优化" in template
+    assert "离心压气机生成式设计、建模、仿真及优化" not in template
+
+
 def test_new_session_is_local_switch_and_history_uses_trash_only_lifecycle():
     script = _asset("sessions.js")
 
@@ -41,6 +55,8 @@ def test_session_switch_uses_one_reset_boundary_and_invalidates_stale_views():
     assert "resetVisualizationState()" in sessions
     assert "resetAgentStatus()" in sessions
     assert "isCurrentSessionView(savedSessionId, restoredEpoch)" in sessions
+    assert "options.skipExistenceCheck === true" in sessions
+    assert "skipExistenceCheck: true" in _asset("core.js")
     assert "requestedGeneration" in solutions
     assert "sessionId === requestedSessionId" in solutions
     assert "function resetVisualizationState()" in visualization
@@ -103,7 +119,19 @@ def test_gallery_accepts_extensionless_artifact_urls_and_counts_schemes_once():
     assert "综合最优" in solutions
 
 
-def test_gallery_deduplicates_api_and_sse_in_both_arrival_orders():
+def test_turbine_workspace_renders_ranked_candidates_and_restores_scene_selection():
+    core = _asset("core.js")
+    sessions = _asset("sessions.js")
+
+    assert "function renderTurbineCandidatePreview" in core
+    assert "componentState.selected_scheme_index" in core
+    assert "预测总压膨胀比" in core
+    assert "选择方案${scheme}" in core
+    assert "['json_artifact_id']" in sessions
+    assert "['jsonPath']" in sessions
+
+
+def test_gallery_deduplicates_api_and_sse_and_keeps_optimization_results():
     visualization = _asset("visualization.js")
     progress = _asset("progress.js")
 
@@ -111,7 +139,10 @@ def test_gallery_deduplicates_api_and_sse_in_both_arrival_orders():
     assert "visualizationGenerationsWithImages.add(image.generationId)" in visualization
     assert "visualizationGenerationsWithImages.has(generationId)" in progress
     assert "generation_id: scheme.generation_id || ''" in progress
-    assert "{artifact_id: data.plot_artifact_id || data.artifact_id || ''}" in progress
+    assert "['plot_artifact_id', 'artifact_id']" in progress
+    assert "const optimizationItem = {" in progress
+    assert "{replace: false}" in progress
+    assert "addImageToGallery(" in progress
 
 
 def test_simulation_monitor_replay_uses_activation_endpoint_not_historic_port():

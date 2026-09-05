@@ -23,10 +23,17 @@ from engine_agent.agents.pending_actions import (
     normalize_cfd_acceptance_decision,
     normalize_pending_action,
 )
+from engine_agent.agents.component_expert import resolve_component_intent
+from engine_agent.agents.session.workspace import (
+    COMPONENT_IDS,
+    attach_component_workspace,
+    select_component_workspace,
+)
 from engine_agent.agents.state import (
     AgentNames,
     GRAPH_RECURSION_LIMIT,
     MultiAgentState,
+    normalize_planning_mode,
 )
 from engine_agent.agents.tool_execution import new_execution_id
 from engine_agent.web.services import get_web_services
@@ -39,6 +46,7 @@ from engine_agent.platform.public_payload import (
 from ._shared import system_busy_response
 
 blueprint = Blueprint('engine_agent_chat', __name__)
+_COMPONENT_IDS = COMPONENT_IDS
 
 
 def _now() -> str:
@@ -79,20 +87,37 @@ def _initial_state(
     language: str,
     previous_state: MultiAgentState | None,
     *,
+    component_id: str = 'compressor',
+    workspace_component_id: str | None = None,
     session_id: str,
     turn_id: str,
     execution_id: str,
+    planning_mode: str | None = None,
+    full_access_mode: bool = False,
 ) -> MultiAgentState:
-    previous = previous_state or {}
+    previous, component_workspaces = select_component_workspace(
+        previous_state, component_id
+    )
+    inherited_planning_mode = (
+        previous_state.get('planning_mode')
+        if isinstance(previous_state, Mapping)
+        else None
+    )
     return {
         'session_id': session_id,
         'turn_id': turn_id,
         'execution_id': execution_id,
-        'component_id': 'compressor',
+        'component_id': component_id,
+        'workspace_component_id': workspace_component_id or component_id,
+        'component_workspaces': component_workspaces,
         'component_state': deepcopy(previous.get('component_state')),
         'user_input': user_message,
         'messages': [HumanMessage(content=user_message)],
         'language': language,
+        'planning_mode': normalize_planning_mode(
+            planning_mode if planning_mode is not None else inherited_planning_mode
+        ),
+        'full_access_mode': bool(full_access_mode),
         'waiting_for_user': False,
         'user_question': None,
         'pending_agent': None,
@@ -165,25 +190,70 @@ def _accepted_state(
     language: str,
     previous_state: MultiAgentState | None,
     *,
+    component_id: str = 'compressor',
+    workspace_component_id: str | None = None,
     session_id: str,
     turn_id: str,
     execution_id: str,
     checkpoint_stage: str | None = None,
+    planning_mode: str | None = None,
+    full_access_mode: bool = False,
 ) -> MultiAgentState:
+    previous_workspace, component_workspaces = select_component_workspace(
+        previous_state, component_id
+    )
+    previous_active_component = (
+        str(previous_state.get('component_id') or 'compressor')
+        if isinstance(previous_state, Mapping)
+        else None
+    )
+    cross_component_waiting = previous_active_component != component_id and (
+        previous_workspace.get('pending_agent')
+        or previous_workspace.get('pending_interaction')
+        or (
+            isinstance(previous_workspace.get('component_state'), Mapping)
+            and previous_workspace['component_state'].get(
+                'pending_simulation_confirmation'
+            )
+        )
+    )
     if (
-        checkpoint_stage == 'waiting'
-        and previous_state
-        and previous_state.get('waiting_for_user')
+        previous_workspace.get('waiting_for_user')
+        and (
+            checkpoint_stage == 'waiting'
+            or cross_component_waiting
+        )
     ):
-        state = deepcopy(previous_state)
-        state.setdefault('messages', []).append(HumanMessage(content=user_message))
+        state = _initial_state(
+            user_message,
+            language,
+            previous_state,
+            component_id=component_id,
+            workspace_component_id=workspace_component_id,
+            session_id=session_id,
+            turn_id=turn_id,
+            execution_id=execution_id,
+            planning_mode=planning_mode,
+            full_access_mode=full_access_mode,
+        )
+        state.update(deepcopy(previous_workspace))
+        state['messages'] = [HumanMessage(content=user_message)]
         state['waiting_for_user'] = False
         state['user_question'] = None
         state['user_input'] = user_message
         state['language'] = language
+        state['planning_mode'] = normalize_planning_mode(
+            planning_mode
+            if planning_mode is not None
+            else state.get('planning_mode')
+        )
+        state['full_access_mode'] = bool(full_access_mode)
         state['session_id'] = session_id
         state['turn_id'] = turn_id
         state['execution_id'] = execution_id
+        state['component_id'] = component_id
+        state['workspace_component_id'] = workspace_component_id or component_id
+        state['component_workspaces'] = component_workspaces
         state['current_agent'] = AgentNames.COORDINATOR
         state['target_agent'] = None
         state['next_action'] = None
@@ -207,17 +277,21 @@ def _accepted_state(
                 state['pending_interaction'] = {
                     'kind': 'expert_followup',
                     'agent': pending_agent,
-                    'question': previous_state.get('user_question'),
-                    'source_turn_id': previous_state.get('turn_id'),
+                    'question': previous_workspace.get('user_question'),
+                    'source_turn_id': previous_workspace.get('turn_id'),
                 }
         return state
     return _initial_state(
         user_message,
         language,
         previous_state,
+        component_id=component_id,
+        workspace_component_id=workspace_component_id,
         session_id=session_id,
         turn_id=turn_id,
         execution_id=execution_id,
+        planning_mode=planning_mode,
+        full_access_mode=full_access_mode,
     )
 
 
@@ -382,12 +456,32 @@ def chat():
     except ValueError as exc:
         return jsonify({'error': sanitize_public_text(str(exc))}), 400
     language = data.get('language', 'zh')
+    raw_planning_mode = data.get('planning_mode')
+    try:
+        planning_mode = (
+            normalize_planning_mode(raw_planning_mode)
+            if raw_planning_mode is not None
+            else None
+        )
+    except ValueError as exc:
+        return jsonify({'error': sanitize_public_text(str(exc))}), 400
+    raw_full_access_mode = data.get('full_access_mode')
+    if raw_full_access_mode is not None and not isinstance(raw_full_access_mode, bool):
+        return jsonify({'error': 'full_access_mode 必须是布尔值'}), 400
+    workspace_component_id = str(
+        data.get('component_id', 'compressor')
+    ).strip().lower()
+    component_id = workspace_component_id
     if not isinstance(user_message, str) or not user_message.strip():
         return jsonify({'error': '请输入有效的问题'}), 400
     if len(user_message) > services.max_user_message_chars:
         return jsonify({'error': f'消息长度不能超过 {services.max_user_message_chars} 个字符'}), 413
     if language not in {'zh', 'en'}:
         return jsonify({'error': 'language 只能是 zh 或 en'}), 400
+    if workspace_component_id not in _COMPONENT_IDS:
+        return jsonify(
+            {'error': 'component_id 必须是 compressor、performance、turbine 或 combustion'}
+        ), 400
     if not services.state.begin_exclusive(session_id):
         return system_busy_response()
 
@@ -402,6 +496,11 @@ def chat():
     try:
         memory_token = registry.activate(session_id)
         memory = registry.get(session_id)
+        full_access_mode = (
+            bool(memory.current_state.get('full_access_mode', False))
+            if raw_full_access_mode is None
+            else raw_full_access_mode
+        )
         existing_turn = repository.get_turn(turn_id)
         if existing_turn is not None:
             return jsonify(
@@ -422,18 +521,34 @@ def chat():
             if checkpoint is not None
             else cached
         )
+        previous_component_id = (
+            str(previous_state.get('component_id') or 'compressor')
+            if isinstance(previous_state, Mapping)
+            else str(memory.current_state.get('component_id') or 'compressor')
+        )
+        component_id = resolve_component_intent(
+            user_message,
+            workspace_component_id=workspace_component_id,
+            previous_component_id=previous_component_id,
+            previous_state=previous_state,
+        )
         workflow_state = _accepted_state(
             user_message,
             language,
             previous_state,
+            component_id=component_id,
+            workspace_component_id=workspace_component_id,
             session_id=session_id,
             turn_id=turn_id,
             execution_id=execution_id,
+            planning_mode=planning_mode,
+            full_access_mode=full_access_mode,
             checkpoint_stage=(
                 str(checkpoint.get('stage')) if checkpoint is not None else None
             ),
         )
         memory_before_acceptance = memory.snapshot()
+        memory.current_state['full_access_mode'] = full_access_mode
         memory.add_user_message(user_message, turn_id=turn_id)
         try:
             accepted_expected = revision_tracker.expected()
@@ -466,6 +581,7 @@ def chat():
                 'stage': 'init',
                 'progress': 1,
                 'message': '开始处理请求...',
+                'component_id': component_id,
             },
             turn_id=turn_id,
         )
@@ -530,12 +646,41 @@ def chat():
                 f"工作流在节点 {run_result.node_count + 1} 执行失败"
             )
 
-        final_state = run_result.state
+        final_state = attach_component_workspace(dict(run_result.state))
         workflow_state = final_state
         services.state.get_or_create_state(session_id)['state'] = dict(final_state)
         _stamp_new_messages(memory, history_start, turn_id)
+        for item in final_state.get('_component_intermediate_results') or []:
+            if not isinstance(item, Mapping):
+                continue
+            intermediate_message = item.get('result')
+            if not isinstance(intermediate_message, str) or not intermediate_message.strip():
+                continue
+            if any(
+                history_item.get('role') == 'assistant'
+                and history_item.get('content') == intermediate_message
+                and history_item.get('turn_id') == turn_id
+                for history_item in memory.conversation_history[history_start:]
+            ):
+                continue
+            memory.add_assistant_message(intermediate_message, turn_id=turn_id)
         if final_state.get('design_params'):
             memory.current_state['design_params'] = final_state['design_params']
+        memory.current_state['component_id'] = final_state.get(
+            'component_id', component_id
+        )
+        memory.current_state['planning_mode'] = final_state.get(
+            'planning_mode', planning_mode
+        )
+        memory.current_state['full_access_mode'] = bool(
+            final_state.get('full_access_mode', full_access_mode)
+        )
+        memory.current_state['component_state'] = deepcopy(
+            final_state.get('component_state') or {}
+        )
+        memory.current_state['component_workspaces'] = deepcopy(
+            final_state.get('component_workspaces') or {}
+        )
         if final_state.get('active_design_ref'):
             memory.current_state['active_design_ref'] = final_state['active_design_ref']
         memory.current_state['selected_scheme_indices'] = final_state.get(
@@ -580,6 +725,9 @@ def chat():
             )
             response_data = {
                 'message': assistant_message,
+                'component_id': final_state.get('component_id', component_id),
+                'planning_mode': final_state.get('planning_mode', planning_mode),
+                'full_access_mode': bool(final_state.get('full_access_mode', False)),
                 'requires_user_input': True,
                 'type': 'question',
                 'intent': final_state.get('intent', 'unknown'),
@@ -642,6 +790,10 @@ def chat():
         )
         response_data = {
             'message': assistant_message,
+            'component_id': final_state.get('component_id', component_id),
+            'planning_mode': final_state.get('planning_mode', planning_mode),
+            'full_access_mode': bool(final_state.get('full_access_mode', False)),
+            'component_state': final_state.get('component_state'),
             'requires_user_input': False,
             'type': 'error' if final_error else 'response',
             'intent': final_state.get('intent', 'unknown'),
@@ -700,6 +852,17 @@ def chat():
                 )
             except Exception:
                 traceback.print_exc()
+                try:
+                    repository.update_turn(
+                        turn_id,
+                        status='failed',
+                        error={
+                            'type': type(exc).__name__,
+                            'message': str(exc),
+                        },
+                    )
+                except Exception:
+                    traceback.print_exc()
         services.progress.publish(
             session_id,
             {

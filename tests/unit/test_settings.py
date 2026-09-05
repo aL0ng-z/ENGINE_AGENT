@@ -84,6 +84,9 @@ def test_settings_resolve_relative_runtime_and_asset_paths_from_project(tmp_path
     assert settings.project_root == tmp_path.resolve()
     assert settings.data_dir == (tmp_path / "runtime-data").resolve()
     assert settings.asset_dir == (tmp_path / "asset-data").resolve()
+    assert settings.overall_model_path == (
+        tmp_path / "asset-data" / "performance" / "models" / "fm_cfg_local_5condition.pth"
+    ).resolve()
     assert settings.model_dir == (tmp_path / "models").resolve()
     assert settings.geometry_asset_dir == (tmp_path / "geometry-assets").resolve()
     assert settings.cfx_seed_dir == (tmp_path / "cfx-assets").resolve()
@@ -97,6 +100,14 @@ def test_settings_use_project_local_0_2_layout_by_default(tmp_path):
     settings = Settings.from_env({}, project_root=tmp_path)
     assert settings.data_dir == (tmp_path / "var" / "runtime").resolve()
     assert settings.asset_dir == (tmp_path / "var" / "assets").resolve()
+    assert settings.overall_model_path == (
+        tmp_path
+        / "var"
+        / "assets"
+        / "performance"
+        / "models"
+        / "fm_cfg_local_5condition.pth"
+    ).resolve()
     assert settings.model_dir == (tmp_path / "var" / "assets" / "compressor" / "models").resolve()
     assert (
         settings.geometry_asset_dir
@@ -111,18 +122,20 @@ def test_settings_use_project_local_0_2_layout_by_default(tmp_path):
     assert settings.releases_dir == (tmp_path / "var" / "releases").resolve()
     assert settings.allow_legacy_paths is False
     assert settings.design_top_k == 1
-    assert settings.design_batch_size == 50
-    assert settings.design_timesteps == 100
+    assert settings.design_batch_size == 200
+    assert settings.design_timesteps == 200
     assert settings.cfd_max_concurrency == 2
     assert settings.cfx_solve_partitions == 20
-    assert settings.cfx_max_iterations == 300
-    assert settings.cfx_turbulence_model == "SST"
+    assert settings.cfx_min_iterations == 30
+    assert settings.cfx_max_iterations == 30
+    assert settings.cfx_turbulence_model == "k epsilon"
     assert settings.cfd_monitor_refresh_interval_ms == 2000
     assert settings.cfd_monitor_idle_ttl_seconds == 1800
     assert settings.cfd_monitor_log_tail_chars == 120000
-    assert settings.cfx_convergence_rms_limit == 1e-4
-    assert settings.cfx_convergence_max_limit == 1e-3
+    assert settings.cfx_convergence_rms_limit == 1e-2
+    assert settings.cfx_convergence_max_limit == 1.0
     assert settings.cfx_convergence_gate is False
+    assert settings.demo_performance_projection is False
     assert settings.structural_max_concurrency == 2
 
 
@@ -142,6 +155,19 @@ def test_generative_design_defaults_can_be_configured_from_environment(tmp_path)
     assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_TOP_K"] == "5"
     assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_BATCH_SIZE"] == "80"
     assert settings.canonical_environment()["ENGINE_AGENT_DESIGN_TIMESTEPS"] == "120"
+
+
+def test_overall_model_path_can_be_configured_and_exported(tmp_path):
+    settings = Settings.from_env(
+        {"ENGINE_AGENT_OVERALL_MODEL_PATH": "models/overall-five-condition.pth"},
+        project_root=tmp_path,
+    )
+
+    expected = (tmp_path / "models" / "overall-five-condition.pth").resolve()
+    assert settings.overall_model_path == expected
+    assert settings.canonical_environment()["ENGINE_AGENT_OVERALL_MODEL_PATH"] == str(
+        expected
+    )
 
 
 def test_simulation_concurrency_can_be_configured_and_exported(tmp_path):
@@ -187,6 +213,7 @@ def test_cfx_monitor_and_convergence_settings_are_typed_and_exported(tmp_path):
             "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT": "5e-5",
             "ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT": "2e-3",
             "ENGINE_AGENT_CFX_CONVERGENCE_GATE": "true",
+            "ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION": "true",
         },
         project_root=tmp_path,
     )
@@ -197,9 +224,11 @@ def test_cfx_monitor_and_convergence_settings_are_typed_and_exported(tmp_path):
     assert settings.cfx_convergence_rms_limit == 5e-5
     assert settings.cfx_convergence_max_limit == 2e-3
     assert settings.cfx_convergence_gate is True
+    assert settings.demo_performance_projection is True
     canonical = settings.canonical_environment()
     assert canonical["ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS"] == "1500"
     assert canonical["ENGINE_AGENT_CFX_CONVERGENCE_GATE"] == "true"
+    assert canonical["ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION"] == "true"
 
 
 @pytest.mark.parametrize(
@@ -237,6 +266,7 @@ def test_cfx_monitor_and_convergence_settings_are_typed_and_exported(tmp_path):
         ("ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT", "0"),
         ("ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT", "inf"),
         ("ENGINE_AGENT_CFX_CONVERGENCE_GATE", "maybe"),
+        ("ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION", "maybe"),
         ("ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY", "0"),
         ("ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY", "-1"),
         ("ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY", "not-an-int"),

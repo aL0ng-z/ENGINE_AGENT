@@ -50,32 +50,35 @@ ACCEPTANCE_MODES = (
     "component",
     "full-chain",
 )
-MODEL_SUFFIXES = frozenset({".pth", ".pt", ".npy", ".npz"})
+MODEL_SUFFIXES = frozenset({".pth", ".pt", ".npy", ".npz", ".csv", ".json"})
 REQUIRED_MODEL_ASSETS = (
-    "best_model_in_testdataset.pth",
-    "label_5200.npy",
-    "parameter_geometry_5200.npy",
-    "pre_guide_15200.pth",
-    "prior_parameters_guide_15200.pth",
+    "best_hyperparameters.json",
+    "best_model_in_validation.pth",
+    "design_parameters_results_delivery.csv",
+    "fm_cfg.pth",
+    "model_input_parameter_ranges.csv",
 )
 REQUIRED_CFX_SEED_ASSETS = (
-    "0_4000.def",
-    "1.cgns",
-    "1.5.cgns",
-    "1.5.geom",
-    "1.5.igg",
-    "1.5.geomTurbo",
-    "1.5.trb",
-    "1.5.bcs",
-    "1.5.config",
-    "1.5.qualityReport",
-    "1.5.x_t",
-    "1.5.info",
-    "1.5_pre.txt",
-    "liansuan1.ccl",
+    "WP100_Comp_170W.trb",
+    "WP100_Comp_base.def",
+    "initial.res",
+    "centrifugal_template.ccl",
+    "performance.cse",
+    "whole_flowpath_multispan.cse",
 )
-GEOMETRY_EXECUTABLES = ("Aerofoil_Con20190510.exe",)
-REQUIRED_GEOMETRY_ASSETS = (*GEOMETRY_EXECUTABLES, "Rotor-BH13.TXT")
+GEOMETRY_EXECUTABLES = ("blade3d_cen.exe",)
+REQUIRED_GEOMETRY_ASSETS = (
+    *GEOMETRY_EXECUTABLES,
+    "design_para2d_span.json",
+    "design3d_input.json",
+    "filtered_hub_casing.json",
+    "flowpath_geom.json",
+    "project_id.json",
+    "row_basic.json",
+    "WP100_comp.geomTurbo",
+    "WP100_impeller_template.geomTurbo",
+    "matlab_runtime/installer/MyAppInstaller_mcr.exe",
+)
 STRUCTURAL_EXECUTABLES = (
     "Blade_DTrans.exe",
     "Blade_mesh.exe",
@@ -84,14 +87,17 @@ STRUCTURAL_EXECUTABLES = (
 REQUIRED_STRUCTURAL_ASSETS = (
     *STRUCTURAL_EXECUTABLES,
     "Bladename.dat",
+    "libiomp5md.dll",
     "MeshPar.dat",
     "strBC.dat",
     "strmat.dat",
+    "TBc.dat",
+    "Tmat.dat",
+    "WP100_comp.geomTurbo",
 )
 # 2026-07-16 排查证实：EXE 存在性体检查不出许可层故障（NX 主机名不匹配、
 # NUMECA vendor daemon 抢占 ANSYS lmgrd 端口）。以下默认值可用环境变量覆盖。
 DEFAULT_LICENSE_SERVICES = (
-    "Siemens PLM License Server",
     "ANSYS, Inc. License Manager CVD",
     "NUMECA Licence Server",
 )
@@ -541,7 +547,7 @@ def build_inspection(
     geometry_inventory = _require_inventory_files(
         _inventory(
             assets.geometry_asset_dir,
-            lambda path: path.name in REQUIRED_GEOMETRY_ASSETS,
+            lambda path: True,
         ),
         REQUIRED_GEOMETRY_ASSETS,
     )
@@ -1131,10 +1137,10 @@ def _load_golden(
             raise ValidationRefused(
                 "full-chain command specification must contain exactly 8 commands"
             )
-        if document.get("design_dimension") != 21:
-            raise ValidationRefused("full-chain golden design_dimension must be 21")
-        if case_contract.get("design_dimension") != 21:
-            raise ValidationRefused("full-chain case is not a 21-dimensional sample")
+        if document.get("design_dimension") != 22:
+            raise ValidationRefused("full-chain golden design_dimension must be 22")
+        if case_contract.get("design_dimension") != 22:
+            raise ValidationRefused("full-chain case is not a 22-dimensional sample")
         covered_commands = {item["command"] for item in (*artifacts, *metrics)}
         if covered_commands != set(range(1, 9)):
             raise ValidationRefused(

@@ -1,174 +1,182 @@
 {
-  "contract": "engine-agent-0.1-blade-parameters",
-  "dimension": 21,
+  "contract": "centrifugal-22d-v1",
+  "dimension": 22,
   "ordered_parameters": [
     {
-      "default": 53,
+      "default": -43.305170519006666,
       "index": 0,
-      "maximum": 63,
-      "minimum": 43,
-      "name": "root_Angle_in",
-      "unit": "°"
+      "maximum": -41.14116511,
+      "minimum": -45.46852861,
+      "name": "span=0.angle_in_metal",
+      "unit": "source-model-unit"
     },
     {
-      "default": -26,
+      "default": -56.120985574306665,
       "index": 1,
-      "maximum": -16,
-      "minimum": -36,
-      "name": "root_Angle_out",
-      "unit": "°"
+      "maximum": -53.31606646,
+      "minimum": -58.92363467,
+      "name": "span=0.angle_out_metal",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.17,
+      "default": -0.054498970279999996,
       "index": 2,
-      "maximum": 0.21,
-      "minimum": 0.13,
-      "name": "root_Chord",
-      "unit": "m"
+      "maximum": -0.05177716,
+      "minimum": -0.05722133,
+      "name": "span=0.stack_offset_y",
+      "unit": "source-model-unit"
     },
     {
-      "default": 15,
+      "default": 1.2138000417466668,
       "index": 3,
-      "maximum": 18,
-      "minimum": 12,
-      "name": "root_THmax_CH",
-      "unit": "%"
+      "maximum": 1.27447852,
+      "minimum": 1.15313064,
+      "name": "span=0.thickness.max_thickness",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.5,
+      "default": 0.30920211799333336,
       "index": 4,
-      "maximum": 0.65,
-      "minimum": 0.35,
-      "name": "root_THmaxP",
-      "unit": "-"
+      "maximum": 0.32465806,
+      "minimum": 0.29376174,
+      "name": "span=0.thickness.max_thick_pos",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.001,
+      "default": 0.33203809358666664,
       "index": 5,
-      "maximum": 0.015,
-      "minimum": -0.015,
-      "name": "root_SWA",
-      "unit": "m"
+      "maximum": 0.34863911,
+      "minimum": 0.31545229,
+      "name": "span=0.thickness.rcir_LE",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.001,
+      "default": 0.73467070166,
       "index": 6,
-      "maximum": 0.015,
-      "minimum": -0.015,
-      "name": "root_BOWA",
-      "unit": "m"
+      "maximum": 0.77136803,
+      "minimum": 0.69798422,
+      "name": "span=0.thickness.rcir_TE",
+      "unit": "source-model-unit"
     },
     {
-      "default": 55,
+      "default": -2.201547565966667,
       "index": 7,
-      "maximum": 65,
-      "minimum": 45,
-      "name": "mid_Angle_in",
-      "unit": "°"
+      "maximum": -2.09151689,
+      "minimum": -2.31154752,
+      "name": "span=0.camber.coefficient[1]",
+      "unit": "source-model-unit"
     },
     {
-      "default": 33,
+      "default": -0.81377129526,
       "index": 8,
-      "maximum": 43,
-      "minimum": 23,
-      "name": "mid_Angle_out",
-      "unit": "°"
+      "maximum": -0.77310702,
+      "minimum": -0.85444136,
+      "name": "span=0.camber.coefficient[2]",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.1675,
+      "default": 0.1808970168333333,
       "index": 9,
-      "maximum": 0.21,
-      "minimum": 0.13,
-      "name": "mid_Chord",
-      "unit": "m"
+      "maximum": 0.18993427,
+      "minimum": 0.17186113,
+      "name": "span=0.camber.coefficient[3]",
+      "unit": "source-model-unit"
     },
     {
-      "default": 10,
+      "default": 0.32347517950666665,
       "index": 10,
-      "maximum": 12,
-      "minimum": 8,
-      "name": "mid_THmax_CH",
-      "unit": "%"
+      "maximum": 0.33964365,
+      "minimum": 0.30732011,
+      "name": "span=0.camber.coefficient[4]",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.52,
+      "default": -65.06682037266,
       "index": 11,
-      "maximum": 0.62,
-      "minimum": 0.42,
-      "name": "mid_THmaxP",
-      "unit": "-"
+      "maximum": -61.8158985,
+      "minimum": -68.31924527,
+      "name": "span=1.angle_in_metal",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.002,
+      "default": -53.97904279168001,
       "index": 12,
-      "maximum": 0.015,
-      "minimum": -0.015,
-      "name": "mid_SWA",
-      "unit": "m"
+      "maximum": -51.28343256,
+      "minimum": -56.67443227,
+      "name": "span=1.angle_out_metal",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.003,
+      "default": -0.13281908437333334,
       "index": 13,
-      "maximum": 0.015,
-      "minimum": -0.015,
-      "name": "mid_BOWA",
-      "unit": "m"
+      "maximum": -0.12618636,
+      "minimum": -0.13945589,
+      "name": "span=1.stack_offset_y",
+      "unit": "source-model-unit"
     },
     {
-      "default": 70,
+      "default": 0.6225998457733333,
       "index": 14,
-      "maximum": 80,
-      "minimum": 60,
-      "name": "tip_Angle_in",
-      "unit": "°"
+      "maximum": 0.65372939,
+      "minimum": 0.59150485,
+      "name": "span=1.thickness.max_thickness",
+      "unit": "source-model-unit"
     },
     {
-      "default": 60,
+      "default": 0.48328888032,
       "index": 15,
-      "maximum": 70,
-      "minimum": 50,
-      "name": "tip_Angle_out",
-      "unit": "°"
+      "maximum": 0.50742901,
+      "minimum": 0.45912756,
+      "name": "span=1.thickness.max_thick_pos",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.167,
+      "default": 0.14584893863999998,
       "index": 16,
-      "maximum": 0.21,
-      "minimum": 0.13,
-      "name": "tip_Chord",
-      "unit": "m"
+      "maximum": 0.15313628,
+      "minimum": 0.13856407,
+      "name": "span=1.thickness.rcir_LE",
+      "unit": "source-model-unit"
     },
     {
-      "default": 5,
+      "default": 0.4084311347533333,
       "index": 17,
-      "maximum": 7,
-      "minimum": 3,
-      "name": "tip_THmax_CH",
-      "unit": "%"
+      "maximum": 0.42883063,
+      "minimum": 0.38803016,
+      "name": "span=1.thickness.rcir_TE",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.5,
+      "default": 0.13717298515999998,
       "index": 18,
-      "maximum": 0.6,
-      "minimum": 0.4,
-      "name": "tip_THmaxP",
-      "unit": "-"
+      "maximum": 0.14402803,
+      "minimum": 0.13031697,
+      "name": "span=1.camber.coefficient[1]",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.002,
+      "default": -0.8590680190933332,
       "index": 19,
-      "maximum": 0.015,
-      "minimum": -0.015,
-      "name": "tip_SWA",
-      "unit": "m"
+      "maximum": -0.81612056,
+      "minimum": -0.90198698,
+      "name": "span=1.camber.coefficient[2]",
+      "unit": "source-model-unit"
     },
     {
-      "default": 0.002,
+      "default": 5.3052267974000005,
       "index": 20,
-      "maximum": 0.015,
-      "minimum": -0.015,
-      "name": "tip_BOWA",
-      "unit": "m"
+      "maximum": 5.57021436,
+      "minimum": 5.0402522,
+      "name": "span=1.camber.coefficient[3]",
+      "unit": "source-model-unit"
+    },
+    {
+      "default": -0.01471000162,
+      "index": 21,
+      "maximum": -0.01397477,
+      "minimum": -0.01544546,
+      "name": "span=1.camber.coefficient[4]",
+      "unit": "source-model-unit"
     }
   ]
 }

@@ -71,9 +71,9 @@ def test_characteristic_search_threads_inherit_bound_runtime(
         "run_cfx_post_only",
         lambda *_args, **_kwargs: {
             "BackPressure": 0,
-            "MassFlow": 15.0,
-            "PressureRatio": 1.5,
-            "Efficiency": 0.85,
+            "MassOut": 0.856,
+            "PressRatio": 4.675,
+            "IsEff2": 0.85,
         },
     )
 
@@ -120,7 +120,6 @@ def test_multi_scheme_visualization_workers_bind_explicit_runtime(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    from engine_agent.engineering.compressor.geometry import plot
     from engine_agent.engineering.compressor.geometry import step as geometry_step
     from engine_agent.engineering.compressor.visualization import service
 
@@ -141,28 +140,40 @@ def test_multi_scheme_visualization_workers_bind_explicit_runtime(
         "generate_geometry_for_schemes",
         lambda *_args, **_kwargs: {
             "status": "success",
-            "dat_files": dat_files,
+            "geomturbo_files": dat_files,
             "warnings": [],
         },
     )
     observed = []
 
-    def fake_render(**kwargs):
+    def fake_render(file_path, *, runtime, context):
         observed.append(
             (
-                kwargs,
+                file_path,
                 current_compressor_runtime(),
                 current_engineering_context(),
             )
         )
-        index = Path(kwargs["file_path"]).stem.removeprefix("scheme")
+        assert runtime is not None
+        assert context is not None
+        index = Path(file_path).stem.removeprefix("scheme")
         return {
             "status": "success",
             "image_path": f"/static/images/{index}.png",
             "json_path": f"/static/images/{index}.json",
         }
 
-    monkeypatch.setattr(plot, "visualize_blade_from_dat", fake_render)
+    monkeypatch.setattr(service, "_render_assembly", fake_render)
+    monkeypatch.setattr(
+        service,
+        "_render_section_meridional",
+        lambda *_args, **_kwargs: {
+            "status": "success",
+            "message": "diagnostic view",
+            "image_path": "",
+            "schema_version": "centrifugal-diagnostics-v1",
+        },
+    )
 
     result = service.visualize_schemes_from_csv(
         "design.csv",
@@ -176,7 +187,7 @@ def test_multi_scheme_visualization_workers_bind_explicit_runtime(
     assert len(observed) == 2
     assert all(item[1] is runtime for item in observed)
     assert all(item[2].execution is execution for item in observed)
-    assert all("runtime" not in item[0] and "context" not in item[0] for item in observed)
+    assert all(Path(item[0]).suffix == ".dat" for item in observed)
 
 
 def test_versioned_visualization_streams_pathless_counts_and_identified_images(
@@ -208,17 +219,27 @@ def test_versioned_visualization_streams_pathless_counts_and_identified_images(
         "generate_geometry_for_schemes",
         lambda _csv, schemes, *_args, **_kwargs: {
             "status": "success",
-            "dat_files": {schemes[0]: dat_files[schemes[0]]},
+            "geomturbo_files": {schemes[0]: dat_files[schemes[0]]},
             "warnings": [],
         },
     )
     monkeypatch.setattr(
         service,
-        "_visualize_dat",
+        "_render_assembly",
         lambda path, **_kwargs: {
             "status": "success",
             "image_path": f"artifact-pending://image-{Path(path).stem}",
             "json_path": f"artifact-pending://json-{Path(path).stem}",
+        },
+    )
+    monkeypatch.setattr(
+        service,
+        "_render_section_meridional",
+        lambda path, **_kwargs: {
+            "status": "success",
+            "message": "diagnostic view",
+            "image_path": f"artifact-pending://diagnostic-{Path(path).stem}",
+            "schema_version": "centrifugal-diagnostics-v1",
         },
     )
     progress = Progress()
@@ -227,12 +248,14 @@ def test_versioned_visualization_streams_pathless_counts_and_identified_images(
         task_id="task_20260723_120000",
         progress_sink=progress,
     )
+    settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
+    runtime = build_compressor_runtime(settings, RuntimePaths.from_settings(settings))
 
     result = service.visualize_schemes_versioned(
         "task_20260723_120000",
         [4, 5],
         {4: 2, 5: 2},
-        runtime=object(),
+        runtime=runtime,
         context=context,
         resolved_csv_paths=csv_files,
         generation_id="viz_generation_contract",
@@ -244,7 +267,9 @@ def test_versioned_visualization_streams_pathless_counts_and_identified_images(
     assert [event["stage"] for event in progress.events] == [
         "visualization_start",
         "visualization_image",
+        "visualization_image",
         "visualization_progress",
+        "visualization_image",
         "visualization_image",
         "visualization_progress",
     ]
@@ -254,5 +279,6 @@ def test_versioned_visualization_streams_pathless_counts_and_identified_images(
     assert [event["current_scheme"] for event in count_events] == [1, 2]
     assert all(not any(str(key).endswith("_path") for key in event) for event in count_events)
     image_events = [event for event in progress.events if event["stage"] == "visualization_image"]
-    assert [event["scheme_index"] for event in image_events] == [4, 5]
+    assert [event["scheme_index"] for event in image_events] == [4, 4, 5, 5]
+    assert all(event["component_id"] == "compressor" for event in progress.events)
     assert all(event["generation_id"] == "viz_generation_contract" for event in progress.events)

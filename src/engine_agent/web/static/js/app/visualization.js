@@ -12,6 +12,12 @@ let threeModelGroup = null;
 let threeAnimationId = null;
 let is3DMode = false;  // 当前是否为3D模式
 let current3DJsonPath = null;  // 当前3D数据路径
+let currentAssemblyData = null;
+let assemblyComponentObjects = new Map();
+let wholeEngineClippingMaterials = [];
+let wholeEngineFourPanelMode = false;
+let wholeEnginePanelViews = [];
+let wholeEngineMaximizedPanelId = null;
 let visualizationViewGeneration = 0;
 const reportedMissingGalleryDom = new Set();
 
@@ -63,7 +69,88 @@ const allowedGalleryTypes = new Set([
     'design', 'optimization', 'visualization', 'simulation',
     'characteristic', 'flowfield_interactive'
 ]);
+const selectableHistoryFilters = new Set([
+    'all', 'design', 'visualization', 'optimization', 'flowfield_interactive'
+]);
 const artifactResourcePathPattern = /^\/api\/artifacts\/a_[0-9a-f]{16}$/;
+let activeHistoryFilter = readPersistedHistoryFilter();
+
+function historyFilterStorageKey() {
+    const activeSession = typeof sessionId === 'string' && sessionId ? sessionId : 'new';
+    const activeComponent = (
+        typeof activeComponentId === 'string' && activeComponentId
+            ? activeComponentId
+            : 'compressor'
+    );
+    return `engine_agent_gallery_filter_${activeSession}_${activeComponent}`;
+}
+
+function readPersistedHistoryFilter() {
+    try {
+        const saved = sessionStorage.getItem(historyFilterStorageKey()) || 'all';
+        return selectableHistoryFilters.has(saved) ? saved : 'all';
+    } catch (_error) {
+        return 'all';
+    }
+}
+
+function persistHistoryFilter() {
+    try {
+        sessionStorage.setItem(historyFilterStorageKey(), activeHistoryFilter);
+    } catch (_error) {
+        // The gallery remains usable when browser storage is unavailable.
+    }
+}
+
+function matchesHistoryFilter(image, filter = activeHistoryFilter) {
+    if (filter === 'all') return true;
+    if (filter === 'flowfield_interactive') {
+        return image.type === 'flowfield_interactive'
+            || image.type === 'simulation'
+            || image.type === 'characteristic';
+    }
+    return image.type === filter;
+}
+
+function updateHistoryFilterControls() {
+    const historyFilter = document.getElementById('historyFilter');
+    if (!historyFilter) return;
+
+    const counts = {
+        all: allHistoryImages.length,
+        design: 0,
+        visualization: 0,
+        optimization: 0,
+        flowfield_interactive: 0
+    };
+    for (const image of allHistoryImages) {
+        const countType = ['simulation', 'characteristic'].includes(image.type)
+            ? 'flowfield_interactive'
+            : image.type;
+        if (Object.hasOwn(counts, countType)) counts[countType] += 1;
+    }
+    if (typeof simulationRunsById === 'object' && simulationRunsById !== null) {
+        counts.flowfield_interactive = Math.max(
+            counts.flowfield_interactive,
+            Object.keys(simulationRunsById).length
+        );
+    }
+    const labels = {
+        all: 'All',
+        design: 'Design',
+        visualization: 'Geometry',
+        optimization: 'Optimization',
+        flowfield_interactive: 'CFD/Structural/Characteristic'
+    };
+    for (const option of historyFilter.options) {
+        const count = counts[option.value] || 0;
+        option.textContent = `${labels[option.value] || option.textContent} (${count})`;
+        option.disabled = false;
+        option.dataset.empty = count === 0 ? 'true' : 'false';
+    }
+    historyFilter.value = activeHistoryFilter;
+    historyFilter.style.display = 'inline-block';
+}
 
 function normalizeSameOriginResource(value, extensionPattern) {
     const rawValue = value == null ? '' : String(value).trim();
@@ -89,10 +176,29 @@ function normalizeSameOriginResource(value, extensionPattern) {
     }
 }
 
+function isDiagnosticPreviewEntry(rawEntry) {
+    if (!rawEntry || typeof rawEntry !== 'object') return false;
+    const declaredType = String(rawEntry.type || rawEntry.kind || '').toLowerCase();
+    if (declaredType.includes('optimization') || declaredType === 'optimize') return false;
+    const searchable = [
+        rawEntry.label,
+        rawEntry.name,
+        rawEntry.kind,
+        rawEntry.relative_path,
+        rawEntry.relativePath,
+        rawEntry.path
+    ].filter(Boolean).join(' ');
+    return /convergence|residual|收敛|残差|performance[_\s-]*history|性能历史/i.test(searchable);
+}
+
 function normalizeGalleryEntry(rawEntry, fallbackType = 'visualization') {
     if (!rawEntry || typeof rawEntry !== 'object') return null;
+    if (isDiagnosticPreviewEntry(rawEntry)) return null;
 
-    const requestedType = String(rawEntry.type || fallbackType);
+    const rawType = String(rawEntry.type || fallbackType);
+    const requestedType = ['simulate', 'cfd', 'structural'].includes(rawType)
+        ? 'simulation'
+        : rawType;
     const type = allowedGalleryTypes.has(requestedType) ? requestedType : 'visualization';
     const pathPattern = type === 'flowfield_interactive'
         ? /\.html$/i
@@ -119,7 +225,9 @@ function normalizeGalleryEntry(rawEntry, fallbackType = 'visualization') {
 
 // 添加图片到图库（不再清空历史，只追加）
 function addImageToGallery(imagePath, label, taskType, jsonPath = null, metadata = {}) {
-    const timestamp = new Date().toLocaleTimeString();
+    const timestamp = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString();
     const entry = normalizeGalleryEntry({
         path: imagePath,
         label: label,
@@ -144,19 +252,21 @@ function addImageToGallery(imagePath, label, taskType, jsonPath = null, metadata
     // 追加到历史（永久保留）
     allHistoryImages.push(entry);
 
-    // 更新当前显示列表
-    currentTaskType = taskType;
-    galleryImages.push(entry);
-
-    // 自动跳转到最新图片
-    currentImageIndex = galleryImages.length - 1;
+    // 只更新当前筛选范围；其他类型仍保存在完整历史中。
+    if (matchesHistoryFilter(entry)) {
+        currentTaskType = entry.type;
+        galleryImages.push(entry);
+        currentImageIndex = galleryImages.length - 1;
+    }
     updateGalleryDisplay();
     return true;
 }
 
 // 设置完整图片列表（批量设置，也追加到历史）
 function setGalleryImages(images, taskType) {
-    const timestamp = new Date().toLocaleTimeString();
+    const timestamp = typeof workflowDisplayTimeString === 'function'
+        ? workflowDisplayTimeString()
+        : new Date().toLocaleTimeString();
     const normalizedImages = (Array.isArray(images) ? images : [])
         .map(img => normalizeGalleryEntry(img, taskType))
         .filter(Boolean);
@@ -181,13 +291,16 @@ function setGalleryImages(images, taskType) {
         img.timestamp = img.timestamp || timestamp;
         allHistoryImages.push(img);
     });
-    if (uniqueImages.length === 0 && normalizedImages.length > 0) {
-        galleryImages = normalizedImages;
+    if (
+        activeHistoryFilter === 'all'
+        || normalizedImages.some(image => matchesHistoryFilter(image))
+    ) {
+        galleryImages = normalizedImages.filter(image => matchesHistoryFilter(image));
     } else {
-        galleryImages = uniqueImages;
+        galleryImages = allHistoryImages.filter(image => matchesHistoryFilter(image));
     }
     currentImageIndex = 0;
-    currentTaskType = taskType;
+    currentTaskType = galleryImages[0]?.type || '';
     updateGalleryDisplay();
 }
 
@@ -202,37 +315,61 @@ function renderDefaultGalleryPlaceholder() {
     const placeholder = document.getElementById('galleryPlaceholder');
     if (!placeholder) return;
     const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
+    const emptyMessages = {
+        all: {
+            title: isEn ? 'No results yet' : '暂无结果',
+            hint: isEn ? 'Results appear here after a task runs' : '执行任务后在此显示'
+        },
+        design: {
+            title: isEn ? 'No design images' : '暂无设计图像',
+            hint: isEn
+                ? 'Design parameters remain available in Scheme Preview and stage messages'
+                : '设计参数仍可在“方案预览”和聊天阶段卡中查看'
+        },
+        visualization: {
+            title: isEn ? 'No geometry results' : '暂无几何结果',
+            hint: isEn ? 'Run geometry visualization to add 2D or 3D results' : '执行几何可视化后显示二维或三维结果'
+        },
+        optimization: {
+            title: isEn ? 'No optimization results' : '暂无优化结果',
+            hint: isEn ? 'Optimization result images appear after optimization runs' : '执行优化后显示优化结果图像'
+        },
+        flowfield_interactive: {
+            title: isEn ? 'No CFD/structural results' : '暂无 CFD/结构结果',
+            hint: isEn ? 'Simulation and structural result views appear after completion' : '仿真或结构任务完成后显示相应结果'
+        }
+    };
+    const message = emptyMessages[activeHistoryFilter] || emptyMessages.all;
     const icon = document.createElement('span');
     icon.style.fontSize = '40px';
     icon.style.opacity = '0.4';
     icon.textContent = '📊';
     const title = document.createElement('p');
     title.style.marginTop = '8px';
-    title.textContent = isEn ? 'No results yet' : '暂无结果';
+    title.textContent = message.title;
     const hint = document.createElement('p');
     hint.style.fontSize = '11px';
     hint.style.marginTop = '4px';
-    hint.textContent = isEn ? 'Results appear here after a task runs' : '执行任务后在此显示';
+    hint.textContent = message.hint;
     placeholder.replaceChildren(icon, title, hint);
 }
 
 // 查看所有历史图片（不筛选）
 function showAllHistory() {
-    galleryImages = [...allHistoryImages];
-    currentImageIndex = galleryImages.length - 1;
-    currentTaskType = 'all';
-    updateGalleryDisplay();
+    filterHistoryByType('all');
 }
 
 // 按类型筛选历史图片
 function filterHistoryByType(type) {
-    if (type === 'all') {
+    activeHistoryFilter = selectableHistoryFilters.has(type) ? type : 'all';
+    persistHistoryFilter();
+    if (activeHistoryFilter === 'all') {
         galleryImages = [...allHistoryImages];
     } else {
-        galleryImages = allHistoryImages.filter(img => img.type === type);
+        galleryImages = allHistoryImages.filter(image => matchesHistoryFilter(image));
     }
     currentImageIndex = Math.max(0, galleryImages.length - 1);
-    currentTaskType = type;
+    currentTaskType = galleryImages[currentImageIndex]?.type || '';
     updateGalleryDisplay();
 }
 
@@ -270,6 +407,16 @@ function updateGalleryDisplay() {
     const galleryTitle = dom.galleryTitle;
     const viewToggleContainer = dom.viewToggleContainer;
     const canvas = dom.threejsCanvas;
+    const exportBtn = document.getElementById('exportBtn');
+    updateHistoryFilterControls();
+
+    if (
+        activeHistoryFilter === 'flowfield_interactive'
+        && Object.keys(simulationRunsById).length > 0
+    ) {
+        renderSimulationRunCards();
+        return;
+    }
 
     // 隐藏所有显示元素的辅助函数
     function hideAll() {
@@ -282,12 +429,14 @@ function updateGalleryDisplay() {
     if (galleryImages.length === 0) {
         // 无图片
         hideAll();
+        renderDefaultGalleryPlaceholder();
         placeholder.style.display = 'block';
         imageLabel.style.display = 'none';
         taskTypeLabel.style.display = 'none';
         nav.style.display = 'none';
         badge.style.display = 'none';
         viewToggleContainer.style.display = 'none';
+        if (exportBtn) exportBtn.style.display = 'none';
         const waitingText = (typeof I18N !== 'undefined' && I18N.currentLang === 'en') ? 'Awaiting task execution...' : '等待任务执行...';
         const previewText = (typeof I18N !== 'undefined' && I18N.currentLang === 'en') ? 'Results Preview' : '结果预览';
         taskInfo.textContent = waitingText;
@@ -350,6 +499,10 @@ function updateGalleryDisplay() {
             taskTypeLabel.textContent = isEnLabel ? 'Design Generation' : '设计生成';
         } else if (currentImg.type === 'optimization') {
             taskTypeLabel.textContent = isEnLabel ? 'Optimization' : '优化迭代';
+        } else if (currentImg.type === 'characteristic') {
+            taskTypeLabel.textContent = isEnLabel ? '100% Characteristic' : '100% 转速特性';
+        } else if (currentImg.type === 'simulation' || currentImg.type === 'flowfield_interactive') {
+            taskTypeLabel.textContent = isEnLabel ? 'CFD/Structural' : 'CFD/结构';
         } else {
             taskTypeLabel.textContent = isEnLabel ? 'Visualization' : '可视化';
         }
@@ -362,8 +515,29 @@ function updateGalleryDisplay() {
         } else if (currentImg.type === 'optimization') {
             taskInfo.textContent = isEnLang ? 'Optimization iteration intermediate result' : '优化迭代过程中间结果';
             galleryTitle.textContent = isEnLang ? 'Optimization Progress' : '优化迭代进度';
+        } else if (currentImg.type === 'characteristic') {
+            taskInfo.textContent = isEnLang ? '100% speed characteristic result' : '100% 转速特性结果';
+            galleryTitle.textContent = isEnLang ? 'Characteristic Result' : '特性结果';
+        } else if (currentImg.type === 'simulation' || currentImg.type === 'flowfield_interactive') {
+            taskInfo.textContent = isEnLang ? 'CFD/structural result' : 'CFD/结构仿真结果';
+            galleryTitle.textContent = isEnLang ? 'CFD/Structural Results' : 'CFD/结构结果';
         } else {
-            taskInfo.textContent = isEnLang ? 'Blade 3D visualization result' : '叶片3D可视化结果';
+            const isSectionMeridionalView = (
+                currentImg.type === 'visualization'
+                && !currentImg.jsonPath
+                && /(二维|截面|子午|sections?|meridional)/i.test(currentImg.label || '')
+            );
+            if (isSectionMeridionalView) {
+                taskInfo.textContent = isEnLang
+                    ? '2D blade sections and meridional view'
+                    : '二维叶型截面与子午面图';
+            } else if (currentImg.jsonPath) {
+                taskInfo.textContent = isEnLang
+                    ? 'Complete interactive 3D geometry'
+                    : '完整三维交互几何结果';
+            } else {
+                taskInfo.textContent = isEnLang ? 'Geometry visualization result' : '几何可视化结果';
+            }
             galleryTitle.textContent = isEnLang ? 'Visualization Results' : '可视化结果';
         }
 
@@ -371,10 +545,7 @@ function updateGalleryDisplay() {
         badge.style.display = 'inline-block';
         badge.textContent = galleryImages.length + (allHistoryImages.length > galleryImages.length ? ' / ' + allHistoryImages.length : '');
 
-        // 显示筛选器和导出按钮
-        const historyFilter = document.getElementById('historyFilter');
-        const exportBtn = document.getElementById('exportBtn');
-        if (historyFilter) historyFilter.style.display = allHistoryImages.length > 1 ? 'inline-block' : 'none';
+        // 筛选器始终保留；只有当前有可导出结果时显示导出按钮。
         if (exportBtn) exportBtn.style.display = 'inline-block';
 
         if (galleryImages.length > 1) {
@@ -408,15 +579,22 @@ function showSimulationProgress(targetTask) {
     container.classList.add('active');
 
     // 根据 targetTask 确定步骤序列
+    const targetAliases = {
+        compressor_cfd: 'cfd_visualization',
+        turbine_cfd: 'cfd_visualization',
+        compressor_characteristic: 'characteristic_line',
+        turbine_characteristic: 'characteristic_line'
+    };
+    const normalizedTargetTask = targetAliases[targetTask] || targetTask;
     let allSteps;
-    if (targetTask === 'characteristic_line') {
+    if (normalizedTargetTask === 'characteristic_line') {
         allSteps = ['characteristic_line'];
-    } else if (targetTask === 'structural_visualization' || targetTask === 'structural_solve') {
+    } else if (normalizedTargetTask === 'structural_visualization' || normalizedTargetTask === 'structural_solve') {
         allSteps = ['geometry', 'structural_solve', 'structural_visualization'];
     } else {
         allSteps = ['geometry', 'mesh_pre', 'solve', 'post', 'cfd_visualization'];
     }
-    const targetIndex = allSteps.indexOf(targetTask || 'cfd_visualization');
+    const targetIndex = allSteps.indexOf(normalizedTargetTask || 'cfd_visualization');
     const visibleSteps = targetIndex >= 0 ? allSteps.slice(0, targetIndex + 1) : allSteps;
 
     // 隐藏所有可能的步骤元素
@@ -497,6 +675,7 @@ function resetVisualizationState() {
     allHistoryImages = [];
     currentImageIndex = 0;
     currentTaskType = '';
+    activeHistoryFilter = readPersistedHistoryFilter();
     resetGalleryDedupState();
     simulationRunsById = {};
     window.simulationRunsById = simulationRunsById;
@@ -605,7 +784,25 @@ function finiteSimulationPerformanceMetric(value) {
 function normalizeSimulationPerformance(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
     const normalized = {};
-    for (const key of ['flow_rate', 'efficiency', 'pressure_ratio']) {
+    const aliases = {
+        MassOut: ['MassOut', 'mass_flow', 'massflow', 'mass_flow_kg_s'],
+        PressRatio: ['PressRatio', 'expansion_ratio', 'ExpRatio'],
+        IsEff2: ['IsEff2', 'efficiency', 'isEff']
+    };
+    for (const [key, candidates] of Object.entries(aliases)) {
+        for (const candidate of candidates) {
+            const metric = finiteSimulationPerformanceMetric(value[candidate]);
+            if (metric !== null) {
+                normalized[key] = metric;
+                break;
+            }
+        }
+    }
+    for (const key of [
+        'combustion_efficiency_fraction',
+        'total_pressure_loss_pct',
+        'temperature_rise_k'
+    ]) {
         const metric = finiteSimulationPerformanceMetric(value[key]);
         if (metric !== null) normalized[key] = metric;
     }
@@ -615,14 +812,28 @@ function normalizeSimulationPerformance(value) {
 function simulationPerformanceText(value) {
     const performance = normalizeSimulationPerformance(value);
     const parts = [];
-    if (performance.flow_rate !== undefined) {
-        parts.push(`流量 ${performance.flow_rate.toFixed(4)} kg/s`);
+    const component = typeof activeComponentId === 'string' ? activeComponentId : 'compressor';
+    if (component === 'combustion') {
+        if (performance.combustion_efficiency_fraction !== undefined) {
+            parts.push(`燃烧效率 ${performance.combustion_efficiency_fraction.toFixed(4)}`);
+        }
+        if (performance.total_pressure_loss_pct !== undefined) {
+            parts.push(`总压损失 ${performance.total_pressure_loss_pct.toFixed(3)}%`);
+        }
+        if (performance.temperature_rise_k !== undefined) {
+            parts.push(`温升 ${performance.temperature_rise_k.toFixed(2)} K`);
+        }
+        return parts.join(' · ');
     }
-    if (performance.efficiency !== undefined) {
-        parts.push(`效率 ${performance.efficiency.toFixed(4)}`);
+    if (performance.MassOut !== undefined) {
+        parts.push(`流量 ${performance.MassOut.toFixed(4)} kg/s`);
     }
-    if (performance.pressure_ratio !== undefined) {
-        parts.push(`压比 ${performance.pressure_ratio.toFixed(4)}`);
+    if (performance.PressRatio !== undefined) {
+        const pressureLabel = component === 'turbine' ? '总压膨胀比' : '总压比';
+        parts.push(`${pressureLabel} ${performance.PressRatio.toFixed(4)}`);
+    }
+    if (performance.IsEff2 !== undefined) {
+        parts.push(`等熵效率 ${performance.IsEff2.toFixed(4)}`);
     }
     return parts.join(' · ');
 }
@@ -683,6 +894,12 @@ function upsertSimulationRun(data = {}, patch = {}) {
     const analysisType = String(
         data.analysis_type || data.viz_type || patch.analysisType || existing.analysisType || 'cfd'
     );
+    const componentId = String(
+        data.component_id
+        || patch.componentId
+        || existing.componentId
+        || (typeof activeComponentId === 'string' ? activeComponentId : 'compressor')
+    );
     if (existingKey && existingKey !== key) {
         delete simulationRunsById[existingKey];
         if (Object.prototype.hasOwnProperty.call(runningSolves, existingKey)) {
@@ -707,6 +924,7 @@ function upsertSimulationRun(data = {}, patch = {}) {
                 ? suppliedRunId
                 : existing.monitorId || '',
         analysisType,
+        componentId,
         schemeIndex: Number.isInteger(schemeIndex) && schemeIndex > 0 ? schemeIndex : 1,
         version: Number.isInteger(version) && version > 0 ? version : 1,
         performance,
@@ -831,6 +1049,11 @@ function restoreSimulationRuns(items) {
         const restoredVisualizationUrl = safeExternalHttpUrl(
             item.presentation?.visualization_url
         );
+        const restoredResultImageUrl = artifactUrlFromPayload(
+            item.result_view || {},
+            ['artifact_id'],
+            ['url']
+        );
         const mergedItem = existing
             ? {...item, analysis_type: existing.analysisType}
             : item;
@@ -859,6 +1082,10 @@ function restoreSimulationRuns(items) {
             presentationMessage: existing?.presentationMessage
                 || item.presentation?.message
                 || '',
+            resultImageUrl: existing?.resultImageUrl || restoredResultImageUrl,
+            resultImageLabel: existing?.resultImageLabel
+                || item.result_view?.label
+                || '',
             stopStatus: item.stop?.status || '',
             stopState: item.stop?.state || '',
             stopMessage: item.stop?.message || '',
@@ -873,8 +1100,8 @@ function restoreSimulationRuns(items) {
             run.computationStatus
         );
         const stopNeedsPolling = (
-            ['stopping', 'failed'].includes(run.stopStatus)
-            && !computationIsTerminal
+            run.stopStatus === 'stopping'
+            || (run.stopStatus === 'failed' && !computationIsTerminal)
         );
         const solverIsActive = (
             run.computationStatus === 'running'
@@ -947,12 +1174,9 @@ function simulationStopOutcomeText(run) {
 function renderSimulationRunCards() {
     const placeholder = document.getElementById('galleryPlaceholder');
     if (!placeholder) return;
+    if (activeHistoryFilter !== 'flowfield_interactive') return;
     const runs = Object.values(simulationRunsById);
     if (runs.length === 0) {
-        if (galleryImages.length === 0) {
-            renderDefaultGalleryPlaceholder();
-            updateGalleryDisplay();
-        }
         return;
     }
     for (const id of ['galleryImage', 'interactiveFrame', 'threejsCanvas']) {
@@ -983,13 +1207,14 @@ function renderSimulationRunCards() {
         const title = document.createElement('p');
         title.className = 'simulation-monitor-title';
         const unifiedMonitor = run.runId.startsWith('monitor:cfx-');
+        const componentName = componentDisplayName(run.componentId || activeComponentId);
         const analysisLabel = unifiedMonitor
             ? '🌪️ CFX 统一监控'
             : run.analysisType === 'structural'
-                ? '🔧 结构强度'
+                ? `🔧 ${componentName}结构强度`
                 : run.analysisType === 'characteristic'
-                    ? '📈 压气机特性'
-                    : '🌪️ CFD';
+                    ? `📈 ${componentName}特性`
+                    : `🌪️ ${componentName} CFD`;
         title.textContent = `${analysisLabel} · 方案${run.schemeIndex} v${run.version}`;
         card.appendChild(title);
 
@@ -1015,12 +1240,14 @@ function renderSimulationRunCards() {
                     cancelled: '提前结束，结果不可用',
                     interrupted: '已中断'
                 }[run.computationStatus] || '等待状态';
-        const viewerLabel = {
+        const viewerLabel = run.resultImageUrl && !['ready', 'activating', 'pending'].includes(run.viewerStatus)
+            ? '结果图已就绪'
+            : ({
             ready: 'Viewer 已就绪',
             unavailable: 'Viewer 暂不可用',
             activating: '正在启动 Viewer',
             pending: '等待结果发布'
-        }[run.viewerStatus] || '尚无 Viewer';
+        }[run.viewerStatus] || '尚无 Viewer');
         status.textContent = `${computeLabel} · ${viewerLabel}`;
         card.appendChild(status);
 
@@ -1042,7 +1269,7 @@ function renderSimulationRunCards() {
                 const monitorButton = document.createElement('button');
                 monitorButton.type = 'button';
                 monitorButton.className = 'simulation-monitor-open-btn';
-                monitorButton.textContent = '查看 CFX 迭代进度';
+                monitorButton.textContent = '打开收敛曲线监控';
                 monitorButton.addEventListener('click', () => {
                     const opened = window.open(monitorUrl, '_blank', 'noopener,noreferrer');
                     if (opened) opened.opener = null;
@@ -1060,8 +1287,8 @@ function renderSimulationRunCards() {
             replayButton.type = 'button';
             replayButton.className = 'simulation-monitor-open-btn';
             replayButton.textContent = run.monitorStatus === 'activating'
-                ? '正在恢复 CFX 监控…'
-                : '恢复并查看 CFX 迭代';
+                ? '正在恢复 CFD 监控…'
+                : '恢复并打开收敛曲线监控';
             replayButton.disabled = run.monitorStatus === 'activating';
             replayButton.addEventListener('click', () => {
                 void activateSimulationMonitor(run.runId);
@@ -1073,7 +1300,9 @@ function renderSimulationRunCards() {
             const viewerButton = document.createElement('button');
             viewerButton.type = 'button';
             viewerButton.className = 'simulation-monitor-open-btn';
-            viewerButton.textContent = run.analysisType === 'structural' ? '打开应力 Viewer' : '打开流场 Viewer';
+            viewerButton.textContent = run.analysisType === 'structural'
+                ? '打开结构后处理'
+                : '打开 CFD 后处理';
             viewerButton.addEventListener('click', () => {
                 const opened = window.open(visualizationUrl, '_blank', 'noopener,noreferrer');
                 if (opened) opened.opener = null;
@@ -1088,12 +1317,30 @@ function renderSimulationRunCards() {
             retryButton.addEventListener('click', () => activateSimulationPresentation(run.runId));
             actions.appendChild(retryButton);
         }
+        const resultImageUrl = artifactUrlFromPayload(
+            {url: run.resultImageUrl},
+            [],
+            ['url']
+        );
+        if (resultImageUrl) {
+            const resultButton = document.createElement('button');
+            resultButton.type = 'button';
+            resultButton.className = 'simulation-monitor-open-btn';
+            resultButton.textContent = run.analysisType === 'characteristic'
+                ? '打开特性图'
+                : '打开 CFD 结果图';
+            resultButton.addEventListener('click', () => {
+                const opened = window.open(resultImageUrl, '_blank', 'noopener,noreferrer');
+                if (opened) opened.opener = null;
+            });
+            actions.appendChild(resultButton);
+        }
         card.appendChild(actions);
         placeholder.appendChild(card);
     }
     const taskInfo = document.getElementById('imageTaskInfo');
     const galleryTitle = document.getElementById('galleryTitle');
-    if (taskInfo) taskInfo.textContent = 'CFD / 结构仿真独立状态';
+    if (taskInfo) taskInfo.textContent = 'CFD / 结构 / 特性仿真状态';
     if (galleryTitle) galleryTitle.textContent = '仿真监控与 Viewer';
 }
 
@@ -1718,7 +1965,10 @@ function projectPersistedSimulationStop(target, item) {
     if (tracked) {
         if (
             stopStatus === 'confirmed'
-            || SIMULATION_TERMINAL_STATUSES.has(run.computationStatus)
+            || (
+                SIMULATION_TERMINAL_STATUSES.has(run.computationStatus)
+                && stopStatus !== 'stopping'
+            )
         ) {
             delete runningSolves[run.runId];
         } else {
@@ -1822,9 +2072,14 @@ async function waitForAcceptedSimulationStops(
                 if (matches.length !== 1) continue;
                 const latest = matches[0];
                 projectPersistedSimulationStop(target, latest);
-                if (SIMULATION_TERMINAL_STATUSES.has(
+                const persistedStopStatus = String(latest.stop?.status || '');
+                const computationIsTerminal = SIMULATION_TERMINAL_STATUSES.has(
                     String(latest.computation?.status || '')
-                )) {
+                );
+                if (
+                    persistedStopStatus === 'confirmed'
+                    || (computationIsTerminal && persistedStopStatus !== 'stopping')
+                ) {
                     finishConfirmedSimulationStop(target, matches);
                 }
             }
@@ -2009,11 +2264,80 @@ function toggleView() {
     updateGalleryDisplay();
 }
 
+const ASSEMBLY_SCHEMA_VERSIONS = new Set([
+    'centrifugal-assembly-v1',
+    'turbine-assembly-v1'
+]);
+
+function isInstancedAssemblyData(data) {
+    return Boolean(data && ASSEMBLY_SCHEMA_VERSIONS.has(data.schema_version));
+}
+
+function isWholeEngineAssemblyData(data) {
+    return Boolean(data && data.schema_version === 'whole-engine-assembly-v1');
+}
+
 function validateBlade3DData(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
         throw new Error('3D 数据必须是对象');
     }
-    if (data.format === 'advanced') {
+    if (isWholeEngineAssemblyData(data)) {
+        if (!Array.isArray(data.components) || data.components.length !== 3) {
+            throw new Error('整机装配必须包含压气机、燃烧室和涡轮三个部件');
+        }
+        const ids = new Set(data.components.map(component => component.id));
+        for (const id of ['compressor', 'combustion', 'turbine']) {
+            if (!ids.has(id)) throw new Error(`整机装配缺少部件: ${id}`);
+        }
+        for (const component of data.components) {
+            if (!Array.isArray(component.coordinate_mapping)
+                || component.coordinate_mapping.length !== 3
+                || new Set(component.coordinate_mapping).size !== 3
+                || component.coordinate_mapping.some(axis => ![0, 1, 2].includes(Number(axis)))) {
+                throw new Error(`整机部件坐标映射无效: ${component.id}`);
+            }
+            if (!component.assembly_data || component.assembly_data.schema_version !== component.source_schema) {
+                throw new Error(`整机部件场景数据无效: ${component.id}`);
+            }
+            validateBlade3DData(component.assembly_data);
+        }
+        if (!Array.isArray(data.bounds?.min) || !Array.isArray(data.bounds?.max)
+            || data.bounds.min.length !== 3 || data.bounds.max.length !== 3
+            || !Array.isArray(data.center) || data.center.length !== 3) {
+            throw new Error('整机装配包围盒无效');
+        }
+    } else if (isInstancedAssemblyData(data)) {
+        if (!Array.isArray(data.components) || data.components.length < 4) {
+            throw new Error('完整叶轮机械装配数据缺少部件');
+        }
+        const ids = new Set(data.components.map(component => component.id));
+        const requiredIds = data.schema_version === 'centrifugal-assembly-v1'
+            ? ['imp_main', 'imp_spl', 'diff_rad', 'diff_ax', 'hub', 'shroud']
+            : ['row_1', 'row_2', 'hub', 'shroud'];
+        for (const id of requiredIds) {
+            if (!ids.has(id)) throw new Error(`完整装配缺少部件: ${id}`);
+        }
+        for (const component of data.components) {
+            if (!Array.isArray(component.mesh?.vertices) || !Array.isArray(component.mesh?.indices)) {
+                throw new Error(`装配部件网格无效: ${component.id}`);
+            }
+            if (!Array.isArray(component.instances) || component.instances.length !== component.periodicity) {
+                throw new Error(`装配部件实例数量无效: ${component.id}`);
+            }
+        }
+    } else if (data.schema_version === 'combustor-assembly-v1') {
+        if (!Array.isArray(data.mesh?.vertices) || !Array.isArray(data.mesh?.indices)) {
+            throw new Error('燃烧室装配数据缺少有效表面网格');
+        }
+        if (
+            !Array.isArray(data.bounds?.minimum)
+            || !Array.isArray(data.bounds?.maximum)
+            || data.bounds.minimum.length !== 3
+            || data.bounds.maximum.length !== 3
+        ) {
+            throw new Error('燃烧室装配包围盒无效');
+        }
+    } else if (data.format === 'advanced') {
         if (!Array.isArray(data.blades) || data.blades.length === 0) {
             throw new Error('高级 3D 数据缺少 blades');
         }
@@ -2051,6 +2375,31 @@ function stopThreeRuntime() {
         threeAnimationId = null;
     }
     window.removeEventListener('resize', onWindowResize3D);
+}
+
+function teardownWholeEngineFourPanel() {
+    const activeControls = new Set(
+        wholeEnginePanelViews.map(view => view.controls).filter(Boolean)
+    );
+    for (const controls of activeControls) controls.dispose?.();
+    if (activeControls.has(threeControls)) threeControls = null;
+    wholeEnginePanelViews = [];
+    wholeEngineFourPanelMode = false;
+    wholeEngineMaximizedPanelId = null;
+    const overlay = document.getElementById('wholeEngineFourPanelOverlay');
+    if (overlay) {
+        overlay.style.display = 'none';
+        overlay.classList.remove('maximized');
+        for (const panel of overlay.querySelectorAll('.whole-engine-panel')) {
+            panel.classList.remove('maximized');
+            const button = panel.querySelector('button');
+            if (button) button.textContent = '放大';
+        }
+    }
+    if (threeRenderer) {
+        threeRenderer.setScissorTest(false);
+        threeRenderer.autoClear = true;
+    }
 }
 
 // 进入3D模式
@@ -2095,6 +2444,7 @@ async function enter3DMode() {
 function exit3DMode() {
     is3DMode = false;
     stopThreeRuntime();
+    teardownWholeEngineFourPanel();
 
     // 清理Three.js资源
     if (threeControls) {
@@ -2109,6 +2459,11 @@ function exit3DMode() {
     }
     threeModelGroup = null;
     threeScene = null;
+    currentAssemblyData = null;
+    assemblyComponentObjects = new Map();
+    wholeEngineClippingMaterials = [];
+    const assemblyControls = document.getElementById('assemblyControls');
+    if (assemblyControls) assemblyControls.style.display = 'none';
     threeCamera = null;
 
     const canvas = document.getElementById('threejsCanvas');
@@ -2139,6 +2494,10 @@ async function reload3DModel(jsonPath) {
         const data = await response.json();
         if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
         validateBlade3DData(data);
+        if (isWholeEngineAssemblyData(data) !== wholeEngineFourPanelMode) {
+            initThreeJS(document.getElementById('threejsCanvas'), data);
+            return;
+        }
 
         // 先在临时模型组中完整构建，成功后才替换当前模型。
         candidateGroup = new THREE.Group();
@@ -2152,6 +2511,7 @@ async function reload3DModel(jsonPath) {
         threeModelGroup = candidateGroup;
         activeScene.add(candidateGroup);
         candidateGroup = null;
+        if (isWholeEngineAssemblyData(data)) setupWholeEngineFourPanel();
 
         // 显示加载提示
         const hint = document.getElementById('threejsHint');
@@ -2236,11 +2596,16 @@ function initThreeJS(canvas, bladeData) {
         threeScene = candidateModel;
         createBladeGeometry(bladeData);
         candidateScene.add(candidateModel);
-        const axesHelper = new THREE.AxesHelper(0.3);
-        candidateScene.add(axesHelper);
-        const gridHelper = new THREE.GridHelper(1, 10, 0xcccccc, 0xeeeeee);
-        gridHelper.rotation.x = Math.PI / 2;
-        candidateScene.add(gridHelper);
+        const showReferenceHelpers = !isInstancedAssemblyData(bladeData)
+            && !isWholeEngineAssemblyData(bladeData)
+            && bladeData.schema_version !== 'combustor-assembly-v1';
+        if (showReferenceHelpers) {
+            const axesHelper = new THREE.AxesHelper(0.3);
+            candidateScene.add(axesHelper);
+            const gridHelper = new THREE.GridHelper(1, 10, 0xcccccc, 0xeeeeee);
+            gridHelper.rotation.x = Math.PI / 2;
+            candidateScene.add(gridHelper);
+        }
     } catch (error) {
         disposeThreeObject(candidateModel || candidateScene);
         candidateControls?.dispose?.();
@@ -2255,6 +2620,7 @@ function initThreeJS(canvas, bladeData) {
     }
 
     stopThreeRuntime();
+    teardownWholeEngineFourPanel();
     previous.controls?.dispose?.();
     disposeThreeObject(previous.scene);
     previous.renderer?.renderLists?.dispose?.();
@@ -2264,14 +2630,28 @@ function initThreeJS(canvas, bladeData) {
     threeRenderer = candidateRenderer;
     threeControls = candidateControls;
     threeModelGroup = candidateModel;
+    if (isWholeEngineAssemblyData(bladeData)) setupWholeEngineFourPanel();
     animate3D();
     window.addEventListener('resize', onWindowResize3D);
 }
 
 // 创建叶片几何体（兼容三种数据格式）
 function createBladeGeometry(data) {
+    if (!isInstancedAssemblyData(data) && !isWholeEngineAssemblyData(data)) {
+        document.getElementById('assemblyControls')?.style.setProperty('display', 'none');
+        currentAssemblyData = null;
+        assemblyComponentObjects = new Map();
+        wholeEngineClippingMaterials = [];
+        if (threeRenderer) threeRenderer.localClippingEnabled = false;
+    }
     // 检测数据格式
-    if (data.format === 'advanced') {
+    if (isWholeEngineAssemblyData(data)) {
+        createWholeEngineAssemblyGeometry(data);
+    } else if (isInstancedAssemblyData(data)) {
+        createCentrifugalAssemblyGeometry(data);
+    } else if (data.schema_version === 'combustor-assembly-v1') {
+        createCombustorAssemblyGeometry(data);
+    } else if (data.format === 'advanced') {
         // 高级格式：完整叶片阵列 + 轮毂 + 机匣（来自 Plot_blade.py）
         createAdvancedBladeGeometry(data);
     } else if (data.blade_surface !== undefined) {
@@ -2281,6 +2661,456 @@ function createBladeGeometry(data) {
         // 最初格式：上下表面（来自参数计算）
         createBladeGeometryFromParams(data);
     }
+}
+
+function createIndexedAssemblyGeometry(mesh, center, scale) {
+    const geometry = new THREE.BufferGeometry();
+    const vertices = [];
+    for (const vertex of mesh.vertices) {
+        vertices.push(
+            (Number(vertex[0]) - center[0]) * scale,
+            (Number(vertex[1]) - center[1]) * scale,
+            (Number(vertex[2]) - center[2]) * scale
+        );
+    }
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setIndex(mesh.indices.flat().map(Number));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    return geometry;
+}
+
+function createMappedAssemblyGeometry(mesh, mapping, scale) {
+    const geometry = new THREE.BufferGeometry();
+    const vertices = [];
+    for (const source of mesh.vertices) {
+        const point = mapping.map(axis => Number(source[axis]));
+        vertices.push(point[0] * scale, point[1] * scale, point[2] * scale);
+    }
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setIndex(mesh.indices.flat().map(Number));
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    return geometry;
+}
+
+function wholeEngineMaterial(component, sourceComponent = null) {
+    const isCombustion = component.id === 'combustion';
+    const isHub = sourceComponent?.id === 'hub';
+    const isShroud = sourceComponent?.id === 'shroud';
+    const material = new THREE.MeshPhongMaterial({
+        color: new THREE.Color(component.color || '#9ca3af'),
+        side: THREE.DoubleSide,
+        shininess: (isHub || isShroud) ? 35 : 85,
+        transparent: isCombustion || isHub || isShroud,
+        opacity: isCombustion ? 0.5 : isShroud ? 0.12 : isHub ? 0.38 : 0.94,
+        specular: 0x566274,
+        depthWrite: !(isCombustion || isShroud)
+    });
+    wholeEngineClippingMaterials.push(material);
+    return material;
+}
+
+function addWholeEngineTurbomachinery(component, root, scale, center) {
+    const group = new THREE.Group();
+    const mapping = component.coordinate_mapping.map(Number);
+    for (const sourceComponent of component.assembly_data.components) {
+        const geometry = createMappedAssemblyGeometry(sourceComponent.mesh, mapping, scale);
+        const material = wholeEngineMaterial(component, sourceComponent);
+        if (sourceComponent.periodicity > 1) {
+            const instances = new THREE.InstancedMesh(
+                geometry,
+                material,
+                sourceComponent.periodicity
+            );
+            sourceComponent.instances.forEach((rawMatrix, index) => {
+                const matrix = new THREE.Matrix4();
+                matrix.set(...rawMatrix.map(Number));
+                instances.setMatrixAt(index, matrix);
+            });
+            instances.instanceMatrix.needsUpdate = true;
+            group.add(instances);
+        } else {
+            group.add(new THREE.Mesh(geometry, material));
+        }
+    }
+    group.position.set(-center[0] * scale, -center[1] * scale, -center[2] * scale);
+    group.visible = component.default_visible !== false;
+    root.add(group);
+    assemblyComponentObjects.set(component.id, group);
+}
+
+function addWholeEngineCombustor(component, root, scale, center) {
+    const mapping = component.coordinate_mapping.map(Number);
+    const geometry = createMappedAssemblyGeometry(
+        component.assembly_data.mesh,
+        mapping,
+        scale
+    );
+    const count = Number(component.sector_instances || 5);
+    const instances = new THREE.InstancedMesh(
+        geometry,
+        wholeEngineMaterial(component),
+        count
+    );
+    for (let index = 0; index < count; index++) {
+        const matrix = new THREE.Matrix4().makeRotationZ(index * Math.PI * 2 / count);
+        instances.setMatrixAt(index, matrix);
+    }
+    instances.instanceMatrix.needsUpdate = true;
+    const group = new THREE.Group();
+    group.add(instances);
+    group.position.set(-center[0] * scale, -center[1] * scale, -center[2] * scale);
+    group.visible = component.default_visible !== false;
+    root.add(group);
+    assemblyComponentObjects.set(component.id, group);
+}
+
+function createWholeEngineAssemblyGeometry(data) {
+    currentAssemblyData = data;
+    assemblyComponentObjects = new Map();
+    wholeEngineClippingMaterials = [];
+    const lower = data.bounds.min.map(Number);
+    const upper = data.bounds.max.map(Number);
+    const center = data.center.map(Number);
+    const maxRange = Math.max(...upper.map((value, index) => value - lower[index]));
+    if (!(maxRange > 0)) throw new Error('整机装配包围盒无效');
+    const scale = 1.9 / maxRange;
+    if (threeControls) threeControls.maxDistance = 10;
+    const root = new THREE.Group();
+    root.name = 'whole-engine-assembly';
+    root.rotation.y = Math.PI / 2;
+    threeScene.add(root);
+    for (const component of data.components) {
+        if (component.id === 'combustion') {
+            addWholeEngineCombustor(component, root, scale, center);
+        } else {
+            addWholeEngineTurbomachinery(component, root, scale, center);
+        }
+    }
+    buildAssemblyControls(data);
+    setWholeEngineCutaway(false);
+    resetAssemblyView();
+}
+
+function fitWholeEngineComponentView(view) {
+    const object = assemblyComponentObjects.get(view.componentId);
+    if (!object) return;
+    const bounds = new THREE.Box3().setFromObject(object);
+    if (bounds.isEmpty()) return;
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const radius = Math.max(size.x, size.y, size.z, 0.08);
+    view.controls.target.copy(center);
+    view.camera.position.copy(center).add(
+        new THREE.Vector3(radius * 1.65, -radius * 2.1, radius * 1.25)
+    );
+    view.camera.near = Math.max(radius / 1000, 0.001);
+    view.camera.far = Math.max(radius * 100, 10);
+    view.controls.minDistance = Math.max(radius * 0.08, 0.01);
+    view.controls.maxDistance = Math.max(radius * 12, 2);
+    view.camera.updateProjectionMatrix();
+    view.controls.update();
+}
+
+function setupWholeEngineFourPanel() {
+    if (!isWholeEngineAssemblyData(currentAssemblyData) || !threeRenderer || !threeCamera) return;
+    teardownWholeEngineFourPanel();
+    const overlay = document.getElementById('wholeEngineFourPanelOverlay');
+    if (!overlay) return;
+
+    threeControls?.dispose?.();
+    const definitions = [
+        {id: 'compressor', componentId: 'compressor'},
+        {id: 'combustion', componentId: 'combustion'},
+        {id: 'turbine', componentId: 'turbine'},
+        {id: 'assembly', componentId: null},
+    ];
+    wholeEnginePanelViews = definitions.map(definition => {
+        const hitbox = document.getElementById(`wholeEnginePanel-${definition.id}`);
+        if (!hitbox) throw new Error(`整机四分交互视图缺少 ${definition.id} 面板`);
+        const camera = definition.id === 'assembly'
+            ? threeCamera
+            : new THREE.PerspectiveCamera(45, 1, 0.001, 100);
+        const controls = new THREE.OrbitControls(camera, hitbox);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.screenSpacePanning = true;
+        hitbox.onpointerdown = () => {
+            for (const panel of overlay.querySelectorAll('.whole-engine-panel')) {
+                panel.classList.toggle('active', panel === hitbox);
+            }
+        };
+        return {...definition, camera, controls, hitbox};
+    });
+    const assemblyView = wholeEnginePanelViews.find(view => view.id === 'assembly');
+    threeControls = assemblyView.controls;
+    wholeEngineFourPanelMode = true;
+    overlay.style.display = 'grid';
+    resetAssemblyView();
+}
+
+function toggleWholeEnginePanelMaximize(panelId, event = null) {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    if (!wholeEngineFourPanelMode) return;
+    const overlay = document.getElementById('wholeEngineFourPanelOverlay');
+    if (!overlay) return;
+    wholeEngineMaximizedPanelId = wholeEngineMaximizedPanelId === panelId ? null : panelId;
+    overlay.classList.toggle('maximized', Boolean(wholeEngineMaximizedPanelId));
+    for (const panel of overlay.querySelectorAll('.whole-engine-panel')) {
+        const maximized = panel.id === `wholeEnginePanel-${wholeEngineMaximizedPanelId}`;
+        panel.classList.toggle('maximized', maximized);
+        panel.classList.toggle(
+            'active',
+            maximized || (!wholeEngineMaximizedPanelId && panel.id === 'wholeEnginePanel-assembly')
+        );
+        const button = panel.querySelector('button');
+        if (button) button.textContent = maximized ? '返回四分图' : '放大';
+    }
+}
+
+function resetWholeEngineComponentViews() {
+    if (!wholeEngineFourPanelMode) return;
+    for (const view of wholeEnginePanelViews) {
+        if (view.componentId) fitWholeEngineComponentView(view);
+    }
+}
+
+function wholeEnginePanelRect(viewId, width, height) {
+    if (wholeEngineMaximizedPanelId === viewId) {
+        return {x: 0, y: 0, width, height};
+    }
+    const gap = 5;
+    const topHeight = Math.max(1, Math.floor(height * 0.42));
+    const bottomHeight = height - topHeight - gap;
+    if (viewId === 'assembly') return {x: 0, y: 0, width, height: bottomHeight};
+    const index = ['compressor', 'combustion', 'turbine'].indexOf(viewId);
+    const panelWidth = Math.floor((width - gap * 2) / 3);
+    const x = index * (panelWidth + gap);
+    const actualWidth = index === 2 ? width - x : panelWidth;
+    return {x, y: bottomHeight + gap, width: actualWidth, height: topHeight};
+}
+
+function renderWholeEngineFourPanel() {
+    if (!wholeEngineFourPanelMode || !threeRenderer || !threeScene) return;
+    const canvas = threeRenderer.domElement;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const visibility = new Map(
+        Array.from(assemblyComponentObjects.entries(), ([id, object]) => [id, object.visible])
+    );
+    threeRenderer.autoClear = false;
+    threeRenderer.setScissorTest(true);
+    const visibleViews = wholeEngineMaximizedPanelId
+        ? wholeEnginePanelViews.filter(view => view.id === wholeEngineMaximizedPanelId)
+        : wholeEnginePanelViews;
+    for (const view of visibleViews) {
+        const rect = wholeEnginePanelRect(view.id, width, height);
+        view.camera.aspect = rect.width / rect.height;
+        view.camera.updateProjectionMatrix();
+        view.controls.update();
+        if (view.componentId) {
+            for (const [id, object] of assemblyComponentObjects) {
+                object.visible = id === view.componentId;
+            }
+        } else {
+            for (const [id, object] of assemblyComponentObjects) {
+                object.visible = visibility.get(id) !== false;
+            }
+        }
+        threeRenderer.setViewport(rect.x, rect.y, rect.width, rect.height);
+        threeRenderer.setScissor(rect.x, rect.y, rect.width, rect.height);
+        threeRenderer.clear(true, true, true);
+        threeRenderer.render(threeScene, view.camera);
+    }
+    for (const [id, object] of assemblyComponentObjects) {
+        object.visible = visibility.get(id) !== false;
+    }
+    threeRenderer.setScissorTest(false);
+}
+
+function setWholeEngineCutaway(enabled) {
+    if (!isWholeEngineAssemblyData(currentAssemblyData) || !threeRenderer) return;
+    const cutawayPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    threeRenderer.localClippingEnabled = Boolean(enabled);
+    for (const material of wholeEngineClippingMaterials) {
+        material.clippingPlanes = enabled ? [cutawayPlane] : [];
+        material.needsUpdate = true;
+    }
+    document.getElementById('wholeEngineFullMode')?.classList.toggle('active', !enabled);
+    document.getElementById('wholeEngineCutawayMode')?.classList.toggle('active', enabled);
+}
+
+function setWholeEngineSideView() {
+    if (!isWholeEngineAssemblyData(currentAssemblyData) || !threeCamera || !threeControls) return;
+    threeControls.target.set(0, 0, 0);
+    threeCamera.position.set(0, -2.35, 0.35);
+    threeCamera.updateProjectionMatrix();
+    threeControls.update();
+}
+
+function createCombustorAssemblyGeometry(data) {
+    const lower = data.bounds.minimum.map(Number);
+    const upper = data.bounds.maximum.map(Number);
+    const center = lower.map((value, index) => (value + upper[index]) / 2);
+    const maxRange = Math.max(...upper.map((value, index) => value - lower[index]));
+    if (!(maxRange > 0)) throw new Error('燃烧室装配包围盒无效');
+    const geometry = createIndexedAssemblyGeometry(data.mesh, center, 1.35 / maxRange);
+    const material = new THREE.MeshPhongMaterial({
+        color: new THREE.Color('#d99148'),
+        side: THREE.DoubleSide,
+        shininess: 65,
+        transparent: true,
+        opacity: 0.94,
+        specular: 0x6a3e1f
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'combustor-full-annulus';
+    threeScene.add(mesh);
+}
+
+function buildAssemblyControls(data) {
+    const panel = document.getElementById('assemblyControls');
+    const list = document.getElementById('assemblyComponentList');
+    if (!panel || !list) return;
+    const title = document.getElementById('assemblyControlsTitle');
+    if (title) {
+        title.textContent = isWholeEngineAssemblyData(data)
+            ? '整机部件'
+            : data.schema_version === 'turbine-assembly-v1'
+            ? '涡轮部件'
+            : '离心压气机部件';
+    }
+    const wholeEngineModes = document.getElementById('wholeEngineViewModes');
+    if (wholeEngineModes) {
+        wholeEngineModes.style.display = isWholeEngineAssemblyData(data) ? 'grid' : 'none';
+    }
+    list.replaceChildren();
+    for (const component of data.components) {
+        const row = document.createElement('div');
+        row.className = 'assembly-component-row';
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = component.default_visible !== false;
+        checkbox.addEventListener('change', () => {
+            const object = assemblyComponentObjects.get(component.id);
+            if (object) object.visible = checkbox.checked;
+        });
+        const text = document.createElement('span');
+        text.textContent = component.label || component.id;
+        label.append(checkbox, text);
+        const focus = document.createElement('button');
+        focus.type = 'button';
+        focus.textContent = '聚焦';
+        focus.addEventListener('click', () => focusAssemblyComponent(component.id));
+        row.append(label, focus);
+        list.append(row);
+    }
+    panel.style.display = 'block';
+}
+
+function toggleAssemblyControls() {
+    const panel = document.getElementById('assemblyControls');
+    const button = document.getElementById('assemblyControlsCollapse');
+    if (!panel || !button) return;
+    const collapsed = panel.classList.toggle('collapsed');
+    button.textContent = collapsed ? '展开' : '收起';
+}
+
+function createCentrifugalAssemblyGeometry(data) {
+    currentAssemblyData = data;
+    assemblyComponentObjects = new Map();
+    wholeEngineClippingMaterials = [];
+    if (threeRenderer) threeRenderer.localClippingEnabled = false;
+    const lower = data.bounds.min.map(Number);
+    const upper = data.bounds.max.map(Number);
+    const center = data.center.map(Number);
+    const maxRange = Math.max(...upper.map((value, index) => value - lower[index]));
+    if (!(maxRange > 0)) throw new Error('完整装配包围盒无效');
+    const scale = 1.35 / maxRange;
+
+    for (const component of data.components) {
+        const geometry = createIndexedAssemblyGeometry(component.mesh, center, scale);
+        const materialData = component.material || {};
+        const material = new THREE.MeshPhongMaterial({
+            color: new THREE.Color(materialData.color || '#9ca3af'),
+            side: THREE.DoubleSide,
+            shininess: component.kind === 'blade-row' ? 85 : 35,
+            transparent: Number(materialData.opacity ?? 1) < 1,
+            opacity: Number(materialData.opacity ?? 1),
+            specular: 0x4b5563
+        });
+        const group = new THREE.Group();
+        group.name = `assembly-component:${component.id}`;
+        group.userData.componentId = component.id;
+        if (component.periodicity > 1) {
+            const instances = new THREE.InstancedMesh(geometry, material, component.periodicity);
+            component.instances.forEach((rawMatrix, index) => {
+                const matrix = new THREE.Matrix4();
+                matrix.set(...rawMatrix.map(Number));
+                instances.setMatrixAt(index, matrix);
+            });
+            instances.instanceMatrix.needsUpdate = true;
+            group.add(instances);
+        } else {
+            const mesh = new THREE.Mesh(geometry, material);
+            group.add(mesh);
+            if (materialData.wireframe) {
+                const edges = new THREE.LineSegments(
+                    new THREE.EdgesGeometry(geometry, 18),
+                    new THREE.LineBasicMaterial({color: 0x334155, transparent: true, opacity: 0.25})
+                );
+                group.add(edges);
+            }
+        }
+        group.visible = component.default_visible !== false;
+        threeScene.add(group);
+        assemblyComponentObjects.set(component.id, group);
+    }
+    buildAssemblyControls(data);
+    resetAssemblyView();
+}
+
+function focusAssemblyComponent(componentId) {
+    const object = assemblyComponentObjects.get(componentId);
+    if (!object || !threeCamera || !threeControls) return;
+    const bounds = new THREE.Box3().setFromObject(object);
+    if (bounds.isEmpty()) return;
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const radius = Math.max(size.x, size.y, size.z, 0.1);
+    threeControls.target.copy(center);
+    const distanceFactor = isWholeEngineAssemblyData(currentAssemblyData) ? 2.2 : 1.4;
+    threeCamera.position.copy(center).add(new THREE.Vector3(
+        radius * distanceFactor,
+        -radius * distanceFactor,
+        radius * (isWholeEngineAssemblyData(currentAssemblyData) ? 1.4 : 1.0)
+    ));
+    threeCamera.near = Math.max(radius / 1000, 0.001);
+    threeCamera.far = Math.max(radius * 100, 10);
+    threeCamera.updateProjectionMatrix();
+    threeControls.update();
+}
+
+function resetAssemblyView() {
+    if (!currentAssemblyData || !threeCamera || !threeControls) return;
+    threeControls.target.set(0, 0, 0);
+    if (isWholeEngineAssemblyData(currentAssemblyData)) {
+        // The overall workspace is intentionally narrow; leave enough margin
+        // for the complete compressor-combustor-turbine axial envelope.
+        threeCamera.position.set(2.45, -2.85, 1.7);
+    } else {
+        threeCamera.position.set(1.35, -1.35, 0.95);
+    }
+    threeCamera.near = 0.001;
+    threeCamera.far = 100;
+    threeCamera.updateProjectionMatrix();
+    threeControls.update();
+    resetWholeEngineComponentViews();
 }
 
 // 高级格式：完整叶片阵列 + 轮毂 + 机匣（与 2D 图片一致）
@@ -2398,7 +3228,7 @@ function createAdvancedBladeGeometry(data) {
     threeControls.update();
 }
 
-// 旧格式：从21维参数计算的上下表面
+// 旧格式：从22维参数计算的上下表面
 function createBladeGeometryFromParams(data) {
     const upperSurface = data.upper_surface;
     const lowerSurface = data.lower_surface;
@@ -2582,6 +3412,11 @@ function createSurfaceGeometry(surface, cx, cy, cz, scale = 1.0, isCylindrical =
 function animate3D() {
     threeAnimationId = requestAnimationFrame(animate3D);
 
+    if (wholeEngineFourPanelMode) {
+        renderWholeEngineFourPanel();
+        return;
+    }
+
     if (threeControls) {
         threeControls.update();
     }
@@ -2601,9 +3436,11 @@ function onWindowResize3D() {
     const height = container.clientHeight - 30;
     if (width <= 0 || height <= 0) return;
 
-    threeCamera.aspect = width / height;
-    threeCamera.updateProjectionMatrix();
     threeRenderer.setSize(width, height);
+    if (!wholeEngineFourPanelMode) {
+        threeCamera.aspect = width / height;
+        threeCamera.updateProjectionMatrix();
+    }
 }
 
 // API 配置预设

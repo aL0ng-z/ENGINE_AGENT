@@ -9,9 +9,9 @@ from typing import Any
 DEFAULT_PERFORMANCE_TOLERANCE = 0.02
 
 _METRIC_ALIASES = {
-    "flow_rate": ("flow_rate", "flow", "mass_flow", "MassFlow"),
-    "pressure_ratio": ("pressure_ratio", "PressureRatio"),
-    "efficiency": ("efficiency", "Efficiency"),
+    "MassOut": ("MassOut",),
+    "PressRatio": ("PressRatio",),
+    "IsEff2": ("IsEff2",),
 }
 
 
@@ -95,12 +95,12 @@ def assess_cfd_design_targets(
     *,
     performance: Mapping[str, Any] | None,
     targets: Mapping[str, Any] | None,
-    flow_tolerance: Any = DEFAULT_PERFORMANCE_TOLERANCE,
-    pressure_ratio_tolerance: Any = DEFAULT_PERFORMANCE_TOLERANCE,
+    MassOut_tolerance: Any = DEFAULT_PERFORMANCE_TOLERANCE,
+    PressRatio_tolerance: Any = DEFAULT_PERFORMANCE_TOLERANCE,
 ) -> dict[str, Any]:
     """Evaluate final CFD performance against design targets.
 
-    Flow and pressure-ratio tolerances are relative fractions. Efficiency is a
+    Flow and pressure-ratio tolerances are relative fractions. IsEff2 is a
     lower bound and therefore has no acceptance tolerance. Solver convergence
     is reported separately and never participates in ``passed``.
     """
@@ -110,37 +110,37 @@ def assess_cfd_design_targets(
 
     canonical_targets = {
         metric: _metric_value(target_source, metric)
-        for metric in ("flow_rate", "pressure_ratio", "efficiency")
+        for metric in ("MassOut", "PressRatio", "IsEff2")
     }
     applicable = any(value is not None for value in canonical_targets.values())
 
     metrics = {
         metric: _metric_value(metric_source, metric)
-        for metric in ("flow_rate", "pressure_ratio", "efficiency")
+        for metric in ("MassOut", "PressRatio", "IsEff2")
     }
-    resolved_flow_tolerance = _positive_tolerance(flow_tolerance)
-    resolved_pressure_tolerance = _positive_tolerance(pressure_ratio_tolerance)
+    resolved_mass_out_tolerance = _positive_tolerance(MassOut_tolerance)
+    resolved_press_ratio_tolerance = _positive_tolerance(PressRatio_tolerance)
 
     checks: dict[str, dict[str, Any]] = {}
     reasons: list[str] = []
 
-    flow_target = canonical_targets["flow_rate"]
+    flow_target = canonical_targets["MassOut"]
     if flow_target is not None:
-        actual = metrics["flow_rate"]
+        actual = metrics["MassOut"]
         absolute_error = abs(actual - flow_target) if actual is not None else None
         relative_error = (
             absolute_error / abs(flow_target)
             if absolute_error is not None and flow_target > 0
             else None
         )
-        passed = _within_tolerance(relative_error, resolved_flow_tolerance)
-        checks["flow_rate"] = {
+        passed = _within_tolerance(relative_error, resolved_mass_out_tolerance)
+        checks["MassOut"] = {
             "passed": passed,
             "actual": actual,
             "target": flow_target,
             "absolute_error": absolute_error,
             "relative_error": relative_error,
-            "tolerance": resolved_flow_tolerance,
+            "tolerance": resolved_mass_out_tolerance,
         }
         if not passed:
             if actual is None:
@@ -150,23 +150,23 @@ def assess_cfd_design_targets(
             else:
                 reasons.append("流量相对误差超过容差")
 
-    pressure_target = canonical_targets["pressure_ratio"]
+    pressure_target = canonical_targets["PressRatio"]
     if pressure_target is not None:
-        actual = metrics["pressure_ratio"]
+        actual = metrics["PressRatio"]
         absolute_error = abs(actual - pressure_target) if actual is not None else None
         relative_error = (
             absolute_error / abs(pressure_target)
             if absolute_error is not None and pressure_target > 0
             else None
         )
-        passed = _within_tolerance(relative_error, resolved_pressure_tolerance)
-        checks["pressure_ratio"] = {
+        passed = _within_tolerance(relative_error, resolved_press_ratio_tolerance)
+        checks["PressRatio"] = {
             "passed": passed,
             "actual": actual,
             "target": pressure_target,
             "absolute_error": absolute_error,
             "relative_error": relative_error,
-            "tolerance": resolved_pressure_tolerance,
+            "tolerance": resolved_press_ratio_tolerance,
         }
         if not passed:
             if actual is None:
@@ -176,11 +176,11 @@ def assess_cfd_design_targets(
             else:
                 reasons.append("压比相对误差超过容差")
 
-    efficiency_target = canonical_targets["efficiency"]
+    efficiency_target = canonical_targets["IsEff2"]
     if efficiency_target is not None:
-        actual = metrics["efficiency"]
+        actual = metrics["IsEff2"]
         passed = actual is not None and actual >= efficiency_target
-        checks["efficiency"] = {
+        checks["IsEff2"] = {
             "passed": passed,
             "actual": actual,
             "target": efficiency_target,
@@ -195,8 +195,8 @@ def assess_cfd_design_targets(
         "metrics": metrics,
         "targets": canonical_targets,
         "tolerances": {
-            "flow_rate": resolved_flow_tolerance,
-            "pressure_ratio": resolved_pressure_tolerance,
+            "MassOut": resolved_mass_out_tolerance,
+            "PressRatio": resolved_press_ratio_tolerance,
         },
         "checks": checks,
         "reasons": reasons,

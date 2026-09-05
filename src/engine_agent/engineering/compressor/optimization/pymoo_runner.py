@@ -27,13 +27,13 @@ ProgressReporter = Callable[[str, float, str], None]
 
 
 class _CCompatibleStochasticRankingSurvival(StochasticRankingSurvival):
-    """Use a platform C ``long`` buffer for pymoo's Cython ranking function.
+    """Use a pointer-sized integer buffer for pymoo's Cython ranking function.
 
-    NumPy's default integer is ``int64`` on 64-bit Windows, while C ``long``
-    remains 32-bit there.  pymoo 0.6.1.6 declares the Cython index memoryview
-    as ``long[:]`` but creates it with a default ``np.arange``.  Keeping this
-    compatibility adapter local to each ISRES instance avoids mutating
-    pymoo's process-global function loader or disabling compiled algorithms.
+    pymoo wheels do not use one consistent C integer spelling across platforms:
+    current Windows wheels expect a 64-bit ``long long`` buffer while Unix
+    wheels expose the same index type as C ``long``.  ``np.intp`` follows the
+    extension's pointer-sized index ABI on both.  Keeping this adapter local to
+    each ISRES instance avoids global monkeypatches or disabling compiled code.
     """
 
     def _do(
@@ -58,7 +58,7 @@ class _CCompatibleStochasticRankingSurvival(StochasticRankingSurvival):
             ranking = objective_values.argsort()
         else:
             constraint_violation = calc_cv(pop)
-            ranking = np.arange(len(constraint_violation), dtype=np.dtype("long"))
+            ranking = np.arange(len(constraint_violation), dtype=np.intp)
             ranking = load_function("stochastic_ranking")(
                 objective_values,
                 constraint_violation,
@@ -74,7 +74,7 @@ def _row_key(row: np.ndarray) -> bytes:
 
 
 class CompressorPymooProblem(Problem):
-    """21 维向量化问题；每次 infill 只触发一次代理模型批量调用。"""
+    """22D vectorized problem; each infill triggers one surrogate batch."""
 
     def __init__(
         self,

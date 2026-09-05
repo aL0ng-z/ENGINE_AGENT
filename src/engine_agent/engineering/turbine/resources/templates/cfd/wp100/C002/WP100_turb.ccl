@@ -1,0 +1,1414 @@
+# State file created:  2026/07/28 18:43:41
+# Adapted for CFX 21.2 from the original validated state template.
+
+LIBRARY:
+  CEL:
+    EXPRESSIONS:
+      BCPsOut = 0.72340563 [atm]
+      BCPtIn = 1.72594928 [atm]
+      BCRotSpeed = 61000.0 [rev min^-1]
+      BCTtIn = 1127.56060595 [K]
+      Cpmy = 1005 [J kg^-1 K^-1]+ 0.1 [J kg^-1 K^-2]*T+ 1.5e-4 [J kg^-1 \
+        K^-3]*T^2
+      ExpansionRatio = PtIn /PtOut
+      HtIn = massFlowAve(Total Enthalpy in Stn Frame )@inlet
+      HtOut = massFlowAve(Total Enthalpy in Stn Frame )@outlet
+      IsEff1 = massFlowAve(Isentropic Expansion Efficiency )@outlet
+      IsEff2 = (1-TempRatio)/(1-PressRatio ^ ((1.33-1)/1.33))
+      Ma1Out = massFlowAve(Mach Number in Stn Frame)@s2r Side 2
+      Ma2In = massFlowAve(Mach Number)@s2r Side 2
+      Ma2Out = massFlowAve(Mach Number)@outlet
+      MFCO2 = 0.05644035
+      MFH2O = 0.02599183
+      MFN2 = 0.75295372
+      MFO2 = 0.1646141
+      MaIn = massFlowAve(Mach Number in Stn Frame )@inlet
+      MaOut = massFlowAve(Mach Number in Stn Frame )@outlet
+      MassDif = MassIn-MassOut
+      MassIn = massFlow()@inlet * 15
+      MassOut = - massFlow()@outlet * 27
+      PolyEff = massFlowAve(Polytropic Expansion Efficiency )@outlet
+      Ps1Out = areaAve(Pressure)@s2r Side 2 + RefP
+      PsIn = areaAve(Pressure)@inlet + RefP
+      PsOut = areaAve(Pressure)@outlet + RefP
+      PowerHt = MassOut * (HtIn - HtOut )
+      PowerTorque = abs(TorqueRotor * BCRotSpeed) / 1 [rad]
+      PressRatio = PtOut / PtIn
+      Pt1Out = massFlowAve(Total Pressure in Stn Frame)@s2r Side 2 + RefP
+      Pt2In = massFlowAve(Total Pressure)@s2r Side 2 + RefP
+      Pt2Out = massFlowAve(Total Pressure)@outlet + RefP
+      PtIn = massFlowAve(Total Pressure in Stn Frame )@inlet + RefP
+      PtOut = massFlowAve(Total Pressure in Stn Frame )@outlet + RefP
+      RefP = 1 [atm]
+      ResLim = 1e-06
+      ScaleFactor = 1.0
+      TempRatio = TtOut/TtIn
+      TorqueRotor = 27 * torque_z()@r_blade
+      Ts1Out = massFlowAve(Temperature)@s2r Side 2
+      TsIn = massFlowAve(Temperature)@inlet
+      TsOut = massFlowAve(Temperature)@outlet
+      Tt2In = massFlowAve(Total Temperature)@s2r Side 2
+      TtIn = massFlowAve(Total Temperature in Stn Frame )@inlet
+      TtOut = massFlowAve(Total Temperature in Stn Frame )@outlet
+      Yp1 = (PtIn - Pt1Out)/(Pt1Out - Ps1Out)
+      Yp2 = (Pt2In - Pt2Out)/(Pt2Out - PsOut)
+    END
+  END
+  MATERIAL GROUP: Air Data
+    Group Description = Ideal gas and constant property air. Constant \
+      properties are for dry air at STP (0 C, 1 atm) and 25 C, 1 atm.
+  END
+  MATERIAL GROUP: CHT Solids
+    Group Description = Pure solid substances that can be used for conjugate \
+      heat transfer.
+  END
+  MATERIAL GROUP: Calorically Perfect Ideal Gases
+    Group Description = Ideal gases with constant specific heat capacity. \
+      Specific heat is evaluated at STP.
+  END
+  MATERIAL GROUP: Constant Property Gases
+    Group Description = Gaseous substances with constant properties. \
+      Properties are calculated at STP (0C and 1 atm). Can be combined with \
+      NASA SP-273 materials for combustion modelling.
+  END
+  MATERIAL GROUP: Constant Property Liquids
+    Group Description = Liquid substances with constant properties.
+  END
+  MATERIAL GROUP: Dry Peng Robinson
+    Group Description = Materials with properties specified using the built \
+      in Peng Robinson equation of state. Suitable for dry real gas modelling.
+  END
+  MATERIAL GROUP: Dry Redlich Kwong
+    Group Description = Materials with properties specified using the built \
+      in Redlich Kwong equation of state. Suitable for dry real gas modelling.
+  END
+  MATERIAL GROUP: Dry Soave Redlich Kwong
+    Group Description = Materials with properties specified using the built \
+      in Soave Redlich Kwong equation of state. Suitable for dry real gas \
+      modelling.
+  END
+  MATERIAL GROUP: Dry Steam
+    Group Description = Materials with properties specified using the IAPWS \
+      equation of state. Suitable for dry steam modelling.
+  END
+  MATERIAL GROUP: Gas Phase Combustion
+    Group Description = Ideal gas materials which can be use for gas phase \
+      combustion. Ideal gas specific heat coefficients are specified using \
+      the NASA SP-273 format.
+  END
+  MATERIAL GROUP: IAPWS IF97
+    Group Description = Liquid, vapour and binary mixture materials which use \
+      the IAPWS IF-97 equation of state. Materials are suitable for \
+      compressible liquids, phase change calculations and dry steam flows.
+  END
+  MATERIAL GROUP: Interphase Mass Transfer
+    Group Description = Materials with reference properties suitable for \
+      performing either Eulerian or Lagrangian multiphase mass transfer \
+      problems. Examples include cavitation, evaporation or condensation.
+  END
+  MATERIAL GROUP: Liquid Phase Combustion
+    Group Description = Liquid and homogenous binary mixture materials which \
+      can be included with Gas Phase Combustion materials if combustion \
+      modelling also requires phase change (eg: evaporation) for certain \
+      components.
+  END
+  MATERIAL GROUP: Particle Solids
+    Group Description = Pure solid substances that can be used for particle \
+      tracking
+  END
+  MATERIAL GROUP: Peng Robinson Dry Hydrocarbons
+    Group Description = Common hydrocarbons which use the Peng Robinson \
+      equation of state. Suitable for dry real gas models.
+  END
+  MATERIAL GROUP: Peng Robinson Dry Refrigerants
+    Group Description = Common refrigerants which use the Peng Robinson \
+      equation of state. Suitable for dry real gas models.
+  END
+  MATERIAL GROUP: Peng Robinson Dry Steam
+    Group Description = Water materials which use the Peng Robinson equation \
+      of state. Suitable for dry steam modelling.
+  END
+  MATERIAL GROUP: Peng Robinson Wet Hydrocarbons
+    Group Description = Common hydrocarbons which use the Peng Robinson \
+      equation of state. Suitable for condensing real gas models.
+  END
+  MATERIAL GROUP: Peng Robinson Wet Refrigerants
+    Group Description = Common refrigerants which use the Peng Robinson \
+      equation of state. Suitable for condensing real gas models.
+  END
+  MATERIAL GROUP: Peng Robinson Wet Steam
+    Group Description = Water materials which use the Peng Robinson equation \
+      of state. Suitable for condensing steam modelling.
+  END
+  MATERIAL GROUP: Real Gas Combustion
+    Group Description = Real gas materials which can be use for gas phase \
+      combustion. Ideal gas specific heat coefficients are specified using \
+      the NASA SP-273 format.
+  END
+  MATERIAL GROUP: Redlich Kwong Dry Hydrocarbons
+    Group Description = Common hydrocarbons which use the Redlich Kwong \
+      equation of state. Suitable for dry real gas models.
+  END
+  MATERIAL GROUP: Redlich Kwong Dry Refrigerants
+    Group Description = Common refrigerants which use the Redlich Kwong \
+      equation of state. Suitable for dry real gas models.
+  END
+  MATERIAL GROUP: Redlich Kwong Dry Steam
+    Group Description = Water materials which use the Redlich Kwong equation \
+      of state. Suitable for dry steam modelling.
+  END
+  MATERIAL GROUP: Redlich Kwong Wet Hydrocarbons
+    Group Description = Common hydrocarbons which use the Redlich Kwong \
+      equation of state. Suitable for condensing real gas models.
+  END
+  MATERIAL GROUP: Redlich Kwong Wet Refrigerants
+    Group Description = Common refrigerants which use the Redlich Kwong \
+      equation of state. Suitable for condensing real gas models.
+  END
+  MATERIAL GROUP: Redlich Kwong Wet Steam
+    Group Description = Water materials which use the Redlich Kwong equation \
+      of state. Suitable for condensing steam modelling.
+  END
+  MATERIAL GROUP: Soave Redlich Kwong Dry Hydrocarbons
+    Group Description = Common hydrocarbons which use the Soave Redlich Kwong \
+      equation of state. Suitable for dry real gas models.
+  END
+  MATERIAL GROUP: Soave Redlich Kwong Dry Refrigerants
+    Group Description = Common refrigerants which use the Soave Redlich Kwong \
+      equation of state. Suitable for dry real gas models.
+  END
+  MATERIAL GROUP: Soave Redlich Kwong Dry Steam
+    Group Description = Water materials which use the Soave Redlich Kwong \
+      equation of state. Suitable for dry steam modelling.
+  END
+  MATERIAL GROUP: Soave Redlich Kwong Wet Hydrocarbons
+    Group Description = Common hydrocarbons which use the Soave Redlich Kwong \
+      equation of state. Suitable for condensing real gas models.
+  END
+  MATERIAL GROUP: Soave Redlich Kwong Wet Refrigerants
+    Group Description = Common refrigerants which use the Soave Redlich Kwong \
+      equation of state. Suitable for condensing real gas models.
+  END
+  MATERIAL GROUP: Soave Redlich Kwong Wet Steam
+    Group Description = Water materials which use the Soave Redlich Kwong \
+      equation of state. Suitable for condensing steam modelling.
+  END
+  MATERIAL GROUP: Soot
+    Group Description = Solid substances that can be used when performing \
+      soot modelling
+  END
+  MATERIAL GROUP: User
+    Group Description = Materials that are defined by the user
+  END
+  MATERIAL GROUP: Water Data
+    Group Description = Liquid and vapour water materials with constant \
+      properties. Can be combined with NASA SP-273 materials for combustion \
+      modelling.
+  END
+  MATERIAL GROUP: Wet Peng Robinson
+    Group Description = Materials with properties specified using the built \
+      in Peng Robinson equation of state. Suitable for wet real gas modelling.
+  END
+  MATERIAL GROUP: Wet Redlich Kwong
+    Group Description = Materials with properties specified using the built \
+      in Redlich Kwong equation of state. Suitable for wet real gas modelling.
+  END
+  MATERIAL GROUP: Wet Soave Redlich Kwong
+    Group Description = Materials with properties specified using the built \
+      in Soave Redlich Kwong equation of state. Suitable for wet real gas \
+      modelling.
+  END
+  MATERIAL GROUP: Wet Steam
+    Group Description = Materials with properties specified using the IAPWS \
+      equation of state. Suitable for wet steam modelling.
+  END
+  MATERIAL: Air Ideal Gas
+    Material Description = Air Ideal Gas (constant Cp)
+    Material Group = Air Data, Calorically Perfect Ideal Gases
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Molar Mass = 28.96 [kg kmol^-1]
+        Option = Ideal Gas
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = 1.0044E+03 [J kg^-1 K^-1]
+        Specific Heat Type = Constant Pressure
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Pressure = 1 [atm]
+        Reference Specific Enthalpy = 0. [J/kg]
+        Reference Specific Entropy = 0. [J/kg/K]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Dynamic Viscosity = 1.831E-05 [kg m^-1 s^-1]
+        Option = Value
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 2.61E-2 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 0.01 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+    END
+  END
+  MATERIAL: Air at 25 C
+    Material Description = Air at 25 C and 1 atm (dry)
+    Material Group = Air Data, Constant Property Gases
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Density = 1.185 [kg m^-3]
+        Molar Mass = 28.96 [kg kmol^-1]
+        Option = Value
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = 1.0044E+03 [J kg^-1 K^-1]
+        Specific Heat Type = Constant Pressure
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Pressure = 1 [atm]
+        Reference Specific Enthalpy = 0. [J/kg]
+        Reference Specific Entropy = 0. [J/kg/K]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Dynamic Viscosity = 1.831E-05 [kg m^-1 s^-1]
+        Option = Value
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 2.61E-02 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 0.01 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+      THERMAL EXPANSIVITY:
+        Option = Value
+        Thermal Expansivity = 0.003356 [K^-1]
+      END
+    END
+  END
+  MATERIAL: Aluminium
+    Material Group = CHT Solids, Particle Solids
+    Option = Pure Substance
+    Thermodynamic State = Solid
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Density = 2702 [kg m^-3]
+        Molar Mass = 26.98 [kg kmol^-1]
+        Option = Value
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = 9.03E+02 [J kg^-1 K^-1]
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Specific Enthalpy = 0 [J/kg]
+        Reference Specific Entropy = 0 [J/kg/K]
+        Reference Temperature = 25 [C]
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 237 [W m^-1 K^-1]
+      END
+    END
+  END
+  MATERIAL: CO2
+    Material Description = Carbon Dioxide CO2
+    Material Group = Gas Phase Combustion
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Molar Mass = 44.01 [kg kmol^-1]
+        Option = Ideal Gas
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = NASA Format
+        LOWER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.02275725E+02 []
+          NASA a2 = 0.09922072E-01 [K^-1]
+          NASA a3 = -0.01040911E-03 [K^-2]
+          NASA a4 = 0.06866687E-07 [K^-3]
+          NASA a5 = -0.02117280E-10 [K^-4]
+          NASA a6 = -0.04837314E+06 [K]
+          NASA a7 = 0.01018849E+03 []
+        END
+        TEMPERATURE LIMITS:
+          Lower Temperature = 300 [K]
+          Midpoint Temperature = 1000 [K]
+          Upper Temperature = 5000 [K]
+        END
+        UPPER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.04453623E+02 []
+          NASA a2 = 0.03140169E-01 [K^-1]
+          NASA a3 = -0.01278411E-04 [K^-2]
+          NASA a4 = 0.02393997E-08 [K^-3]
+          NASA a5 = -0.01669033E-12 [K^-4]
+          NASA a6 = -0.04896696E+06 [K]
+          NASA a7 = -0.09553959E+01 []
+        END
+      END
+      REFERENCE STATE:
+        Option = NASA Format
+        Reference Pressure = 1 [atm]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Option = Sutherlands Formula
+        Reference Temperature = 273.15 [K]
+        Reference Viscosity = 1.370e-5 [Pa s]
+        Sutherlands Constant = 222 [K]
+        Temperature Exponent = 1.5
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 145E-04 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 1.0 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+    END
+  END
+  MATERIAL: Copper
+    Material Group = CHT Solids, Particle Solids
+    Option = Pure Substance
+    Thermodynamic State = Solid
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Density = 8933 [kg m^-3]
+        Molar Mass = 63.55 [kg kmol^-1]
+        Option = Value
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = 3.85E+02 [J kg^-1 K^-1]
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Specific Enthalpy = 0 [J/kg]
+        Reference Specific Entropy = 0 [J/kg/K]
+        Reference Temperature = 25 [C]
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 401.0 [W m^-1 K^-1]
+      END
+    END
+  END
+  MATERIAL: H2O
+    Material Description = Water Vapour
+    Material Group = Gas Phase Combustion,Interphase Mass Transfer,Water Data
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Molar Mass = 18.02 [kg kmol^-1]
+        Option = Ideal Gas
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = NASA Format
+        LOWER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.03386842E+02 []
+          NASA a2 = 0.03474982E-01 [K^-1]
+          NASA a3 = -0.06354696E-04 [K^-2]
+          NASA a4 = 0.06968581E-07 [K^-3]
+          NASA a5 = -0.02506588E-10 [K^-4]
+          NASA a6 = -0.03020811E+06 [K]
+          NASA a7 = 0.02590233E+02 []
+        END
+        TEMPERATURE LIMITS:
+          Lower Temperature = 300 [K]
+          Midpoint Temperature = 1000 [K]
+          Upper Temperature = 5000 [K]
+        END
+        UPPER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.02672146E+02 []
+          NASA a2 = 0.03056293E-01 [K^-1]
+          NASA a3 = -0.08730260E-05 [K^-2]
+          NASA a4 = 0.01200996E-08 [K^-3]
+          NASA a5 = -0.06391618E-13 [K^-4]
+          NASA a6 = -0.02989921E+06 [K]
+          NASA a7 = 0.06862817E+02 []
+        END
+      END
+      REFERENCE STATE:
+        Option = NASA Format
+        Reference Pressure = 1 [atm]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Dynamic Viscosity = 9.4E-06 [kg m^-1 s^-1]
+        Option = Value
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 193E-04 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 1.0 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+    END
+  END
+  MATERIAL: N2
+    Material Description = Nitrogen N2
+    Material Group = Gas Phase Combustion
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Molar Mass = 28.01 [kg kmol^-1]
+        Option = Ideal Gas
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = NASA Format
+        LOWER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.03298677E+02 []
+          NASA a2 = 0.01408240E-01 [K^-1]
+          NASA a3 = -0.03963222E-04 [K^-2]
+          NASA a4 = 0.05641515E-07 [K^-3]
+          NASA a5 = -0.02444855E-10 [K^-4]
+          NASA a6 = -0.01020900E+05 [K]
+          NASA a7 = 0.03950372E+02 []
+        END
+        TEMPERATURE LIMITS:
+          Lower Temperature = 300 [K]
+          Midpoint Temperature = 1000 [K]
+          Upper Temperature = 5000 [K]
+        END
+        UPPER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.02926640E+02 []
+          NASA a2 = 0.01487977E-01 [K^-1]
+          NASA a3 = -0.05684761E-05 [K^-2]
+          NASA a4 = 0.01009704E-08 [K^-3]
+          NASA a5 = -0.06753351E-13 [K^-4]
+          NASA a6 = -0.09227977E+04 [K]
+          NASA a7 = 0.05980528E+02 []
+        END
+      END
+      REFERENCE STATE:
+        Option = NASA Format
+        Reference Pressure = 1 [atm]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Option = Sutherlands Formula
+        Reference Temperature = 273.15 [K]
+        Reference Viscosity = 1.663e-5 [Pa s]
+        Sutherlands Constant = 111 [K]
+        Temperature Exponent = 1.5
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 259E-04 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 1.0 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+    END
+  END
+  MATERIAL: O2
+    Material Description = Oxygen O2
+    Material Group = Gas Phase Combustion
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Molar Mass = 31.99 [kg kmol^-1]
+        Option = Ideal Gas
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = NASA Format
+        LOWER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.03212936E+02 []
+          NASA a2 = 0.01127486E-01 [K^-1]
+          NASA a3 = -0.05756150E-05 [K^-2]
+          NASA a4 = 0.01313877E-07 [K^-3]
+          NASA a5 = -0.08768554E-11 [K^-4]
+          NASA a6 = -0.01005249E+05 [K]
+          NASA a7 = 0.06034738E+02 []
+        END
+        TEMPERATURE LIMITS:
+          Lower Temperature = 300 [K]
+          Midpoint Temperature = 1000 [K]
+          Upper Temperature = 5000 [K]
+        END
+        UPPER INTERVAL COEFFICIENTS:
+          NASA a1 = 0.03697578E+02 []
+          NASA a2 = 0.06135197E-02 [K^-1]
+          NASA a3 = -0.01258842E-05 [K^-2]
+          NASA a4 = 0.01775281E-09 [K^-3]
+          NASA a5 = -0.01136435E-13 [K^-4]
+          NASA a6 = -0.01233930E+05 [K]
+          NASA a7 = 0.03189166E+02 []
+        END
+      END
+      REFERENCE STATE:
+        Option = NASA Format
+        Reference Pressure = 1 [atm]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Option = Sutherlands Formula
+        Reference Temperature = 273.15 [K]
+        Reference Viscosity = 1.919e-5 [Pa s]
+        Sutherlands Constant = 127 [K]
+        Temperature Exponent = 1.5
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 266E-04 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 1.0 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+    END
+  END
+  MATERIAL: Soot
+    Material Group = Soot
+    Option = Pure Substance
+    Thermodynamic State = Solid
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Density = 2000 [kg m^-3]
+        Molar Mass = 12 [kg kmol^-1]
+        Option = Value
+      END
+      REFERENCE STATE:
+        Option = Automatic
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 0 [m^-1]
+        Option = Value
+      END
+    END
+  END
+  MATERIAL: Steel
+    Material Group = CHT Solids, Particle Solids
+    Option = Pure Substance
+    Thermodynamic State = Solid
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Density = 7854 [kg m^-3]
+        Molar Mass = 55.85 [kg kmol^-1]
+        Option = Value
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = 4.34E+02 [J kg^-1 K^-1]
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Specific Enthalpy = 0 [J/kg]
+        Reference Specific Entropy = 0 [J/kg/K]
+        Reference Temperature = 25 [C]
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 60.5 [W m^-1 K^-1]
+      END
+    END
+  END
+  MATERIAL: TurbInGas
+    Material Description = Turbine Inlet Gas
+    Material Group = User
+    Materials List = CO2,N2,O2,H2O
+    Option = Fixed Composition Mixture
+    Thermodynamic State = Gas
+    CHILD MATERIAL: CO2
+      Mass Fraction = MFCO2
+      Option = Mass Fraction
+    END
+    CHILD MATERIAL: H2O
+      Mass Fraction = MFH2O
+      Option = Mass Fraction
+    END
+    CHILD MATERIAL: N2
+      Mass Fraction = MFN2
+      Option = Mass Fraction
+    END
+    CHILD MATERIAL: O2
+      Mass Fraction = MFO2
+      Option = Mass Fraction
+    END
+    MIXTURE PROPERTIES:
+      Option = Ideal Mixture
+    END
+  END
+  MATERIAL: Water
+    Material Description = Water (liquid)
+    Material Group = Water Data, Constant Property Liquids
+    Option = Pure Substance
+    Thermodynamic State = Liquid
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Density = 997.0 [kg m^-3]
+        Molar Mass = 18.02 [kg kmol^-1]
+        Option = Value
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = 4181.7 [J kg^-1 K^-1]
+        Specific Heat Type = Constant Pressure
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Pressure = 1 [atm]
+        Reference Specific Enthalpy = 0.0 [J/kg]
+        Reference Specific Entropy = 0.0 [J/kg/K]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Dynamic Viscosity = 8.899E-4 [kg m^-1 s^-1]
+        Option = Value
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 0.6069 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 1.0 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+      THERMAL EXPANSIVITY:
+        Option = Value
+        Thermal Expansivity = 2.57E-04 [K^-1]
+      END
+    END
+  END
+  MATERIAL: Water Ideal Gas
+    Material Description = Water Vapour Ideal Gas (100 C and 1 atm)
+    Material Group = Calorically Perfect Ideal Gases, Water Data
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Molar Mass = 18.02 [kg kmol^-1]
+        Option = Ideal Gas
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = 2080.1 [J kg^-1 K^-1]
+        Specific Heat Type = Constant Pressure
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Pressure = 1.014 [bar]
+        Reference Specific Enthalpy = 0. [J/kg]
+        Reference Specific Entropy = 0. [J/kg/K]
+        Reference Temperature = 100 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Dynamic Viscosity = 9.4E-06 [kg m^-1 s^-1]
+        Option = Value
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 193E-04 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 1.0 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+    END
+  END
+  MATERIAL: myAir
+    Material Description = Air Ideal Gas (constant Cp)
+    Material Group = Air Data,Calorically Perfect Ideal Gases
+    Option = Pure Substance
+    Thermodynamic State = Gas
+    PROPERTIES:
+      Option = General Material
+      EQUATION OF STATE:
+        Molar Mass = 28.96 [kg kmol^-1]
+        Option = Ideal Gas
+      END
+      SPECIFIC HEAT CAPACITY:
+        Option = Value
+        Specific Heat Capacity = Cpmy
+        Specific Heat Type = Constant Pressure
+      END
+      REFERENCE STATE:
+        Option = Specified Point
+        Reference Pressure = 1 [atm]
+        Reference Specific Enthalpy = 0. [J/kg]
+        Reference Specific Entropy = 0. [J/kg/K]
+        Reference Temperature = 25 [C]
+      END
+      DYNAMIC VISCOSITY:
+        Option = Sutherlands Formula
+        Reference Temperature = 273.15 [K]
+        Reference Viscosity = 1.716e-5 [Pa s]
+        Sutherlands Constant = 110.4 [K]
+        Temperature Exponent = 1.5
+      END
+      THERMAL CONDUCTIVITY:
+        Option = Value
+        Thermal Conductivity = 2.61E-2 [W m^-1 K^-1]
+      END
+      ABSORPTION COEFFICIENT:
+        Absorption Coefficient = 0.01 [m^-1]
+        Option = Value
+      END
+      SCATTERING COEFFICIENT:
+        Option = Value
+        Scattering Coefficient = 0.0 [m^-1]
+      END
+      REFRACTIVE INDEX:
+        Option = Value
+        Refractive Index = 1.0 [m m^-1]
+      END
+    END
+  END
+END
+FLOW: Flow Analysis 1
+  SOLUTION UNITS:
+    Angle Units = [rad]
+    Length Units = [m]
+    Mass Units = [kg]
+    Solid Angle Units = [sr]
+    Temperature Units = [K]
+    Time Units = [s]
+  END
+  ANALYSIS TYPE:
+    Option = Steady State
+    EXTERNAL SOLVER COUPLING:
+      Option = None
+    END
+  END
+  DOMAIN: rotor
+    Coord Frame = Coord 0
+    Domain Type = Fluid
+    Location = rotor
+    BOUNDARY: outlet
+      Boundary Type = OUTLET
+      Frame Type = Stationary
+      Location = rotor_OUTFLOW
+      BOUNDARY CONDITIONS:
+        FLOW REGIME:
+          Option = Subsonic
+        END
+        MASS AND MOMENTUM:
+          Option = Average Static Pressure
+          Pressure Profile Blend = 0.05
+          Relative Pressure = BCPsOut - RefP
+        END
+        PRESSURE AVERAGING:
+          Option = Average Over Whole Outlet
+        END
+      END
+    END
+    BOUNDARY: r_blade
+      Boundary Type = WALL
+      Frame Type = Rotating
+      Location = rotor_rotor_blade
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Adiabatic
+        END
+        MASS AND MOMENTUM:
+          Option = No Slip Wall
+        END
+        WALL ROUGHNESS:
+          Option = Smooth Wall
+        END
+      END
+    END
+    BOUNDARY: r_gap Side 1
+      Boundary Type = INTERFACE
+      Location = bc_1
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    BOUNDARY: r_gap Side 2
+      Boundary Type = INTERFACE
+      Location = bc_1 2
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    BOUNDARY: r_hub
+      Boundary Type = WALL
+      Frame Type = Rotating
+      Location = rotor_HUB,rotor_HUB_DOWNSTREAM_1,rotor_HUB_UPSTREAM_1
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Adiabatic
+        END
+        MASS AND MOMENTUM:
+          Option = No Slip Wall
+        END
+        WALL ROUGHNESS:
+          Option = Smooth Wall
+        END
+      END
+    END
+    BOUNDARY: r_per Side 1
+      Boundary Type = INTERFACE
+      Location = rotor_PER1
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    BOUNDARY: r_per Side 2
+      Boundary Type = INTERFACE
+      Location = rotor_PER2
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    BOUNDARY: r_shroud
+      Boundary Type = WALL
+      Frame Type = Rotating
+      Location = rotor_SHROUD,rotor_SHROUD_DOWNSTREAM_1,rotor_SHROUD_UPSTREAM_1
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Adiabatic
+        END
+        MASS AND MOMENTUM:
+          Option = No Slip Wall
+          WALL VELOCITY:
+            Option = Counter Rotating Wall
+          END
+        END
+        WALL ROUGHNESS:
+          Option = Smooth Wall
+        END
+      END
+    END
+    BOUNDARY: s2r Side 2
+      Boundary Type = INTERFACE
+      Location = Rotor_stator_10_right
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    DOMAIN MODELS:
+      BUOYANCY MODEL:
+        Option = Non Buoyant
+      END
+      DOMAIN MOTION:
+        Angular Velocity = -BCRotSpeed
+        Option = Rotating
+        AXIS DEFINITION:
+          Option = Coordinate Axis
+          Rotation Axis = Coord 0.3
+        END
+      END
+      MESH DEFORMATION:
+        Option = None
+      END
+      REFERENCE PRESSURE:
+        Reference Pressure = RefP
+      END
+    END
+    FLUID DEFINITION: Fluid 1
+      Material = TurbInGas
+      Option = Material Library
+      MORPHOLOGY:
+        Option = Continuous Fluid
+      END
+    END
+    FLUID MODELS:
+      COMBUSTION MODEL:
+        Option = None
+      END
+      HEAT TRANSFER MODEL:
+        Include Viscous Work Term = True
+        Option = Total Energy
+      END
+      THERMAL RADIATION MODEL:
+        Option = None
+      END
+      TURBULENCE MODEL:
+        Option = SST
+      END
+      TURBULENT WALL FUNCTIONS:
+        High Speed Model = Off
+        Option = Automatic
+      END
+    END
+  END
+  DOMAIN: stator
+    Coord Frame = Coord 0
+    Domain Type = Fluid
+    Location = stator
+    BOUNDARY: inlet
+      Boundary Type = INLET
+      Location = stator_INFLOW
+      BOUNDARY CONDITIONS:
+        FLOW DIRECTION:
+          Option = Normal to Boundary Condition
+        END
+        FLOW REGIME:
+          Option = Subsonic
+        END
+        HEAT TRANSFER:
+          Option = Total Temperature
+          Total Temperature = BCTtIn
+        END
+        MASS AND MOMENTUM:
+          Option = Total Pressure
+          Relative Pressure = BCPtIn - RefP
+        END
+        TURBULENCE:
+          Option = Medium Intensity and Eddy Viscosity Ratio
+        END
+      END
+    END
+    BOUNDARY: s2r Side 1
+      Boundary Type = INTERFACE
+      Location = Rotor_stator_10_left
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    BOUNDARY: s_blade
+      Boundary Type = WALL
+      Location = stator_stator_blade
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Adiabatic
+        END
+        MASS AND MOMENTUM:
+          Option = No Slip Wall
+        END
+        WALL ROUGHNESS:
+          Option = Smooth Wall
+        END
+      END
+    END
+    BOUNDARY: s_hub
+      Boundary Type = WALL
+      Location = stator_HUB_DOWNSTREAM_1,stator_HUB,stator_HUB_UPSTREAM_1
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Adiabatic
+        END
+        MASS AND MOMENTUM:
+          Option = No Slip Wall
+        END
+        WALL ROUGHNESS:
+          Option = Smooth Wall
+        END
+      END
+    END
+    BOUNDARY: s_per Side 1
+      Boundary Type = INTERFACE
+      Location = stator_PER1
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    BOUNDARY: s_per Side 2
+      Boundary Type = INTERFACE
+      Location = stator_PER2
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Conservative Interface Flux
+        END
+        MASS AND MOMENTUM:
+          Option = Conservative Interface Flux
+        END
+        TURBULENCE:
+          Option = Conservative Interface Flux
+        END
+      END
+    END
+    BOUNDARY: s_shroud
+      Boundary Type = WALL
+      Location = \
+        stator_SHROUD,stator_SHROUD_DOWNSTREAM_1,stator_SHROUD_UPSTREAM_1
+      BOUNDARY CONDITIONS:
+        HEAT TRANSFER:
+          Option = Adiabatic
+        END
+        MASS AND MOMENTUM:
+          Option = No Slip Wall
+        END
+        WALL ROUGHNESS:
+          Option = Smooth Wall
+        END
+      END
+    END
+    DOMAIN MODELS:
+      BUOYANCY MODEL:
+        Option = Non Buoyant
+      END
+      DOMAIN MOTION:
+        Option = Stationary
+      END
+      MESH DEFORMATION:
+        Option = None
+      END
+      REFERENCE PRESSURE:
+        Reference Pressure = RefP
+      END
+    END
+    FLUID DEFINITION: Fluid 1
+      Material = TurbInGas
+      Option = Material Library
+      MORPHOLOGY:
+        Option = Continuous Fluid
+      END
+    END
+    FLUID MODELS:
+      COMBUSTION MODEL:
+        Option = None
+      END
+      HEAT TRANSFER MODEL:
+        Include Viscous Work Term = True
+        Option = Total Energy
+      END
+      THERMAL RADIATION MODEL:
+        Option = None
+      END
+      TURBULENCE MODEL:
+        Option = SST
+      END
+      TURBULENT WALL FUNCTIONS:
+        High Speed Model = Off
+        Option = Automatic
+      END
+    END
+  END
+  DOMAIN INTERFACE: r_gap
+    Boundary List1 = r_gap Side 1
+    Boundary List2 = r_gap Side 2
+    Interface Type = Fluid Fluid
+    INTERFACE MODELS:
+      Option = General Connection
+      FRAME CHANGE:
+        Option = None
+      END
+      MASS AND MOMENTUM:
+        Option = Conservative Interface Flux
+        MOMENTUM INTERFACE MODEL:
+          Option = None
+        END
+      END
+      PITCH CHANGE:
+        Option = None
+      END
+    END
+    MESH CONNECTION:
+      Option = Automatic
+    END
+  END
+  DOMAIN INTERFACE: r_per
+    Boundary List1 = r_per Side 1
+    Boundary List2 = r_per Side 2
+    Interface Type = Fluid Fluid
+    INTERFACE MODELS:
+      Option = Rotational Periodicity
+      AXIS DEFINITION:
+        Option = Coordinate Axis
+        Rotation Axis = Coord 0.3
+      END
+    END
+    MESH CONNECTION:
+      Option = Automatic
+    END
+  END
+  DOMAIN INTERFACE: s2r
+    Boundary List1 = s2r Side 1
+    Boundary List2 = s2r Side 2
+    Interface Type = Fluid Fluid
+    INTERFACE MODELS:
+      Option = General Connection
+      FRAME CHANGE:
+        Option = Stage
+        DOWNSTREAM VELOCITY CONSTRAINT:
+          Frame Type = Rotating
+          Option = Constant Total Pressure
+        END
+      END
+      PITCH CHANGE:
+        Option = Automatic
+      END
+    END
+    MESH CONNECTION:
+      Option = GGI
+    END
+  END
+  DOMAIN INTERFACE: s_per
+    Boundary List1 = s_per Side 1
+    Boundary List2 = s_per Side 2
+    Interface Type = Fluid Fluid
+    INTERFACE MODELS:
+      Option = Rotational Periodicity
+      AXIS DEFINITION:
+        Option = Coordinate Axis
+        Rotation Axis = Coord 0.3
+      END
+    END
+    MESH CONNECTION:
+      Option = Automatic
+    END
+  END
+  OUTPUT CONTROL:
+    MONITOR OBJECTS:
+      EFFICIENCY OUTPUT:
+        Efficiency Calculation Method = Total to Total
+        Efficiency Type = Expansion
+        Inflow Boundary = inlet
+        Option = Output To Solver Monitor
+        Outflow Boundary = outlet
+      END
+      MONITOR BALANCES:
+        Option = Full
+      END
+      MONITOR FORCES:
+        Option = Full
+      END
+      MONITOR PARTICLES:
+        Option = Full
+      END
+      MONITOR POINT: eff_is
+        Coord Frame = Coord 0
+        Expression Value = IsEff1
+        Option = Expression
+      END
+      MONITOR POINT: eff_poly
+        Coord Frame = Coord 0
+        Expression Value = PolyEff
+        Option = Expression
+      END
+      MONITOR POINT: er
+        Coord Frame = Coord 0
+        Expression Value = ExpansionRatio
+        Option = Expression
+      END
+      MONITOR POINT: mass_ex
+        Coord Frame = Coord 0
+        Expression Value = MassOut
+        Option = Expression
+      END
+      MONITOR POINT: mass_in
+        Coord Frame = Coord 0
+        Expression Value = MassIn
+        Option = Expression
+      END
+      MONITOR POINT: power_ht
+        Coord Frame = Coord 0
+        Expression Value = PowerHt
+        Option = Expression
+      END
+      MONITOR POINT: power_t
+        Coord Frame = Coord 0
+        Expression Value = PowerTorque
+        Option = Expression
+      END
+      MONITOR POINT: pt_ex
+        Coord Frame = Coord 0
+        Expression Value = PtOut
+        Option = Expression
+      END
+      MONITOR POINT: pt_in
+        Coord Frame = Coord 0
+        Expression Value = PtIn
+        Option = Expression
+      END
+      MONITOR POINT: tt_ex
+        Coord Frame = Coord 0
+        Expression Value = TtOut
+        Option = Expression
+      END
+      MONITOR POINT: tt_in
+        Coord Frame = Coord 0
+        Expression Value = TtIn
+        Option = Expression
+      END
+      MONITOR RESIDUALS:
+        Option = Full
+      END
+      MONITOR TOTALS:
+        Option = Full
+      END
+    END
+    RESULTS:
+      File Compression Level = Default
+      Option = Standard
+      Output Equation Residuals = All
+    END
+  END
+  SOLVER CONTROL:
+    Turbulence Numerics = High Resolution
+    ADVECTION SCHEME:
+      Option = High Resolution
+    END
+    CONVERGENCE CONTROL:
+      Length Scale Option = Conservative
+      Maximum Number of Iterations = 600
+      Minimum Number of Iterations = 350
+      Timescale Control = Auto Timescale
+      Timescale Factor = ScaleFactor
+    END
+    CONVERGENCE CRITERIA:
+      Conservation Target = 0.01
+      Residual Target = ResLim
+      Residual Type = RMS
+    END
+    DYNAMIC MODEL CONTROL:
+      Global Dynamic Model Control = On
+    END
+    INTERRUPT CONTROL:
+      Option = Any Interrupt
+      CONVERGENCE CONDITIONS:
+        Option = Default Conditions
+      END
+    END
+  END
+END
+COMMAND FILE:
+  Version = 21.2
+END

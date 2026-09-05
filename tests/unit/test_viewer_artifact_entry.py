@@ -418,3 +418,6 @@ def test_viewer_template_builds_artifact_urls_only():
     assert "new URLSearchParams({ artifact_id:" in template
     assert "folder_path" not in template
     assert "new URLSearchParams({ folder:" not in template
+    assert 'max="{{ structural_blade_periodicity }}"' in template
+    assert 'max="16"' not in template
+    assert "[('MassOut', '流量'), ('PressRatio', '总压比'), ('IsEff2', '等熵效率')]" in template

@@ -6,6 +6,7 @@ import pytest
 
 from engine_agent.agents.compressor import simulation
 from engine_agent.agents.state import CHARACTERISTIC_CONFIG_DEFAULTS
+from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 
 
 class _Settings:
@@ -22,7 +23,7 @@ class _Memory:
         self.current_state = {
             "simulation_results": {},
             "simulation_config": {
-                "cfd": {"outlet_pressure": 6400.0},
+                "cfd": {"outlet_pressure": 1.8010919},
                 "structural": {},
                 "characteristic": deepcopy(CHARACTERISTIC_CONFIG_DEFAULTS),
             },
@@ -65,8 +66,16 @@ def _state(*, scheme_count: int = 1, context: str = "计算设计转速特性线
         "messages": [],
         "collaboration_log": [],
         "design_params": {
+            "parameter_contract": "centrifugal-22d-v1",
             "task_id": task_id,
-            **{f"第{scheme_index}个设计结果": {} for scheme_index in range(1, scheme_count + 1)},
+            "designs": [
+                {
+                    "rank": scheme_index,
+                    "params_22d": list(BLADE_22D_BASELINE),
+                    "params_by_name": {},
+                }
+                for scheme_index in range(1, scheme_count + 1)
+            ],
         },
         "active_design_ref": {
             "design_task_id": task_id,
@@ -257,22 +266,22 @@ def test_characteristic_payload_is_canonical_and_turn_parameters_win(monkeypatch
         "simulate": {
             "mode": "map",
             "speed_fractions": [0.8, 1.0],
-            "design_speed_rpm": 24000,
-            "initial_back_pressure": 8100,
-            "pressure_step": 500,
-            "min_choke_pressure": -5000,
-            "max_stall_pressure": 18000,
+            "design_speed_rpm": 61000,
+            "initial_back_pressure": 190000,
+            "pressure_step": 5000,
+            "min_choke_pressure": 100000,
+            "max_stall_pressure": 250000,
             "max_iterations": 30,
-            "binary_search_tolerance": 50,
+            "binary_search_tolerance": 500,
             "generate_plots": False,
         }
     }
     memory = _Memory()
     memory.current_state["simulation_config"]["characteristic"].update(
         {
-            "design_speed_rpm": 22080,
-            "initial_back_pressure": 7000,
-            "pressure_step": 1000,
+            "design_speed_rpm": 60000,
+            "initial_back_pressure": 180000,
+            "pressure_step": 4000,
         }
     )
     memory.recalculate = True
@@ -296,9 +305,9 @@ def test_characteristic_payload_is_canonical_and_turn_parameters_win(monkeypatch
     assert "design_angular_velocity" not in payload
     assert payload["mode"] == "map"
     assert payload["speed_fractions"] == [0.8, 1.0]
-    assert payload["design_speed_rpm"] == 24000.0
-    assert payload["initial_back_pressure"] == 8100
-    assert payload["pressure_step"] == 500
+    assert payload["design_speed_rpm"] == 61000.0
+    assert payload["initial_back_pressure"] == 190000
+    assert payload["pressure_step"] == 5000
     assert payload["generate_plots"] is False
     assert result["task_parameters"]["simulate"] == {
         key: payload[key] for key in CHARACTERISTIC_CONFIG_DEFAULTS
@@ -315,7 +324,7 @@ def test_verified_published_cfd_pressure_precedes_session_cfd_fallback(
     memory.current_state["simulation_results"] = {
         "task_20260724_010000::1::v2::cfd": {
             "status": "success",
-            "config_used": {"outlet_pressure": 6100},
+            "config_used": {"outlet_pressure": 1.8},
         }
     }
     _install_common(monkeypatch, memory)
@@ -333,7 +342,7 @@ def test_verified_published_cfd_pressure_precedes_session_cfd_fallback(
             return {
                 "run_id": "r_2222222222222222",
                 "design_version": version,
-                "outlet_pressure": 7350,
+                "outlet_pressure": 190000,
             }
         assert operation == "resolve_design_version_csv"
         return f"mock/{task_id}_scheme{scheme_index}_v{version}.csv"
@@ -348,7 +357,7 @@ def test_verified_published_cfd_pressure_precedes_session_cfd_fallback(
 
     simulation.simulation_expert_node(state)
 
-    assert calls[0][1]["initial_back_pressure"] == 7350
+    assert calls[0][1]["initial_back_pressure"] == 190000
 
 
 @pytest.mark.parametrize(
@@ -360,11 +369,11 @@ def test_verified_published_cfd_pressure_precedes_session_cfd_fallback(
         "expected",
     ),
     [
-        ({"initial_back_pressure": 7100}, 7200, 7300, 7400, 7100),
-        ({}, 7200, 7300, 7400, 7200),
-        ({}, None, 7300, 7400, 7300),
-        ({}, None, None, 7400, 7400),
-        ({}, None, None, None, 6000),
+        ({"initial_back_pressure": 170000}, 180000, 190000, 1.9, 170000),
+        ({}, 180000, 190000, 1.9, 180000),
+        ({}, None, 190000, 1.9, 190000),
+        ({}, None, None, 1.9, 192518),
+        ({}, None, None, None, 182496),
     ],
 )
 def test_initial_back_pressure_priority(
@@ -404,15 +413,15 @@ def test_exact_published_cfd_version_is_used_per_scheme_and_snapshot_is_detached
     memory.current_state["simulation_results"] = {
         "task_20260724_010000::1::v2::cfd": {
             "status": "success",
-            "config_used": {"outlet_pressure": 6100},
+            "config_used": {"outlet_pressure": 1.8},
         },
         "task_20260724_010000::1::v9::cfd": {
             "status": "success",
-            "config_used": {"outlet_pressure": 9999},
+            "config_used": {"outlet_pressure": 1.99},
         },
         "task_20260724_010000::2::v3::cfd": {
             "status": "completed",
-            "config_used": {"outlet_pressure": 7200},
+            "config_used": {"outlet_pressure": 1.9},
         },
     }
     _install_common(monkeypatch, memory)
@@ -433,29 +442,29 @@ def test_exact_published_cfd_version_is_used_per_scheme_and_snapshot_is_detached
     first_result = simulation.simulation_expert_node(state)
 
     by_scheme = {payload["scheme_index"]: payload for payload in calls}
-    assert by_scheme[1]["initial_back_pressure"] == 6100
-    assert by_scheme[2]["initial_back_pressure"] == 7200
-    assert by_scheme[1]["pressure_step"] == 1000
-    assert by_scheme[2]["pressure_step"] == 1000
+    assert by_scheme[1]["initial_back_pressure"] == 182385
+    assert by_scheme[2]["initial_back_pressure"] == 192518
+    assert by_scheme[1]["pressure_step"] == 5000
+    assert by_scheme[2]["pressure_step"] == 5000
     assert [item["config_used"]["initial_back_pressure"] for item in memory.recorded] == [
-        6100,
-        7200,
+        182385,
+        192518,
     ]
     assert first_result["task_parameters"]["simulate"] == {
         "mode": "map",
         "speed_fractions": [0.7, 1.0],
     }
     snapshots = first_result["characteristic_config_by_scheme"]["simulate"]
-    assert snapshots["task_20260724_010000::1::v2"]["initial_back_pressure"] == 6100
-    assert snapshots["task_20260724_010000::2::v3"]["initial_back_pressure"] == 7200
+    assert snapshots["task_20260724_010000::1::v2"]["initial_back_pressure"] == 182385
+    assert snapshots["task_20260724_010000::2::v3"]["initial_back_pressure"] == 192518
 
     # 模拟 checkpoint 恢复后重新进入同一任务：派生自方案1的背压不得变成
     # 任务级显式参数并覆盖方案2自己的已发布 CFD 工况。
     resumed_state = deepcopy(first_result)
     simulation.simulation_expert_node(resumed_state)
     assert [payload["initial_back_pressure"] for payload in calls[-2:]] == [
-        6100,
-        7200,
+        182385,
+        192518,
     ]
 
 

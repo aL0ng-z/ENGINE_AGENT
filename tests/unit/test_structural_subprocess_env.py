@@ -29,7 +29,7 @@ def test_without_extra_path_env_is_inherited(tmp_path):
         assert structural._structural_subprocess_env() is None
 
 
-def test_extra_path_is_appended_to_path_tail(monkeypatch, tmp_path):
+def test_extra_path_is_prepended_for_private_solver_dll_resolution(monkeypatch, tmp_path):
     extra = os.path.join("C:", os.sep, "vendor", "openmp-bin")
     monkeypatch.setenv("PATH", "existing-entry")
 
@@ -40,7 +40,7 @@ def test_extra_path_is_appended_to_path_tail(monkeypatch, tmp_path):
         env = structural._structural_subprocess_env()
 
     assert env is not None
-    assert env["PATH"] == f"existing-entry{os.pathsep}{extra}"
+    assert env["PATH"] == f"{extra}{os.pathsep}existing-entry"
 
 
 def test_blank_extra_path_is_treated_as_unset(tmp_path):

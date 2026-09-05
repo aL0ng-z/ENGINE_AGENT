@@ -15,11 +15,18 @@ class BadLLM:
 
 def _evaluation(efficiency: float) -> dict:
     return {
-        "第1个设计性能结果": {
-            "mass flow rate（预测流量[kg/s]）": 15.0,
-            "isentropic efficiency（预测等熵效率[-]）": efficiency,
-            "total pressure ratio（预测总压比[-]）": 1.5,
-        }
+        "status": "success",
+        "parameter_contract": "centrifugal-22d-v1",
+        "performance_fields": ["IsEff2", "MassOut", "PressRatio"],
+        "predictions": [
+            {
+                "performance": {
+                    "IsEff2": efficiency,
+                    "MassOut": 0.856,
+                    "PressRatio": 4.675,
+                }
+            }
+        ],
     }
 
 
@@ -119,6 +126,122 @@ def test_parse_task_sequence_returns_instance_maps(monkeypatch) -> None:
         "task_subtypes",
         "task_conditions",
     }
+
+
+def test_llm_plan_cannot_override_explicitly_negated_simulations(monkeypatch) -> None:
+    payload = {
+        "thinking": "incorrect model interpretation",
+        "task_instances": [
+            {
+                "type": "simulate",
+                "subtype": "characteristic",
+                "context": "计算特性线",
+                "condition": None,
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        planning,
+        "track_llm_call",
+        lambda *_args, **_kwargs: AIMessage(content=json.dumps(payload)),
+    )
+
+    result = planning.parse_task_sequence(
+        "对压气机方案2执行设计点CFD仿真，使用30核、最多100轮，不做结构和特性线",
+        object(),
+    )
+
+    assert result["tasks"] == ["simulate"]
+    assert result["task_subtypes"] == {"simulate": "cfd"}
+
+
+def test_negated_chinese_simulation_list_removes_every_solver_task(monkeypatch) -> None:
+    payload = {
+        "thinking": "incorrect model interpretation",
+        "task_instances": [
+            {"type": "design", "context": "生成压气机方案"},
+            {"type": "evaluate", "context": "代理模型评估"},
+            {"type": "simulate", "subtype": "cfd", "context": "CFD"},
+            {"type": "simulate", "subtype": "structural", "context": "结构"},
+            {"type": "simulate", "subtype": "characteristic", "context": "特性线"},
+        ],
+    }
+    monkeypatch.setattr(
+        planning,
+        "track_llm_call",
+        lambda *_args, **_kwargs: AIMessage(content=json.dumps(payload)),
+    )
+
+    result = planning.parse_task_sequence(
+        "只生成和代理模型评估，不启动CFD、结构或特性线",
+        object(),
+    )
+
+    assert result["tasks"] == ["design", "evaluate"]
+    assert not any(task_id.startswith("simulate") for task_id in result["tasks"])
+
+
+def test_compressor_fast_plan_keeps_numbered_design_and_excludes_negated_geometry() -> None:
+    result = planning.parse_task_sequence(
+        "压气机生成1个设计方案并进行性能评估，不进行几何可视化、CFD、特性线和结构强度",
+        None,
+        {},
+    )
+
+    assert result["tasks"] == ["design", "evaluate"]
+    assert result["task_subtypes"] == {}
+    assert "几何可视化" in result["thinking"]
+
+
+def test_fallback_plan_keeps_parameter_only_clauses_with_design_task() -> None:
+    request = "请帮我设计压气机，需要三个方案，流量0.88，效率0.75，压比4.68"
+
+    result = planning.parse_task_sequence(request, BadLLM())
+
+    assert result["tasks"] == ["design"]
+    assert result["task_contexts"]["design"] == request
+
+
+def test_state_normalization_does_not_restore_explicitly_negated_solver_tasks() -> None:
+    state = {
+        "task_queue": ["design", "evaluate"],
+        "task_contexts": {
+            "design": "生成方案",
+            "evaluate": "代理模型评估",
+        },
+        "task_subtypes": {},
+        "task_conditions": {},
+        "task_parameters": {},
+        "original_user_input": "只生成和代理模型评估，不启动CFD、结构或特性线",
+    }
+
+    planning.normalize_task_state(state)
+
+    assert state["task_queue"] == ["design", "evaluate"]
+    assert not any(task_id.startswith("simulate") for task_id in state["task_queue"])
+
+
+@pytest.mark.parametrize(
+    ("user_text", "expected_subtypes"),
+    [
+        ("执行CFD，不做特性线", ["cfd"]),
+        ("只做结构强度，不做CFD和特性线", ["structural"]),
+        ("不做结构，但是执行特性线", ["characteristic"]),
+        ("只生成和代理模型评估，不启动CFD、结构或特性线", []),
+    ],
+)
+def test_fallback_honors_positive_and_negative_simulation_scopes(
+    user_text: str,
+    expected_subtypes: list[str],
+) -> None:
+    result = planning.parse_task_sequence(user_text, BadLLM())
+
+    actual = [
+        result["task_subtypes"][task_id]
+        for task_id in result["tasks"]
+        if task_id.startswith("simulate")
+    ]
+    assert actual == expected_subtypes
 
 
 def test_fallback_preserves_full_seven_instance_sequence(monkeypatch) -> None:
@@ -343,7 +466,7 @@ def test_unconditional_optimize_never_uses_performance_threshold_to_skip() -> No
         "task_conditions": {},
         "has_conditional_logic": True,
         "evaluation_results": _evaluation(0.860),
-        "performance_targets": {"efficiency": 0.85},
+        "performance_targets": {"IsEff2": 0.85},
         "messages": [],
     }
 

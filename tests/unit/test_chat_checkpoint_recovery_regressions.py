@@ -188,3 +188,37 @@ def test_failed_node_restores_cache_checkpoint_and_registry_from_same_boundary(
         "stable memory",
     ]
     assert persisted_history == registry_history
+
+
+def test_terminal_checkpoint_failure_still_marks_turn_failed(tmp_path) -> None:
+    services = _services(tmp_path)
+
+    class OversizedWorkflow:
+        def invoke(self, state):
+            return {
+                **state,
+                "oversized_terminal_payload": "x" * (9 * 1024 * 1024),
+                "final_result": "done",
+                "waiting_for_user": False,
+                "error_message": None,
+            }
+
+    services.runtime_config.workflow = OversizedWorkflow()
+    response = (
+        create_app({"TESTING": True}, services=services, initialize=False)
+        .test_client()
+        .post(
+            "/api/chat",
+            json={
+                "session_id": "oversized-terminal",
+                "message": "trigger oversized terminal checkpoint",
+                "language": "en",
+            },
+        )
+    )
+
+    assert response.status_code == 500
+    turn = services.container.session_repository.get_turn(
+        response.get_json()["turn_id"]
+    )
+    assert turn["status"] == "failed"

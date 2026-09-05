@@ -198,6 +198,7 @@ def test_component_registration_is_atomic_and_capability_checked():
 
 def test_canonical_compressor_spec_invokes_with_execution_context(monkeypatch):
     from engine_agent.engineering.compressor.evaluation import tool as evaluation
+    from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 
     calls = []
 
@@ -215,12 +216,12 @@ def test_canonical_compressor_spec_invokes_with_execution_context(monkeypatch):
     spec = evaluation.build_tool_spec(runtime)
     context = _context()
 
-    result = spec.invoke({"design_params": [[0.0] * 21]}, context)
+    result = spec.invoke({"params_22d": [list(BLADE_22D_BASELINE)]}, context)
 
     assert result.status is TaskStatus.SUCCESS
     assert result.message == "evaluated"
     assert result.data["payload"] == {"count": 1}
-    assert calls == [[[0.0] * 21]]
+    assert calls == [[list(BLADE_22D_BASELINE)]]
     assert (
         spec.input_model.model_json_schema()
         == evaluation.BladePerformanceEvaluationInput.model_json_schema()
@@ -251,12 +252,16 @@ def test_design_tool_uses_request_settings_for_omitted_defaults(monkeypatch):
     )
 
     result = spec.invoke(
-        {"flow_rate": 15.0, "efficiency": 0.87, "pressure_ratio": 1.5},
+        {"IsEff2": 0.87, "MassOut": 0.856, "PressRatio": 4.675},
         context,
     )
 
     assert result.status is TaskStatus.SUCCESS
-    assert result.data["_config"] == {"top_k": 5, "batch_size": 80, "timesteps": 120}
+    assert result.data["_config"] == {
+        "top_k": 5,
+        "batch_size": 80,
+        "sampling_steps": 120,
+    }
     assert calls[0]["top_k"] == 5
     assert calls[0]["batch_size"] == 80
     assert calls[0]["timesteps"] == 120
@@ -266,6 +271,7 @@ def test_canonical_compressor_spec_honours_context_cancellation_before_handler(
     monkeypatch,
 ):
     from engine_agent.engineering.compressor.evaluation import tool as evaluation
+    from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 
     called = False
 
@@ -281,5 +287,5 @@ def test_canonical_compressor_spec_honours_context_cancellation_before_handler(
     spec = evaluation.build_tool_spec(object())
 
     with pytest.raises(ExecutionCancelled):
-        spec.invoke({"design_params": [[0.0] * 21]}, context)
+        spec.invoke({"params_22d": [list(BLADE_22D_BASELINE)]}, context)
     assert called is False

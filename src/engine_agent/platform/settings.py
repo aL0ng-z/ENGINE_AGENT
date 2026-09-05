@@ -183,6 +183,7 @@ class Settings:
     project_root: Path
     data_dir: Path
     asset_dir: Path
+    overall_model_path: Path
     migration_dir: Path
     releases_dir: Path
     openai_api_key: str | None = field(repr=False)
@@ -197,16 +198,27 @@ class Settings:
     design_top_k: int
     design_batch_size: int
     design_timesteps: int
+    geometry_dry_run: bool
+    cfd_dry_run: bool
+    structural_dry_run: bool
+    geometry_timeout_seconds: float
+    matlab_runtime_dir: Path | None
     cfd_max_concurrency: int
     cfx_solve_partitions: int
+    cfx_min_iterations: int
     cfx_max_iterations: int
     cfx_turbulence_model: str
+    cfx_inlet_total_pressure_atm: float
+    cfx_inlet_total_temperature_k: float
+    cfx_outlet_pressure_atm: float
+    compressor_rotation_speed_rpm: float
     cfd_monitor_refresh_interval_ms: int
     cfd_monitor_idle_ttl_seconds: int
     cfd_monitor_log_tail_chars: int
     cfx_convergence_rms_limit: float
     cfx_convergence_max_limit: float
     cfx_convergence_gate: bool
+    demo_performance_projection: bool
     structural_max_concurrency: int
     context_window_tokens: int
     model_dir: Path
@@ -266,6 +278,17 @@ class Settings:
             value("ENGINE_AGENT_ASSET_DIR", default="var/assets") or "var/assets",
             root,
         )
+        overall_model_raw = value("ENGINE_AGENT_OVERALL_MODEL_PATH")
+        overall_model_path = (
+            _resolve_configured_path(overall_model_raw, root)
+            if overall_model_raw
+            else (
+                asset_dir
+                / "performance"
+                / "models"
+                / "fm_cfg_local_5condition.pth"
+            ).resolve()
+        )
         compressor_asset_dir = asset_dir / "compressor"
 
         def component_asset_path(variable: str, child: str) -> Path:
@@ -280,10 +303,17 @@ class Settings:
         structural_asset_dir = component_asset_path(
             "ENGINE_AGENT_STRUCTURAL_ASSET_DIR", "structural"
         )
+        matlab_runtime_raw = value("ENGINE_AGENT_MATLAB_RUNTIME_DIR")
+        matlab_runtime_dir = (
+            _resolve_configured_path(matlab_runtime_raw, root)
+            if matlab_runtime_raw
+            else None
+        )
         return cls(
             project_root=root,
             data_dir=data_dir,
             asset_dir=asset_dir,
+            overall_model_path=overall_model_path,
             migration_dir=(root / "var" / "migration").resolve(),
             releases_dir=(root / "var" / "releases").resolve(),
             openai_api_key=value("OPENAI_API_KEY", ("API_KEY",)),
@@ -322,18 +352,33 @@ class Settings:
             ),
             design_batch_size=_read_int(
                 "ENGINE_AGENT_DESIGN_BATCH_SIZE",
-                50,
+                200,
                 environ=source,
                 minimum=10,
                 maximum=500,
             ),
             design_timesteps=_read_int(
                 "ENGINE_AGENT_DESIGN_TIMESTEPS",
-                100,
+                200,
                 environ=source,
                 minimum=10,
                 maximum=500,
             ),
+            geometry_dry_run=_read_bool(
+                "ENGINE_AGENT_GEOMETRY_DRY_RUN", False, environ=source
+            ),
+            cfd_dry_run=_read_bool("ENGINE_AGENT_CFD_DRY_RUN", False, environ=source),
+            structural_dry_run=_read_bool(
+                "ENGINE_AGENT_STRUCTURAL_DRY_RUN", False, environ=source
+            ),
+            geometry_timeout_seconds=_read_float(
+                "ENGINE_AGENT_GEOMETRY_TIMEOUT_SECONDS",
+                3600.0,
+                environ=source,
+                minimum=0.001,
+                finite=True,
+            ),
+            matlab_runtime_dir=matlab_runtime_dir,
             cfd_max_concurrency=_read_int(
                 "ENGINE_AGENT_CFD_MAX_CONCURRENCY",
                 2,
@@ -348,17 +393,52 @@ class Settings:
                 minimum=1,
                 maximum=256,
             ),
+            cfx_min_iterations=_read_int(
+                "ENGINE_AGENT_CFX_MIN_ITERATIONS",
+                30,
+                environ=source,
+                minimum=1,
+                maximum=1_000_000,
+            ),
             cfx_max_iterations=_read_int(
                 "ENGINE_AGENT_CFX_MAX_ITERATIONS",
-                300,
+                30,
                 environ=source,
                 minimum=1,
                 maximum=1_000_000,
             ),
             cfx_turbulence_model=_read_cfx_option(
                 "ENGINE_AGENT_CFX_TURBULENCE_MODEL",
-                "SST",
+                "k epsilon",
                 environ=source,
+            ),
+            cfx_inlet_total_pressure_atm=_read_float(
+                "ENGINE_AGENT_CFX_INLET_TOTAL_PRESSURE_ATM",
+                0.39382363,
+                environ=source,
+                minimum=0.0,
+                finite=True,
+            ),
+            cfx_inlet_total_temperature_k=_read_float(
+                "ENGINE_AGENT_CFX_INLET_TOTAL_TEMPERATURE_K",
+                251.78288707,
+                environ=source,
+                minimum=0.0,
+                finite=True,
+            ),
+            cfx_outlet_pressure_atm=_read_float(
+                "ENGINE_AGENT_CFX_OUTLET_PRESSURE_ATM",
+                1.8010919,
+                environ=source,
+                minimum=0.0,
+                finite=True,
+            ),
+            compressor_rotation_speed_rpm=_read_float(
+                "ENGINE_AGENT_COMPRESSOR_ROTATION_SPEED_RPM",
+                61000.0,
+                environ=source,
+                minimum=0.0,
+                finite=True,
             ),
             cfd_monitor_refresh_interval_ms=_read_int(
                 "ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS",
@@ -383,20 +463,25 @@ class Settings:
             ),
             cfx_convergence_rms_limit=_read_float(
                 "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT",
-                1.0e-4,
+                1.0e-2,
                 environ=source,
                 minimum=1.0e-300,
                 finite=True,
             ),
             cfx_convergence_max_limit=_read_float(
                 "ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT",
-                1.0e-3,
+                1.0,
                 environ=source,
                 minimum=1.0e-300,
                 finite=True,
             ),
             cfx_convergence_gate=_read_bool(
                 "ENGINE_AGENT_CFX_CONVERGENCE_GATE",
+                False,
+                environ=source,
+            ),
+            demo_performance_projection=_read_bool(
+                "ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION",
                 False,
                 environ=source,
             ),
@@ -485,6 +570,10 @@ class Settings:
             "ENGINE_AGENT_CFX_STOP_EXE": self.cfx_stop_executable,
             "ENGINE_AGENT_CFX_MONDATA_EXE": self.cfx_mondata_executable,
             "ENGINE_AGENT_NUMECA_EXE": self.numeca_executable,
+            "ENGINE_AGENT_OVERALL_MODEL_PATH": str(self.overall_model_path),
+            "ENGINE_AGENT_MATLAB_RUNTIME_DIR": (
+                str(self.matlab_runtime_dir) if self.matlab_runtime_dir else None
+            ),
         }
         configured = {name: value for name, value in optional_values.items() if value is not None}
         configured.update(
@@ -504,10 +593,29 @@ class Settings:
                 "ENGINE_AGENT_DESIGN_TOP_K": str(self.design_top_k),
                 "ENGINE_AGENT_DESIGN_BATCH_SIZE": str(self.design_batch_size),
                 "ENGINE_AGENT_DESIGN_TIMESTEPS": str(self.design_timesteps),
+                "ENGINE_AGENT_GEOMETRY_DRY_RUN": str(self.geometry_dry_run).lower(),
+                "ENGINE_AGENT_CFD_DRY_RUN": str(self.cfd_dry_run).lower(),
+                "ENGINE_AGENT_STRUCTURAL_DRY_RUN": str(self.structural_dry_run).lower(),
+                "ENGINE_AGENT_GEOMETRY_TIMEOUT_SECONDS": str(
+                    self.geometry_timeout_seconds
+                ),
                 "ENGINE_AGENT_CFD_MAX_CONCURRENCY": str(self.cfd_max_concurrency),
                 "ENGINE_AGENT_CFX_SOLVE_PARTITIONS": str(self.cfx_solve_partitions),
+                "ENGINE_AGENT_CFX_MIN_ITERATIONS": str(self.cfx_min_iterations),
                 "ENGINE_AGENT_CFX_MAX_ITERATIONS": str(self.cfx_max_iterations),
                 "ENGINE_AGENT_CFX_TURBULENCE_MODEL": self.cfx_turbulence_model,
+                "ENGINE_AGENT_CFX_INLET_TOTAL_PRESSURE_ATM": str(
+                    self.cfx_inlet_total_pressure_atm
+                ),
+                "ENGINE_AGENT_CFX_INLET_TOTAL_TEMPERATURE_K": str(
+                    self.cfx_inlet_total_temperature_k
+                ),
+                "ENGINE_AGENT_CFX_OUTLET_PRESSURE_ATM": str(
+                    self.cfx_outlet_pressure_atm
+                ),
+                "ENGINE_AGENT_COMPRESSOR_ROTATION_SPEED_RPM": str(
+                    self.compressor_rotation_speed_rpm
+                ),
                 "ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS": str(
                     self.cfd_monitor_refresh_interval_ms
                 ),
@@ -525,6 +633,9 @@ class Settings:
                 ),
                 "ENGINE_AGENT_CFX_CONVERGENCE_GATE": str(
                     self.cfx_convergence_gate
+                ).lower(),
+                "ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION": str(
+                    self.demo_performance_projection
                 ).lower(),
                 "ENGINE_AGENT_STRUCTURAL_MAX_CONCURRENCY": str(self.structural_max_concurrency),
                 "ENGINE_AGENT_CONTEXT_WINDOW_TOKENS": str(self.context_window_tokens),

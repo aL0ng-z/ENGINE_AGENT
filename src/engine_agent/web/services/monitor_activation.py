@@ -13,7 +13,9 @@ from engine_agent.agents.session import validate_session_id
 from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
 from engine_agent.platform.run_manager import validate_run_id
 
-_MONITOR_RUN_KINDS = frozenset({"cfd", "characteristic"})
+_MONITOR_RUN_KINDS = frozenset(
+    {"cfd", "characteristic", "turbine_simulation", "turbine_characteristic"}
+)
 _CONVERGENCE_SUFFIXES = frozenset({".csv", ".json", ".png"})
 _PERFORMANCE_SUFFIXES = frozenset({".csv", ".png"})
 
@@ -95,6 +97,12 @@ class MonitorActivationService:
         )
 
     def _session_status(self, session_id: str) -> str:
+        get_status = getattr(self._repository, "get_session_status", None)
+        if callable(get_status):
+            status = get_status(session_id)
+            if status is None or status == "trashed":
+                raise MonitorResourceNotFound("会话或监控制品不存在")
+            return str(status)
         summaries = self._repository.list_sessions(
             include_archived=True,
             include_trashed=True,
@@ -466,7 +474,8 @@ class MonitorActivationService:
             for index, replay_case in enumerate(bundle.cases, start=1):
                 run_identity = (
                     f"design:{run_id}"
-                    if not multiple and bundle.run.get("kind") == "cfd"
+                    if not multiple
+                    and bundle.run.get("kind") in {"cfd", "turbine_simulation"}
                     else (
                         f"history:{run_id}:"
                         f"{replay_case.monitor_case_id or replay_case.artifact_id}"

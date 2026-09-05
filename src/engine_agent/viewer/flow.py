@@ -47,6 +47,9 @@ class FlowFieldProcessor(
 
         # 数据容器
         self.meshes: Dict[str, pv.PolyData] = {}
+        self.domain_meshes: Dict[str, Dict[str, pv.PolyData]] = {}
+        self.domain_periodicities: Dict[str, int] = {}
+        self.domain_id_scalar = "__engine_agent_domain_id"
         self.height_keys: List[str] = []
         self.scalar_variables: List[str] = []
         self.global_ranges: Dict[str, Tuple[float, float]] = {}

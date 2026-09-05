@@ -14,11 +14,15 @@ class StructuralRenderingMixin:
         """
         add_scalar_meshes(
             plotter=plotter,
-            settings={"blade_count": 16, **settings},
+            settings={
+                "blade_count": self.blade_periodicity,
+                "total_blades": self.blade_periodicity,
+                **settings,
+            },
             meshes=self.meshes,
             scalar_variables=self.scalar_variables,
             global_ranges=self.global_ranges,
-            surface_transform=lambda mesh: mesh.extract_surface(algorithm="dataset_surface"),
+            surface_transform=lambda mesh: mesh.extract_surface(),
         )
 
         plotter.add_axes()

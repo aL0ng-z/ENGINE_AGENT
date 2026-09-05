@@ -115,6 +115,76 @@ def _performance_projection(
         return {}
 
 
+def _analysis_type_for_run(kind: str, metadata: Mapping[str, Any]) -> str:
+    explicit = str(metadata.get("analysis_type") or "").strip().lower()
+    if explicit in {"cfd", "structural", "characteristic"}:
+        return explicit
+    if kind.endswith("_structural") or kind == "structural":
+        return "structural"
+    if kind.endswith("_characteristic") or kind == "characteristic":
+        return "characteristic"
+    if kind.endswith("_simulation") or kind == "cfd":
+        return "cfd"
+    return explicit or kind
+
+
+def _is_presentation_artifact(
+    artifact: Mapping[str, Any],
+    analysis_type: str,
+) -> bool:
+    if not artifact.get("is_directory"):
+        return False
+    kind = str(artifact.get("kind") or "")
+    if kind == analysis_type:
+        return True
+    # Turbine structural runs published before the generic viewer kind was
+    # normalized use this component-qualified logical-directory kind.
+    return analysis_type == "structural" and kind.endswith("_structural_results")
+
+
+def _result_view_projection(
+    artifacts: list[Mapping[str, Any]],
+    analysis_type: str,
+) -> dict[str, str]:
+    """Expose one safe static result image when no directory Viewer exists."""
+
+    if analysis_type == "structural":
+        return {}
+    ranked: list[tuple[int, Mapping[str, Any]]] = []
+    for artifact in artifacts:
+        if artifact.get("is_directory") or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES:
+            continue
+        name = str(
+            artifact.get("name") or artifact.get("relative_path") or ""
+        ).casefold()
+        kind = str(artifact.get("kind") or "").casefold()
+        if not name.endswith(".png"):
+            continue
+        if analysis_type == "characteristic":
+            if "characteristic" not in name and "characteristic" not in kind:
+                continue
+            priority = 20 if "100" in name else 10
+        else:
+            if "performance_history" in name:
+                priority = 20
+            elif "convergence" in name or "residual" in name:
+                priority = 10
+            else:
+                continue
+        ranked.append((priority, artifact))
+    if not ranked:
+        return {}
+    artifact = max(ranked, key=lambda item: item[0])[1]
+    artifact_id = str(artifact.get("artifact_id") or "")
+    if not artifact_id:
+        return {}
+    return {
+        "artifact_id": artifact_id,
+        "url": f"/api/artifacts/{artifact_id}",
+        "label": "特性图" if analysis_type == "characteristic" else "CFD 结果图",
+    }
+
+
 def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, Any]]:
     """Project persisted run/events/artifacts into refresh-safe UI cards."""
 
@@ -124,7 +194,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
         metadata = run.get("metadata")
         metadata = dict(metadata) if isinstance(metadata, Mapping) else {}
         kind = str(run.get("kind") or "")
-        analysis_type = str(metadata.get("analysis_type") or kind)
+        analysis_type = _analysis_type_for_run(kind, metadata)
         if analysis_type not in {"cfd", "structural", "characteristic"}:
             continue
         run_id = str(run["run_id"])
@@ -134,8 +204,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
             (
                 item
                 for item in reversed(artifacts)
-                if item.get("is_directory")
-                and item.get("kind") == analysis_type
+                if _is_presentation_artifact(item, analysis_type)
                 and item.get("status") in _VISIBLE_ARTIFACT_STATUSES
             ),
             None,
@@ -195,14 +264,17 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
             run_id=run_id,
             analysis_type=analysis_type,
         )
+        result_view = _result_view_projection(artifacts, analysis_type)
         projected.append(
             {
                 "run_id": run_id,
+                "component_id": str(metadata.get("component_id") or "compressor"),
                 "monitor_id": monitor_id,
                 "analysis_type": analysis_type,
                 "scheme_index": int(run.get("scheme_index") or 1),
                 "version": int(run.get("design_version") or 1),
                 "performance": performance,
+                "result_view": result_view,
                 "target_task": str(
                     presentation_detail.get("target_task")
                     or monitor_detail.get("target_task")

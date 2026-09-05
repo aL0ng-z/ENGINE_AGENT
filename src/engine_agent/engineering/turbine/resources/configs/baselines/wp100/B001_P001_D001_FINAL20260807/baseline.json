@@ -1,0 +1,36 @@
+{
+  "schema_version": "wp100_baseline_v1",
+  "package_id": "B001_P001_D001_FINAL20260807",
+  "baseline_id": "B001",
+  "parameterization_id": "P001",
+  "doe_id": "D001",
+  "source_description": "Frozen from the finalized wp100_baseline_new used by D001_final_geometry_20260807.",
+  "source_geomturbo": "geomturbo_template/WP100_Turb_Scale.geomTurbo",
+  "channel_geometry": "channel_geometry.json",
+  "shape_generation_modes": {
+    "cascade_0_section_0": "parametric_rebuild",
+    "cascade_0_section_1": "parametric_rebuild",
+    "cascade_0_section_2": "parametric_rebuild",
+    "cascade_1_section_0": "preserve_edited_residuals",
+    "cascade_1_section_1": "preserve_edited_residuals",
+    "cascade_1_section_2": "preserve_edited_residuals"
+  },
+  "design_input_2d_pattern": "turbine_blade_2D/cascade_{cascade_index}/section_{section_index}/DesignInput2D.json",
+  "design_input_3d_pattern": "turbine_3D/cascade_{cascade_index}/DesignInput3D.json",
+  "stacking_modes": {
+    "cascade_0": "leading_edge",
+    "cascade_1": "centroid"
+  },
+  "blade_expansion_factors": {
+    "cascade_0": {
+      "hub": 0.15,
+      "shroud": 0.15
+    },
+    "cascade_1": {
+      "hub": 0.15,
+      "shroud": 0.15
+    }
+  },
+  "blade_expansion_source": "D001_final_geometry_20260807 final case GeomTurbo files",
+  "stacking_source": "D001_final_geometry_20260807/cases/T100_D001_S000000/turbine_3D"
+}

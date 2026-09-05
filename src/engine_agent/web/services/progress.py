@@ -243,6 +243,7 @@ class ProgressBroker:
             "event_id",
             "generation_id",
             "run_id",
+            "component_id",
             "analysis_type",
             "thinking_type",
             "solve_status",
@@ -265,6 +266,9 @@ class ProgressBroker:
             "plot_path",
             "history_path",
             "label",
+            "image_path",
+            "result_image_path",
+            "image_artifact_id",
             "json_path",
             "viz_type",
             "artifact_id",
@@ -273,6 +277,9 @@ class ProgressBroker:
             "retryable",
             "error_code",
             "phase",
+            "display_target",
+            "source_run_id",
+            "workspace_update",
         )
         for field in passthrough_fields:
             if field in progress_data:

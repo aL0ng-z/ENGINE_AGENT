@@ -30,6 +30,9 @@ FORBIDDEN_FILES = {
     "engine_agent/agents/legacy_nodes.py",
     "engine_agent/agents/tools.py",
     "engine_agent/engineering/compressor/characteristic/hpc.py",
+    "engine_agent/engineering/compressor/models/diffusion_unet.py",
+    "engine_agent/engineering/compressor/models/prior_unet.py",
+    "engine_agent/engineering/compressor/models/vit.py",
 }
 FORBIDDEN_IMPORTS = (
     "Tools",
@@ -58,6 +61,12 @@ REQUIRED_PACKAGE_FILES = {
     "engine_agent/tooling/langchain.py",
     "engine_agent/tooling/mcp.py",
     "engine_agent/engineering/compressor/component.py",
+    "engine_agent/engineering/compressor/cfd/centrifugal.py",
+    "engine_agent/engineering/compressor/contracts/blade.py",
+    "engine_agent/engineering/compressor/contracts/model_input_parameter_ranges.csv",
+    "engine_agent/engineering/compressor/geometry/assembly.py",
+    "engine_agent/engineering/compressor/models/centrifugal_vit.py",
+    "engine_agent/engineering/compressor/models/flow_matching.py",
     "engine_agent/web/app.py",
     "engine_agent/web/static/vendor/PLOTLY-LICENSE.txt",
     "engine_agent/web/static/vendor/plotly-basic-2.27.0.min.js",

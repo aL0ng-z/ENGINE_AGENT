@@ -288,9 +288,9 @@ def test_frontend_cfd_delivery_contract_uses_turns_and_real_terminal_states():
     assert "simulationRunsById" in visualization
     assert "window.removeEventListener('resize', onWindowResize3D)" in visualization
     assert "requiredGalleryDom" in visualization
-    assert "查看 CFX 迭代进度" in visualization
-    assert "打开应力 Viewer" in visualization
-    assert "打开流场 Viewer" in visualization
+    assert "打开收敛曲线" in visualization
+    assert "打开结构后处理" in visualization
+    assert "打开 CFD 后处理" in visualization
     assert "function isSimulationSolveRunning" in visualization
     assert "resetWorkspace = true" in visualization
     assert "交互式3D视图正在生成中" not in visualization
@@ -311,7 +311,7 @@ def test_frontend_task_result_phases_only_advance_after_completed():
     assert "cancelled: '已取消'" in progress
     assert "failed: '失败'" in progress
     assert "if (isCompletedPhase && data.task_index < data.total_tasks)" in progress
-    assert "if (isCompletedPhase && data.task === 'design')" in progress
+    assert "&& data.task === 'design'" in progress
     assert "!isStartedPhase" not in progress
 
 

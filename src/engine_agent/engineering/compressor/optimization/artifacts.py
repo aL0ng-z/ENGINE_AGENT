@@ -80,9 +80,9 @@ def save_optimization_history(
                 "constraint_mode": constraint_mode,
             },
             "initial_performance": {
-                "flow": round(float(initial_performance.get("flow", 0)), 3),
-                "efficiency": round(float(initial_performance.get("efficiency", 0)), 4),
-                "pressure_ratio": round(float(initial_performance.get("pressure_ratio", 0)), 3),
+                "IsEff2": round(float(initial_performance.get("IsEff2", 0)), 6),
+                "MassOut": round(float(initial_performance.get("MassOut", 0)), 6),
+                "PressRatio": round(float(initial_performance.get("PressRatio", 0)), 6),
             },
             "objectives": [
                 {
@@ -127,19 +127,19 @@ def save_optimization_history(
                         {
                             "gen": item.get("generation", 0),
                             "reward": round(float(item.get("best_reward", 0)), 2),
-                            "flow": (
-                                round(float(performance.get("flow", 0)), 3)
-                                if performance.get("flow")
+                            "MassOut": (
+                                round(float(performance.get("MassOut", 0)), 6)
+                                if performance.get("MassOut") is not None
                                 else None
                             ),
-                            "efficiency": (
-                                round(float(performance.get("efficiency", 0)), 4)
-                                if performance.get("efficiency")
+                            "IsEff2": (
+                                round(float(performance.get("IsEff2", 0)), 6)
+                                if performance.get("IsEff2") is not None
                                 else None
                             ),
-                            "pressure_ratio": (
-                                round(float(performance.get("pressure_ratio", 0)), 3)
-                                if performance.get("pressure_ratio")
+                            "PressRatio": (
+                                round(float(performance.get("PressRatio", 0)), 6)
+                                if performance.get("PressRatio") is not None
                                 else None
                             ),
                         }
@@ -149,9 +149,9 @@ def save_optimization_history(
                         {
                             "gen": len(history),
                             "reward": round(float(item), 2),
-                            "flow": None,
-                            "efficiency": None,
-                            "pressure_ratio": None,
+                            "MassOut": None,
+                            "IsEff2": None,
+                            "PressRatio": None,
                         }
                     )
             parameters = result.get("params")
@@ -175,9 +175,9 @@ def save_optimization_history(
                     "constraint_details": result.get("constraint_details", []),
                     "history": history,
                     "final_performance": {
-                        "flow": round(float(performance.get("flow", 0)), 3),
-                        "efficiency": round(float(performance.get("efficiency", 0)), 4),
-                        "pressure_ratio": round(float(performance.get("pressure_ratio", 0)), 3),
+                        "IsEff2": round(float(performance.get("IsEff2", 0)), 6),
+                        "MassOut": round(float(performance.get("MassOut", 0)), 6),
+                        "PressRatio": round(float(performance.get("PressRatio", 0)), 6),
                     },
                     "final_design": [round(float(value), 4) for value in final_design],
                 }
@@ -260,7 +260,7 @@ def plot_optimization_history(
                     generations = list(range(len(history)))
                     rewards = history
                     final_performance = result.get("performance") or evaluator(
-                        result.get("params", np.zeros(21))
+                        result.get("params", np.zeros(22))
                     )
                 color, label, marker, linestyle = styles.get(
                     result["algorithm"].lower(),
@@ -279,9 +279,9 @@ def plot_optimization_history(
                 axes.axhline(rewards[-1], color=color, linestyle=":", linewidth=0.7, alpha=0.4)
                 performance_lines.append(
                     f"{result['algorithm'].upper()}:  "
-                    rf"$\dot{{m}}$ = {final_performance.get('flow', 0):.3f} kg/s,  "
-                    rf"$\eta$ = {final_performance.get('efficiency', 0):.4f},  "
-                    rf"$\pi$ = {final_performance.get('pressure_ratio', 0):.3f}"
+                    rf"$\dot{{m}}$ = {final_performance.get('MassOut', 0):.4f} kg/s,  "
+                    rf"$\eta$ = {final_performance.get('IsEff2', 0):.5f},  "
+                    rf"$\pi$ = {final_performance.get('PressRatio', 0):.4f}"
                 )
             axes.set_xlabel("Generation", fontsize=18)
             axes.set_ylabel("Best Reward", fontsize=18)

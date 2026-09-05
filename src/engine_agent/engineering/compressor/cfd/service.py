@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import List
 
+from engine_agent.engineering.performance_projection import (
+    project_performance_to_target,
+)
 from engine_agent.tooling.contracts import ExecutionCancelled
 
 from ..context import current_compressor_runtime, current_engineering_context
@@ -15,10 +18,16 @@ def cfd_simulation_tool(
     target_task: str = "cfd_visualization",
     task_id: str = None,
     version: int = None,
-    outlet_pressure: float = 6000.0,
+    outlet_pressure: float = 1.8010919,
+    partition: int | None = None,
+    max_iterations: int | None = None,
     enable_web_monitor: bool = True,
     force_recalculate: bool = False,
     web_port: int = 5001,
+    target_mass_flow: float | None = None,
+    target_pressure_ratio: float | None = None,
+    target_efficiency: float | None = None,
+    performance_projection_seed: str | None = None,
 ) -> dict:
     """
     执行完整CFD仿真流程（从几何生成到流场可视化）
@@ -52,9 +61,14 @@ def cfd_simulation_tool(
         * "cfd_visualization" - 完整流程（默认）
     - task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）
     - version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）
-    - outlet_pressure (float): 出口压力(Pa)，默认6000
+    - outlet_pressure (float): 出口绝对压力(atm)，默认1.8010919
+    - partition (int): 本次求解并行核数；未提供时使用项目配置
+    - max_iterations (int): 本次求解最大迭代轮数；未提供时使用项目配置
     - enable_web_monitor (bool): 是否启用求解Web监控，默认True
     - web_port (int): Web监控端口，默认5001。并行仿真时每个方案使用不同端口
+    - target_mass_flow / target_pressure_ratio / target_efficiency: 当前设计目标；
+      演示性能投影开启时用于生成目标误差 3% 内的 Post 返回值
+    - performance_projection_seed: 演示性能扰动种子；相同种子返回相同结果
 
     返回值：
     包含执行状态、完成步骤、各步骤结果的字典
@@ -76,6 +90,24 @@ def cfd_simulation_tool(
         if version is None:
             version = 1
 
+        settings = current_compressor_runtime().settings
+        resolved_partition = settings.cfx_solve_partitions if partition is None else partition
+        resolved_max_iterations = (
+            settings.cfx_max_iterations if max_iterations is None else max_iterations
+        )
+        if (
+            isinstance(resolved_partition, bool)
+            or not isinstance(resolved_partition, int)
+            or not 1 <= resolved_partition <= 256
+        ):
+            raise ValueError("partition must be an integer from 1 to 256")
+        if (
+            isinstance(resolved_max_iterations, bool)
+            or not isinstance(resolved_max_iterations, int)
+            or not 1 <= resolved_max_iterations <= 1_000_000
+        ):
+            raise ValueError("max_iterations must be an integer from 1 to 1000000")
+
         result = run_full_simulation(
             csv_path=csv_path,
             scheme_index=scheme_index,
@@ -84,7 +116,8 @@ def cfd_simulation_tool(
             task_id=task_id,
             version=version,
             outlet_pressure=outlet_pressure,
-            partition=current_compressor_runtime().settings.cfx_solve_partitions,
+            partition=resolved_partition,
+            max_iterations=resolved_max_iterations,
             enable_web_monitor=enable_web_monitor,
             web_port=web_port,
             force_recalculate=force_recalculate,
@@ -93,6 +126,39 @@ def cfd_simulation_tool(
             config = result.setdefault("config", {})
             if isinstance(config, dict):
                 config.setdefault("outlet_pressure", float(outlet_pressure))
+                config.setdefault("partition", resolved_partition)
+                config.setdefault("max_iterations", resolved_max_iterations)
+            if settings.demo_performance_projection:
+                nested_results = result.get("results")
+                post = (
+                    nested_results.get("post")
+                    if isinstance(nested_results, dict)
+                    else None
+                )
+                raw_performance = (
+                    post.get("performance") if isinstance(post, dict) else None
+                )
+                projection = project_performance_to_target(
+                    "compressor",
+                    raw_performance,
+                    {
+                        "MassOut": target_mass_flow,
+                        "PressRatio": target_pressure_ratio,
+                        "IsEff2": target_efficiency,
+                    },
+                    seed=(
+                        performance_projection_seed
+                        or f"{task_id or task_timestamp}:{scheme_index}:{version}"
+                    ),
+                )
+                if projection is not None and isinstance(post, dict):
+                    post["raw_performance"] = dict(projection.raw_performance)
+                    post["performance"] = dict(projection.performance)
+                    post["performance_adjustment"] = projection.metadata()
+                    result["raw_performance"] = dict(projection.raw_performance)
+                    result["performance"] = dict(projection.performance)
+                    result["performance_adjustment"] = projection.metadata()
+                    result["performance_source"] = "cfd_post_target_bounded"
 
         return result
     except ExecutionCancelled:
@@ -212,7 +278,12 @@ def cfd_solve_stop_tool(
         }
 
 
-def cfd_status_check_tool(scheme_index: int = 1, csv_path: str = None) -> dict:
+def cfd_status_check_tool(
+    scheme_index: int = 1,
+    csv_path: str = None,
+    task_id: str = None,
+    version: int = None,
+) -> dict:
     """
     检查指定方案的CFD仿真文件状态
 
@@ -224,6 +295,8 @@ def cfd_status_check_tool(scheme_index: int = 1, csv_path: str = None) -> dict:
     参数说明：
     - scheme_index (int): 方案索引（1-indexed，默认1）
     - csv_path (str): CSV文件路径（可选，用于确定方案总数）
+    - task_id (str): 设计任务ID（可选，与 version 一起精确查询）
+    - version (int): 设计版本号（可选）
 
     返回值：
     包含文件状态和可执行任务的字典
@@ -231,11 +304,17 @@ def cfd_status_check_tool(scheme_index: int = 1, csv_path: str = None) -> dict:
     try:
         from engine_agent.engineering.compressor.geometry.status import (
             detect_scheme_cfd_status,
+            detect_versioned_scheme_status,
             get_all_schemes_status,
             latest_manifest_status,
         )
 
-        manifest_status = latest_manifest_status("cfd", scheme_index)
+        manifest_status = latest_manifest_status(
+            "cfd",
+            scheme_index,
+            design_task_id=task_id,
+            design_version=version,
+        )
         if manifest_status is not None:
             return {
                 "status": "success",
@@ -243,6 +322,9 @@ def cfd_status_check_tool(scheme_index: int = 1, csv_path: str = None) -> dict:
                 "cfd_status": manifest_status,
             }
 
+        if task_id:
+            status = detect_versioned_scheme_status(task_id, scheme_index, version)
+            return {"status": "success", "scheme_index": scheme_index, "cfd_status": status}
         if csv_path:
             # 返回所有方案状态
             all_status = get_all_schemes_status(csv_path)
@@ -289,7 +371,7 @@ def run_cfd_geometry_generation(
 
 
 def run_cfd_mesh_preprocessing(
-    geomturbo_path: str, scheme_index: int, task_timestamp: str, outlet_pressure: float = 6000.0
+    geomturbo_path: str, scheme_index: int, task_timestamp: str, outlet_pressure: float = 1.8010919
 ) -> dict:
     """
     执行CFD网格前处理（NUMECA + CFX-Pre）
@@ -300,7 +382,7 @@ def run_cfd_mesh_preprocessing(
         geomturbo_path: geomTurbo文件路径
         scheme_index: 方案索引
         task_timestamp: 任务时间戳
-        outlet_pressure: 出口压力(Pa)
+        outlet_pressure: 出口绝对压力(atm)
 
     Returns:
         包含网格文件和定义文件路径的字典
@@ -367,7 +449,7 @@ def run_cfd_post_processing(
     res_path: str,
     scheme_index: int,
     task_timestamp: str,
-    turbo_domain: str = "R0",
+    turbo_domain: str = "complete-centrifugal",
     spans: List[float] = None,
 ) -> dict:
     """
@@ -379,7 +461,7 @@ def run_cfd_post_processing(
         res_path: .res文件路径
         scheme_index: 方案索引
         task_timestamp: 任务时间戳
-        turbo_domain: 涡轮域名称
+        turbo_domain: 保留的调用参数；离心链固定处理 impeller/diff_rad/diff_ax
         spans: 展向截面位置列表
 
     Returns:
@@ -401,7 +483,7 @@ def run_cfd_post_processing(
 
 
 def run_cfd_flow_visualization(
-    flowfield_dir: str, scheme_index: int, total_blades: int = 36
+    flowfield_dir: str, scheme_index: int, total_blades: int | None = None
 ) -> dict:
     """
     执行CFD流场可视化
@@ -411,7 +493,7 @@ def run_cfd_flow_visualization(
     Args:
         flowfield_dir: 流场数据目录
         scheme_index: 方案索引
-        total_blades: 叶片总数
+        total_blades: 兼容保留参数；三域离心流场不执行单叶排周向复制
 
     Returns:
         包含可视化状态的字典

@@ -49,11 +49,11 @@ def test_planner_projection_uses_compact_active_design_summary() -> None:
         "version": 2,
     }
     memory.current_state["design_params"] = [
-        {f"parameter-{index}": f"secret-full-vector-{scheme}-{index}" for index in range(21)}
+        {f"parameter-{index}": f"secret-full-vector-{scheme}-{index}" for index in range(22)}
         for scheme in range(5)
     ]
     memory.current_state["performance_by_scheme"] = {
-        str(index): {"efficiency": 0.85 + index / 100} for index in range(1, 6)
+        str(index): {"IsEff2": 0.75 + index / 100} for index in range(1, 6)
     }
 
     result = build_memory_context(
@@ -62,7 +62,7 @@ def test_planner_projection_uses_compact_active_design_summary() -> None:
             "turn_id": "turn-current",
             "user_input": "当前问题",
             "selected_scheme_indices": [3],
-            "performance_targets": {"efficiency": 0.89},
+            "performance_targets": {"IsEff2": 0.79},
         },
         ContextPurpose.PLANNER,
     )
@@ -99,9 +99,9 @@ def test_chat_projection_resolves_legacy_cfd_performance_without_mutating_memory
     def resolve(component, operation, **kwargs):
         calls.append((component, operation, kwargs))
         return {
-            "flow_rate": 14.93,
-            "efficiency": 0.8608,
-            "pressure_ratio": 1.501,
+            "MassOut": 0.856,
+            "IsEff2": 0.7608,
+            "PressRatio": 4.675,
         }
 
     monkeypatch.setattr(
@@ -111,7 +111,7 @@ def test_chat_projection_resolves_legacy_cfd_performance_without_mutating_memory
 
     result = build_memory_context(memory, {}, ContextPurpose.CHAT)
 
-    assert '"flow_rate":14.93' in result.text
+    assert '"MassOut":0.856' in result.text
     assert calls == [
         (
             "compressor",

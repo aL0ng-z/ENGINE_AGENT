@@ -6,8 +6,10 @@
       "null",
       "string"
     ],
+    "component_id": "string",
     "current_scheme": "integer",
     "decision": "string",
+    "display_target": "string",
     "error_code": "string",
     "event_id": "string",
     "generation_id": "string",
@@ -31,6 +33,10 @@
     "scheme_index": "integer",
     "selected": "boolean",
     "solve_status": "string",
+    "source_run_id": [
+      "null",
+      "string"
+    ],
     "source_version": [
       "integer",
       "string"
@@ -56,7 +62,8 @@
     "web_monitor_url": [
       "string",
       "null"
-    ]
+    ],
+    "workspace_update": "object"
   },
   "contract": "engine-agent-0.2-web-sse-events",
   "event_schemas": [
@@ -499,12 +506,15 @@
       "optional_fields": {},
       "required_fields": {
         "collaboration_log": "array",
+        "component_id": "string",
+        "full_access_mode": "boolean",
         "intent": "string",
         "message": "string",
         "pending_agent": [
           "null",
           "string"
         ],
+        "planning_mode": "string",
         "requires_user_input": "boolean",
         "timestamp": "string",
         "turn_id": "string",
@@ -526,6 +536,8 @@
         ],
         "agent_messages": "array",
         "collaboration_log": "array",
+        "component_id": "string",
+        "component_state": "null",
         "design_params": [
           "null",
           "object"
@@ -536,9 +548,11 @@
           "null",
           "object"
         ],
+        "full_access_mode": "boolean",
         "intent": "string",
         "message": "string",
         "performance_by_scheme": "object",
+        "planning_mode": "string",
         "requires_user_input": "boolean",
         "selected_scheme_indices": "array",
         "timestamp": "string",
@@ -586,6 +600,8 @@
         ],
         "agent_messages": "array",
         "collaboration_log": "array",
+        "component_id": "string",
+        "component_state": "null",
         "design_params": [
           "null",
           "object"
@@ -596,9 +612,11 @@
           "null",
           "object"
         ],
+        "full_access_mode": "boolean",
         "intent": "string",
         "message": "string",
         "performance_by_scheme": "object",
+        "planning_mode": "string",
         "requires_user_input": "boolean",
         "selected_scheme_indices": "array",
         "timestamp": "string",
@@ -690,7 +708,8 @@
         "stage",
         "task",
         "task_index",
-        "total_tasks"
+        "total_tasks",
+        "workspace_update"
       ],
       "schema": "task_result",
       "stage": "task_result"
@@ -701,6 +720,7 @@
       "fields": [
         "action",
         "active_agent",
+        "component_id",
         "current_task_index",
         "from_agent",
         "stage",
@@ -713,7 +733,7 @@
     },
     {
       "allows_dynamic_fields": false,
-      "callable": "engine_agent.engineering.compressor.design.service._report_progress",
+      "callable": "engine_agent.engineering.compressor.design.service._report",
       "dynamic_fields": [],
       "event_type": "progress",
       "fields": [
@@ -729,16 +749,15 @@
       "stages": [
         "design_complete",
         "evaluation",
-        "finalizing",
         "loading_models",
-        "sampling",
-        "start"
+        "sampling"
       ]
     },
     {
       "allows_dynamic_fields": true,
       "callable": "engine_agent.engineering.compressor.optimization.service._report",
       "dynamic_fields": [
+        "algorithm",
         "current_scheme",
         "scheme_index",
         "total_schemes"
@@ -768,15 +787,22 @@
     },
     {
       "allows_dynamic_fields": true,
-      "callable": "engine_agent.engineering.compressor.visualization.service._report_visualization_progress",
+      "callable": "engine_agent.engineering.compressor.visualization.service._report",
       "dynamic_fields": [
+        "analysis_type",
+        "component_id",
         "current_scheme",
+        "display_target",
         "generation_id",
         "image_path",
         "json_path",
         "label",
+        "run_id",
         "scheme_index",
+        "source_run_id",
+        "target_task",
         "total_schemes",
+        "type",
         "version",
         "viz_type"
       ],
@@ -789,9 +815,12 @@
       "invocation_files": [
         "agents/compressor/visualization.py",
         "engineering/compressor/cfd/step_post.py",
+        "engineering/compressor/component.py",
         "engineering/compressor/geometry/plot.py",
         "engineering/compressor/structural/step.py",
-        "engineering/compressor/visualization/service.py"
+        "engineering/compressor/visualization/service.py",
+        "engineering/performance/component.py",
+        "engineering/turbine/component.py"
       ],
       "schema": "progress",
       "stage_parameter": "stage",
@@ -805,13 +834,21 @@
       "allows_dynamic_fields": true,
       "callable": "engine_agent.engineering.compressor.cfd.step_support._report_progress",
       "dynamic_fields": [
+        "actual_points",
         "analysis_type",
         "artifact_id",
+        "component_id",
+        "image_path",
+        "json_path",
         "monitor_id",
+        "performance",
         "run_id",
         "scheme_index",
         "solve_status",
+        "source_run_id",
+        "speed_fraction",
         "target_task",
+        "type",
         "version",
         "visualization_url",
         "web_monitor_port",
@@ -830,8 +867,11 @@
         "engineering/compressor/cfd/step_mesh.py",
         "engineering/compressor/cfd/step_post.py",
         "engineering/compressor/cfd/step_solve.py",
+        "engineering/compressor/component.py",
         "engineering/compressor/structural/stage.py",
-        "engineering/compressor/structural/step.py"
+        "engineering/compressor/structural/step.py",
+        "engineering/turbine/component.py",
+        "engineering/combustion/component.py"
       ],
       "schema": "progress",
       "stage_parameter": "stage",

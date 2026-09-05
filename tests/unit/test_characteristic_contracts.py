@@ -39,7 +39,7 @@ def test_line_defaults_to_one_design_speed_and_builds_immutable_plan():
 
     assert parameters.mode == "line"
     assert parameters.speed_fractions == (1.0,)
-    assert parameters.initial_back_pressure == 6000
+    assert parameters.initial_back_pressure == 182496
     assert plan.to_dict()["planned_speeds"] == [1.0]
     assert plan.to_dict()["max_case_budget"] > 0
     assert plan.to_dict()["max_point_budget"] == plan.to_dict()["max_case_budget"]
@@ -551,9 +551,9 @@ def test_seed_recovery_moves_lower_one_point_at_a_time():
             return {"error": "not converged"}
         return {
             "BackPressure": pressure,
-            "MassFlow": 2.0,
-            "PressureRatio": 1.5,
-            "Efficiency": 0.8,
+            "MassOut": 2.0,
+            "PressRatio": 1.5,
+            "IsEff2": 0.8,
         }
 
     outcome = find_converged_seed(
@@ -580,14 +580,14 @@ def test_stall_search_compares_first_high_pressure_point_with_seed_ratio():
         calls.append(pressure)
         return {
             "BackPressure": pressure,
-            "MassFlow": 1.8,
-            "PressureRatio": 1.2,
-            "Efficiency": 0.7,
+            "MassOut": 1.8,
+            "PressRatio": 1.2,
+            "IsEff2": 0.7,
         }
 
     outcome = search_stall_curve(
         initial_pressure=6000,
-        initial_result={"PressureRatio": 1.5},
+        initial_result={"PressRatio": 1.5},
         pressure_step=1000,
         max_iterations=2,
         binary_search_tolerance=1000,
@@ -612,14 +612,14 @@ def test_stall_bisection_uses_seed_ratio_when_first_coarse_point_drops():
         calls.append(pressure)
         return {
             "BackPressure": pressure,
-            "MassFlow": 1.8,
-            "PressureRatio": 1.2,
-            "Efficiency": 0.7,
+            "MassOut": 1.8,
+            "PressRatio": 1.2,
+            "IsEff2": 0.7,
         }
 
     outcome = search_stall_curve(
         initial_pressure=6000,
-        initial_result={"PressureRatio": 1.5},
+        initial_result={"PressRatio": 1.5},
         pressure_step=1000,
         max_iterations=5,
         binary_search_tolerance=100,
@@ -650,7 +650,7 @@ def test_stall_solve_failure_bracket_converges_with_terminal_reason():
 
     outcome = search_stall_curve(
         initial_pressure=6000,
-        initial_result={"PressureRatio": 1.5},
+        initial_result={"PressRatio": 1.5},
         pressure_step=1000,
         max_iterations=3,
         binary_search_tolerance=250,
@@ -675,7 +675,7 @@ def test_stall_bisection_reports_incomplete_when_attempt_budget_is_exhausted():
 
     outcome = search_stall_curve(
         initial_pressure=6000,
-        initial_result={"PressureRatio": 1.5},
+        initial_result={"PressRatio": 1.5},
         pressure_step=1000,
         max_iterations=2,
         binary_search_tolerance=100,
@@ -696,7 +696,7 @@ def test_search_error_with_stopped_flag_preserves_cancellation_reason():
 
     stall = search_stall_curve(
         initial_pressure=6000,
-        initial_result={"PressureRatio": 1.5},
+        initial_result={"PressRatio": 1.5},
         pressure_step=1000,
         max_iterations=3,
         binary_search_tolerance=100,
@@ -708,9 +708,9 @@ def test_search_error_with_stopped_flag_preserves_cancellation_reason():
     choke = search_choke_curve(
         initial_pressure=6000,
         initial_result={
-            "MassFlow": 2.0,
-            "PressureRatio": 1.5,
-            "Efficiency": 0.8,
+            "MassOut": 2.0,
+            "PressRatio": 1.5,
+            "IsEff2": 0.8,
         },
         pressure_step=1000,
         max_iterations=3,

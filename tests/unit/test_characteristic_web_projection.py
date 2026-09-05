@@ -12,7 +12,12 @@ from engine_agent.agents.session import ConversationMemory
 from engine_agent.engineering.compressor.run_lifecycle import (
     _logical_result_directories,
 )
-from engine_agent.web.blueprints.sessions import _artifact_gallery
+from engine_agent.web.blueprints.sessions import (
+    _artifact_gallery,
+    _chat_image_artifacts,
+    _merge_chat_images,
+    _state_chat_image_artifacts,
+)
 from engine_agent.web.services.progress import ProgressBroker
 
 
@@ -36,13 +41,13 @@ def test_characteristic_generate_plots_default_survives_clear_and_old_session_me
     assert restored_old.get_simulation_config("characteristic") == {
         "mode": "line",
         "speed_fractions": [1.0],
-        "design_speed_rpm": 22080.0,
+        "design_speed_rpm": 61000.0,
         "initial_back_pressure": None,
         "pressure_step": 750,
-        "min_choke_pressure": -10000,
-        "max_stall_pressure": 20000,
+        "min_choke_pressure": 100000,
+        "max_stall_pressure": 250000,
         "max_iterations": 50,
-        "binary_search_tolerance": 100,
+        "binary_search_tolerance": 500,
         "generate_plots": True,
     }
 
@@ -244,8 +249,8 @@ def test_restored_gallery_keeps_one_representative_per_characteristic_run():
         _image_record(
             "a_1000000000000001",
             run_id="r_char_1",
-            name="characteristic_line_1.png",
-            relative_path="runs/r_char_1/result/characteristic_line_1.png",
+            name="wp100_compressor_speed_100.png",
+            relative_path="runs/r_char_1/result/wp100_compressor_speed_100.png",
         ),
         _image_record(
             "a_1000000000000002",
@@ -290,6 +295,401 @@ def test_restored_gallery_keeps_one_representative_per_characteristic_run():
         "characteristic",
         "characteristic",
     ]
+    assert [item["label"] for item in gallery[1:]] == [
+        "100% 转速特性图",
+        "100% 转速特性图",
+    ]
+    assert all("wp100" not in item["label"].casefold() for item in gallery)
+
+
+def test_restored_gallery_pairs_turbine_preview_with_scene_json():
+    records = [
+        _image_record(
+            "a_3000000000000001",
+            run_id="r_turbine",
+            name="turbine_geometry.png",
+            relative_path="runs/r_turbine/result/turbine_geometry.png",
+            kind="visualization",
+        ),
+        _image_record(
+            "a_3000000000000003",
+            run_id="r_turbine",
+            name="turbine_performance.png",
+            relative_path="runs/r_turbine/result/turbine_performance.png",
+            kind="turbine_simulation_file",
+        ),
+        {
+            "artifact_id": "a_3000000000000002",
+            "run_id": "r_turbine",
+            "status": "ready",
+            "is_directory": False,
+            "media_type": "application/json",
+            "name": "turbine_geometry.json",
+            "relative_path": "runs/r_turbine/result/turbine_geometry.json",
+            "kind": "visualization",
+        },
+    ]
+
+    class Repository:
+        @staticmethod
+        def list_artifacts(*, session_id: str):
+            assert session_id == "session-turbine"
+            return records
+
+    services = SimpleNamespace(
+        container=SimpleNamespace(session_repository=Repository()),
+        artifacts=SimpleNamespace(resolve_artifact=lambda artifact_id: (Path(artifact_id), {})),
+    )
+
+    gallery = _artifact_gallery(services, "session-turbine")
+
+    assert gallery == [
+        {
+            "artifact_id": "a_3000000000000001",
+            "path": "/api/artifacts/a_3000000000000001",
+            "label": "turbine_geometry.png",
+            "type": "visualization",
+            "json_artifact_id": "a_3000000000000002",
+            "jsonPath": "/api/artifacts/a_3000000000000002",
+        }
+    ]
+
+
+def test_restored_gallery_hides_all_b2b_contour_images():
+    records = [
+        _image_record(
+            "a_3100000000000001",
+            run_id="r_turbine_b2b",
+            name="turbine_mach_50span_raw.png",
+            relative_path="runs/r_turbine_b2b/result/turbine_mach_50span_raw.png",
+            kind="turbine_b2b_postprocess_file",
+        ),
+        _image_record(
+            "a_3100000000000002",
+            run_id="r_turbine_b2b",
+            name="turbine_mach_50span.png",
+            relative_path="runs/r_turbine_b2b/result/turbine_mach_50span.png",
+            kind="b2b_contour",
+        ),
+    ]
+
+    class Repository:
+        @staticmethod
+        def list_artifacts(*, session_id: str):
+            assert session_id == "session-turbine-b2b"
+            return records
+
+    services = SimpleNamespace(
+        container=SimpleNamespace(session_repository=Repository()),
+        artifacts=SimpleNamespace(resolve_artifact=lambda artifact_id: (Path(artifact_id), {})),
+    )
+
+    gallery = _artifact_gallery(services, "session-turbine-b2b")
+
+    assert gallery == []
+    chat_images = _chat_image_artifacts(services, "session-turbine-b2b")
+    assert [item["artifact_id"] for item in chat_images] == [
+        "a_3100000000000001",
+        "a_3100000000000002",
+    ]
+
+
+def test_combustion_selected_field_image_restores_as_chat_only_and_deduplicates():
+    services = SimpleNamespace(
+        artifacts=SimpleNamespace(
+            resolve_artifact=lambda artifact_id: (Path(artifact_id), {})
+        )
+    )
+    state_images = _state_chat_image_artifacts(
+        services,
+        {
+            "chat_image_history": [
+                {
+                    "artifact_id": "a_3200000000000001",
+                    "label": "燃烧室出口表面流场",
+                }
+            ]
+        },
+    )
+    merged = _merge_chat_images(
+        [
+            {
+                "artifact_id": "a_3200000000000001",
+                "path": "/api/artifacts/a_3200000000000001",
+                "label": "已有图片",
+            }
+        ],
+        state_images,
+    )
+
+    assert state_images == [
+        {
+            "artifact_id": "a_3200000000000001",
+            "path": "/api/artifacts/a_3200000000000001",
+            "label": "燃烧室出口表面流场",
+            "turn_id": None,
+        }
+    ]
+    assert len(merged) == 1
+
+
+def test_overall_workspace_hides_standalone_engine_image_but_keeps_assembly():
+    records = [
+        _image_record(
+            "a_3300000000000001",
+            run_id="r_overall_image",
+            name="engine_cutaway.png",
+            relative_path="runs/r_overall_image/result/engine_cutaway.png",
+            kind="overall_engine_image",
+        ),
+        _image_record(
+            "a_3300000000000002",
+            run_id="r_overall_assembly",
+            name="whole_engine_assembly.png",
+            relative_path="runs/r_overall_assembly/result/whole_engine_assembly.png",
+            kind="overall_engine_geometry_preview",
+        ),
+    ]
+
+    class Repository:
+        @staticmethod
+        def list_artifacts(*, session_id: str):
+            assert session_id == "session-overall-gallery"
+            return records
+
+        @staticmethod
+        def list_runs(*, session_id: str):
+            assert session_id == "session-overall-gallery"
+            return [
+                {
+                    "run_id": "r_overall_image",
+                    "kind": "performance_design",
+                    "metadata": {"component_id": "performance"},
+                },
+                {
+                    "run_id": "r_overall_assembly",
+                    "kind": "performance_visualization",
+                    "metadata": {"component_id": "performance"},
+                },
+            ]
+
+    services = SimpleNamespace(
+        container=SimpleNamespace(session_repository=Repository()),
+        artifacts=SimpleNamespace(resolve_artifact=lambda artifact_id: (Path(artifact_id), {})),
+    )
+
+    gallery = _artifact_gallery(services, "session-overall-gallery", "performance")
+
+    assert [item["artifact_id"] for item in gallery] == ["a_3300000000000002"]
+
+
+def test_restored_gallery_keeps_optimization_curve_and_hides_solver_diagnostics():
+    records = [
+        _image_record(
+            "a_3200000000000001",
+            run_id="r_simulation",
+            name="flow_contour.png",
+            relative_path="runs/r_simulation/result/postprocess/flow_contour.png",
+            kind="simulation_file",
+        ),
+        _image_record(
+            "a_3200000000000002",
+            run_id="r_simulation",
+            name="convergence.png",
+            relative_path="runs/r_simulation/result/cfd/solve/design_point/convergence.png",
+            kind="simulation_file",
+        ),
+        _image_record(
+            "a_3200000000000003",
+            run_id="r_simulation",
+            name="optimization_convergence.png",
+            relative_path="runs/r_simulation/result/optimization/optimization_convergence.png",
+            kind="optimization_file",
+        ),
+        _image_record(
+            "a_3200000000000004",
+            run_id="r_simulation",
+            name="residuals.png",
+            relative_path="runs/r_simulation/result/postprocess/residuals.png",
+            kind="combustion_simulation_file",
+        ),
+        _image_record(
+            "a_3200000000000005",
+            run_id="r_simulation",
+            name="scheme1_performance_history.png",
+            relative_path="runs/r_simulation/logs/cfd/convergence/case/scheme1_performance_history.png",
+            kind="cfd_log_file",
+        ),
+    ]
+
+    class Repository:
+        @staticmethod
+        def list_artifacts(*, session_id: str):
+            assert session_id == "session-diagnostics"
+            return records
+
+    services = SimpleNamespace(
+        container=SimpleNamespace(session_repository=Repository()),
+        artifacts=SimpleNamespace(resolve_artifact=lambda artifact_id: (Path(artifact_id), {})),
+    )
+
+    gallery = _artifact_gallery(services, "session-diagnostics")
+
+    assert [item["artifact_id"] for item in gallery] == [
+        "a_3200000000000001",
+        "a_3200000000000003",
+    ]
+    assert gallery[1]["type"] == "optimization"
+
+
+def test_combustion_restore_keeps_only_latest_geometry_batch_and_scheme_labels():
+    records = [
+        _image_record(
+            "a_4000000000000001",
+            run_id="r_combustion_design",
+            name="combustor_geometry.png",
+            relative_path="runs/r_combustion_design/result/combustor_geometry.png",
+            kind="combustion_geometry_preview",
+        ),
+        _image_record(
+            "a_4000000000000002",
+            run_id="r_combustion_old",
+            name="combustor_geometry.png",
+            relative_path="runs/r_combustion_old/result/combustor_geometry.png",
+            kind="combustion_geometry_preview",
+        ),
+        _image_record(
+            "a_4000000000000003",
+            run_id="r_combustion_latest_1",
+            name="combustor_geometry.png",
+            relative_path="runs/r_combustion_latest_1/result/combustor_geometry.png",
+            kind="combustion_geometry_preview",
+        ),
+        _image_record(
+            "a_4000000000000004",
+            run_id="r_combustion_latest_2",
+            name="combustor_geometry.png",
+            relative_path="runs/r_combustion_latest_2/result/combustor_geometry.png",
+            kind="combustion_geometry_preview",
+        ),
+    ]
+    runs = [
+        {
+            "run_id": "r_combustion_latest_2",
+            "kind": "combustion_visualization",
+            "turn_id": "turn_latest",
+            "scheme_index": 2,
+            "status": "succeeded",
+            "created_at": "2026-08-30T13:01:00+00:00",
+            "metadata": {"component_id": "combustion"},
+        },
+        {
+            "run_id": "r_combustion_latest_1",
+            "kind": "combustion_visualization",
+            "turn_id": "turn_latest",
+            "scheme_index": 1,
+            "status": "succeeded",
+            "created_at": "2026-08-30T13:00:00+00:00",
+            "metadata": {"component_id": "combustion"},
+        },
+        {
+            "run_id": "r_combustion_old",
+            "kind": "combustion_visualization",
+            "turn_id": "turn_old",
+            "scheme_index": 1,
+            "status": "succeeded",
+            "created_at": "2026-08-30T12:00:00+00:00",
+            "metadata": {"component_id": "combustion"},
+        },
+        {
+            "run_id": "r_combustion_design",
+            "kind": "combustion_design",
+            "turn_id": "turn_design",
+            "scheme_index": 1,
+            "status": "succeeded",
+            "created_at": "2026-08-30T11:00:00+00:00",
+            "metadata": {"component_id": "combustion"},
+        },
+    ]
+
+    class Repository:
+        @staticmethod
+        def list_artifacts(*, session_id: str):
+            assert session_id == "session-combustion"
+            return records
+
+        @staticmethod
+        def list_runs(*, session_id: str):
+            assert session_id == "session-combustion"
+            return runs
+
+    services = SimpleNamespace(
+        container=SimpleNamespace(session_repository=Repository()),
+        artifacts=SimpleNamespace(resolve_artifact=lambda artifact_id: (Path(artifact_id), {})),
+    )
+
+    gallery = _artifact_gallery(services, "session-combustion", "combustion")
+
+    assert [item["artifact_id"] for item in gallery] == [
+        "a_4000000000000003",
+        "a_4000000000000004",
+    ]
+    assert [item["label"] for item in gallery] == ["方案1", "方案2"]
+    assert all(item["type"] == "visualization" for item in gallery)
+
+
+def test_combustion_cfd_contours_restore_under_simulation_not_geometry():
+    records = [
+        _image_record(
+            "a_4100000000000001",
+            run_id="r_combustion_simulation",
+            name="mid_total_temperature.png",
+            relative_path="runs/r_combustion_simulation/postprocess/mid_total_temperature.png",
+            kind="combustion_simulation_file",
+        ),
+        _image_record(
+            "a_4100000000000002",
+            run_id="r_combustion_simulation",
+            name="surface_fields.png",
+            relative_path="runs/r_combustion_simulation/postprocess/surface_fields.png",
+            kind="combustion_simulation_file",
+        ),
+    ]
+    runs = [
+        {
+            "run_id": "r_combustion_simulation",
+            "kind": "combustion_simulation",
+            "turn_id": "turn_cfd",
+            "scheme_index": 1,
+            "status": "succeeded",
+            "created_at": "2026-09-01T10:00:00+00:00",
+            "metadata": {"component_id": "combustion"},
+        }
+    ]
+
+    class Repository:
+        @staticmethod
+        def list_artifacts(*, session_id: str):
+            assert session_id == "session-combustion-cfd"
+            return records
+
+        @staticmethod
+        def list_runs(*, session_id: str):
+            assert session_id == "session-combustion-cfd"
+            return runs
+
+    services = SimpleNamespace(
+        container=SimpleNamespace(session_repository=Repository()),
+        artifacts=SimpleNamespace(resolve_artifact=lambda artifact_id: (Path(artifact_id), {})),
+    )
+
+    gallery = _artifact_gallery(services, "session-combustion-cfd", "combustion")
+
+    assert [item["artifact_id"] for item in gallery] == [
+        "a_4100000000000001",
+        "a_4100000000000002",
+    ]
+    assert all(item["type"] == "simulation" for item in gallery)
 
 
 def test_frontend_uses_characteristic_scheme_type_for_gallery():

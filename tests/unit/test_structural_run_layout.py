@@ -36,8 +36,16 @@ class _StructuralRunner:
         self.calls.append(spec)
         name = Path(spec.argv[0]).name
         failed = name == self.fail_name
+        work = Path(spec.cwd)
+        if name == "Blade_DTrans.exe" and not failed:
+            for product in ("data.dat", "PSdata.dat", "para.dat"):
+                (work / product).write_text(product, encoding="utf-8")
+        if name == "Blade_mesh.exe" and not failed:
+            for product in ("FEM_3D20.dat", "Bnode.dat", "Belem.dat", "bdsurface.dat"):
+                (work / product).write_text(product, encoding="utf-8")
         if name == "Solve_3D20.exe" and self.create_results and not failed:
-            (Path(spec.cwd) / "blade.plt").write_bytes(b"non-empty structural plot")
+            (work / "tecplot.plt").write_bytes(b"non-empty structural plot")
+            (work / "node8_xy_uxy_sxy.rst").write_bytes(b"non-empty structural result")
             (Path(spec.cwd) / "应力计算结果.dat").write_text(
                 "7 10.0 1.0\n",
                 encoding="utf-8",
@@ -51,6 +59,32 @@ class _StructuralRunner:
         )
 
 
+def _structural_geomturbo_bytes() -> bytes:
+    def surface(name: str, offset: float) -> str:
+        return f"""{name}
+SECTIONAL
+2
+# section 1
+XYZ
+2
+0 {offset} 0
+1 {offset} 0
+# section 2
+XYZ
+2
+0 {offset} 1
+1 {offset} 1
+"""
+
+    text = "NI_BEGIN nirow\nNAME impeller\n"
+    text += surface("suction", 0.0)
+    text += surface("pressure", 0.1)
+    text += surface("suction", 0.2)
+    text += surface("pressure", 0.3)
+    text += "NI_END nibladegeometry\n"
+    return text.encode("utf-8")
+
+
 def _container(tmp_path, runner: _StructuralRunner):
     container = create_application_container(
         Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
@@ -61,9 +95,9 @@ def _container(tmp_path, runner: _StructuralRunner):
     assets.mkdir(parents=True)
     for name in ("Blade_DTrans.exe", "Blade_mesh.exe", "Solve_3D20.exe"):
         (assets / name).write_bytes(b"fake executable")
-    (assets / "strBC.dat").write_text("speed=1000\n", encoding="utf-8")
+    (assets / "strBC.dat").write_text("1 0\n33 1000\n99 0\n", encoding="utf-8")
     (assets / "strmat.dat").write_text(
-        "1 2 3 2e11 0.3\n1 2 7800\n",
+        "1 2 3 2e11 0.3\n1 2 4 2e11 0.3\n1 4 7800\n",
         encoding="utf-8",
     )
     geometry = (
@@ -74,7 +108,7 @@ def _container(tmp_path, runner: _StructuralRunner):
         / "scheme1_v2_scaled.geomTurbo"
     )
     geometry.parent.mkdir(parents=True)
-    geometry.write_bytes(b"immutable geometry")
+    geometry.write_bytes(_structural_geomturbo_bytes())
     return container, geometry
 
 
@@ -132,6 +166,20 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
     container, result, run = _invoke(tmp_path, _StructuralRunner())
 
     assert result.status is TaskStatus.SUCCESS
+    assert result.data["stress"] == {
+        "components": {"Seq": {"maximum": 10.0, "minimum": 1.0}},
+        "max_equivalent": 10.0,
+        "min_equivalent": 1.0,
+        "unit": "solver_raw",
+        "verdict": "not_evaluated",
+    }
+    assert result.data["conditions"] == {
+        "rotation_speed_rpm": 22080.0,
+        "rotation_speed_rad_s": 22080 * 2 * 3.141592653589793 / 60,
+        "density_kg_m3": 7850,
+        "youngs_modulus_pa": 2.1e11,
+        "poisson_ratio": 0.3,
+    }
     run_root = container.runtime_paths.run_dir(run["run_id"])
     scratch = run_root / "work" / "scratch" / "structural" / "scheme1_v2"
     assert {
@@ -141,7 +189,15 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
         "scheme1_scaled.geomTurbo",
         "strBC.dat",
         "strmat.dat",
-        "blade.plt",
+        "tecplot.plt",
+        "node8_xy_uxy_sxy.rst",
+        "data.dat",
+        "PSdata.dat",
+        "para.dat",
+        "FEM_3D20.dat",
+        "Bnode.dat",
+        "Belem.dat",
+        "bdsurface.dat",
         "应力计算结果.dat",
     }.issubset({path.name for path in scratch.iterdir()})
 
@@ -155,7 +211,7 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
         / "scheme1_v2"
     )
     assert {path.name for path in published.iterdir()} == {
-        "blade.plt",
+        "tecplot.plt",
         "应力计算结果.dat",
         "structural-result.json",
     }
@@ -173,9 +229,10 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
         "design_version": 2,
     }
     assert input_manifest["geometry"]["name"] == "scheme1_v2_scaled.geomTurbo"
-    assert input_manifest["geometry"]["size_bytes"] == len(b"immutable geometry")
+    geometry_bytes = _structural_geomturbo_bytes()
+    assert input_manifest["geometry"]["size_bytes"] == len(geometry_bytes)
     assert input_manifest["geometry"]["sha256"] == hashlib.sha256(
-        b"immutable geometry"
+        geometry_bytes
     ).hexdigest()
     assert input_manifest["conditions"] == {
         "rotation_speed_rpm": 22080.0,
@@ -191,8 +248,8 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
     output_by_name = {
         item["name"]: item for item in structural_result["outputs"]
     }
-    assert output_by_name["blade.plt"] == {
-        "name": "blade.plt",
+    assert output_by_name["tecplot.plt"] == {
+        "name": "tecplot.plt",
         "size_bytes": len(b"non-empty structural plot"),
         "sha256": hashlib.sha256(b"non-empty structural plot").hexdigest(),
     }
@@ -223,7 +280,8 @@ def test_structural_solver_without_plt_fails_and_keeps_diagnostics(tmp_path):
     )
 
     assert result.status is TaskStatus.ERROR
-    assert "未生成有效的 .plt" in result.message
+    assert "Solve_3D20" in result.message
+    assert "tecplot.plt" in result.message
     assert result.data["output_dir"] == ""
     run_root = container.runtime_paths.run_dir(run["run_id"])
     assert run["status"] == "failed"

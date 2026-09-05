@@ -14,6 +14,7 @@ from ..pending_actions import (
     normalize_pending_action,
 )
 from .planning import (
+    _compressor_workspace_update,
     _extract_version_info,
     _handle_next_task,
     clear_followup_state,
@@ -40,6 +41,11 @@ from ..tool_execution import (
 )
 from engine_agent.platform.paths import validate_run_id
 from engine_agent.platform.settings import Settings
+from engine_agent.engineering.turbomachinery_postprocess import (
+    UnsupportedB2BVariableError,
+    is_b2b_postprocess_request,
+    parse_b2b_request,
+)
 from .cfd_acceptance import (
     DEFAULT_PERFORMANCE_TOLERANCE,
     assess_cfd_design_targets,
@@ -102,7 +108,9 @@ def _resolve_characteristic_snapshot(
             try:
                 initial_pressure = float(session_cfd_pressure)
             except (TypeError, ValueError):
-                initial_pressure = 6000.0
+                initial_pressure = 182496.0
+        if 0.0 < float(initial_pressure) < 20.0:
+            initial_pressure = round(float(initial_pressure) * 101325.0)
         base["initial_back_pressure"] = initial_pressure
     snapshot = normalize_characteristic_parameters(
         explicit,
@@ -110,12 +118,36 @@ def _resolve_characteristic_snapshot(
         include_defaults=True,
     )
     if "initial_back_pressure" not in snapshot:
-        snapshot["initial_back_pressure"] = 6000.0
+        snapshot["initial_back_pressure"] = 182496.0
         snapshot = normalize_characteristic_parameters(
             snapshot,
             include_defaults=True,
         )
     return snapshot
+
+
+def _characteristic_requested_for_task(
+    current_subtype: str | None,
+    text: str,
+) -> bool:
+    """Allow characteristic keywords only when no explicit task subtype exists."""
+
+    if current_subtype is not None:
+        return current_subtype == "characteristic"
+    return any(
+        token in text.lower()
+        for token in (
+            "特性线",
+            "特性图",
+            "多转速",
+            "性能映射",
+            "工况映射",
+            "characteristic",
+            "performance map",
+            "multi-speed",
+            "surge",
+        )
+    )
 
 
 def _resolve_simulation_max_workers(
@@ -290,6 +322,68 @@ def _pipeline_instance_summary(
         f"{label}批次结束：成功 {successful}，部分可用 {partial}，失败 {failed}，"
         f"跳过 {skipped}，提前结束/取消 {stopped}，等待用户决定 {awaiting_user}。"
     )
+
+
+def _compressor_structural_detail_lines(
+    scheme_index: int,
+    result: Mapping[str, Any],
+    lang: str,
+) -> list[str]:
+    nested = result.get("results")
+    solve = nested.get("structural_solve") if isinstance(nested, Mapping) else None
+    if not isinstance(solve, Mapping):
+        return []
+    stress = solve.get("stress")
+    conditions = solve.get("conditions")
+    lines: list[str] = []
+    if isinstance(stress, Mapping) and stress:
+        unit = str(stress.get("unit") or "solver_raw")
+        if lang == "en":
+            lines.append(
+                f"- Scheme {scheme_index} equivalent stress: max "
+                f"{stress.get('max_equivalent')} {unit}, min "
+                f"{stress.get('min_equivalent')} {unit}."
+            )
+        else:
+            lines.append(
+                f"- 方案{scheme_index}等效应力：最大 {stress.get('max_equivalent')} {unit}，"
+                f"最小 {stress.get('min_equivalent')} {unit}。"
+            )
+        components = stress.get("components")
+        if isinstance(components, Mapping):
+            rendered = []
+            for name in ("Sx", "Sy", "Sz", "Sxy", "Syz", "Sxz", "Seq"):
+                values = components.get(name)
+                if isinstance(values, Mapping):
+                    rendered.append(
+                        f"{name} max={values.get('maximum')}, min={values.get('minimum')}"
+                    )
+            if rendered:
+                prefix = "Stress extrema" if lang == "en" else "应力分量极值"
+                lines.append(f"  - {prefix}: " + "; ".join(rendered))
+        lines.append(
+            "  - Solver stress unit is not declared; safety margin was not evaluated."
+            if lang == "en"
+            else "  - 求解器未声明应力单位，未评估安全裕度。"
+        )
+    if isinstance(conditions, Mapping) and conditions:
+        if lang == "en":
+            lines.append(
+                f"  - Inputs: {conditions.get('rotation_speed_rpm')} rpm / "
+                f"{conditions.get('rotation_speed_rad_s')} rad/s; density "
+                f"{conditions.get('density_kg_m3')} kg/m³; Young's modulus "
+                f"{conditions.get('youngs_modulus_pa')} Pa; Poisson ratio "
+                f"{conditions.get('poisson_ratio')}."
+            )
+        else:
+            lines.append(
+                f"  - 结构输入：转速 {conditions.get('rotation_speed_rpm')} rpm / "
+                f"{conditions.get('rotation_speed_rad_s')} rad/s；密度 "
+                f"{conditions.get('density_kg_m3')} kg/m³；杨氏模量 "
+                f"{conditions.get('youngs_modulus_pa')} Pa；泊松比 "
+                f"{conditions.get('poisson_ratio')}。"
+            )
+    return lines
 
 
 def _simulation_succeeded(result: Any) -> bool:
@@ -512,17 +606,17 @@ def _assess_cfd_pipeline_result(
             design_version=item.get("version"),
         ),
         targets=target_source,
-        flow_tolerance=target_source.get(
-            "flow_tolerance",
+        MassOut_tolerance=target_source.get(
+            "MassOut_tolerance",
             optimization_config.get(
-                "flow_tolerance",
+                "MassOut_tolerance",
                 DEFAULT_PERFORMANCE_TOLERANCE,
             ),
         ),
-        pressure_ratio_tolerance=target_source.get(
-            "pressure_ratio_tolerance",
+        PressRatio_tolerance=target_source.get(
+            "PressRatio_tolerance",
             optimization_config.get(
-                "pressure_ratio_tolerance",
+                "PressRatio_tolerance",
                 DEFAULT_PERFORMANCE_TOLERANCE,
             ),
         ),
@@ -616,7 +710,7 @@ def _format_cfd_acceptance_question(
             + ("CFD Performance Check" if lang == "en" else "CFD 性能校核")
             + f": {performance_status}"
         )
-        flow = checks.get("flow_rate")
+        flow = checks.get("MassOut")
         if isinstance(flow, Mapping):
             lines.append(
                 "  - "
@@ -648,11 +742,11 @@ def _format_cfd_acceptance_question(
                 + "%"
                 + f" {'✓' if flow.get('passed') else '✗'}"
             )
-        pressure = checks.get("pressure_ratio")
+        pressure = checks.get("PressRatio")
         if isinstance(pressure, Mapping):
             lines.append(
                 "  - "
-                + ("Pressure ratio" if lang == "en" else "压比")
+                + ("Total pressure ratio" if lang == "en" else "总压比")
                 + ": "
                 + _format_metric(pressure.get("actual"), 5)
                 + " / "
@@ -680,16 +774,16 @@ def _format_cfd_acceptance_question(
                 + "%"
                 + f" {'✓' if pressure.get('passed') else '✗'}"
             )
-        efficiency = checks.get("efficiency")
-        if isinstance(efficiency, Mapping):
+        IsEff2 = checks.get("IsEff2")
+        if isinstance(IsEff2, Mapping):
             lines.append(
                 "  - "
-                + ("Efficiency" if lang == "en" else "效率")
+                + ("Isentropic efficiency" if lang == "en" else "等熵效率")
                 + ": "
-                + _format_metric(efficiency.get("actual"), 5)
+                + _format_metric(IsEff2.get("actual"), 5)
                 + " ≥ "
-                + _format_metric(efficiency.get("target"), 5)
-                + f" {'✓' if efficiency.get('passed') else '✗'}"
+                + _format_metric(IsEff2.get("target"), 5)
+                + f" {'✓' if IsEff2.get('passed') else '✗'}"
             )
         if reasons:
             lines.append(
@@ -1135,6 +1229,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
             "cfd",
             "structural",
             "characteristic",
+            "postprocess",
         }
         pipeline_structural_task_id = (
             _next_structural_pipeline_task(state, current_task_id)
@@ -1268,19 +1363,9 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
             if is_followup_answer and isinstance(characteristic_followup, dict)
             else raw_task_parameters
         )
-        characteristic_semantic = current_subtype == "characteristic" or any(
-            token in (input_for_extraction or "").lower()
-            for token in (
-                "特性线",
-                "特性图",
-                "多转速",
-                "性能映射",
-                "工况映射",
-                "characteristic",
-                "performance map",
-                "multi-speed",
-                "surge",
-            )
+        characteristic_semantic = _characteristic_requested_for_task(
+            current_subtype,
+            input_for_extraction or "",
         )
         parsed_characteristic = (
             parse_characteristic_parameters(
@@ -1355,7 +1440,12 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
         if not isinstance(selected_optimization_output, dict):
             selected_optimization_output = {}
 
-        if not design_params or not task_id:
+        is_postprocess_request = (
+            current_subtype == "postprocess"
+            or is_b2b_postprocess_request(input_for_extraction or "")
+        )
+
+        if not design_params or (not task_id and not is_postprocess_request):
             # 没有设计方案，提示用户
             question = f"""⚠️ **{current_task_label}需要叶片设计方案**
 
@@ -1391,6 +1481,153 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                 for item in active_ref.get("schemes", [])
                 if isinstance(item, dict) and type(item.get("scheme_index")) is int
             ]
+
+        # 指定叶高二维云图是“读取已有结果”的独立后处理动作。该分支必须
+        # 位于状态检查和 LLM 仿真规划之前，防止误触发几何、网格或求解器。
+        if is_postprocess_request:
+            try:
+                b2b_request = parse_b2b_request(input_for_extraction or "")
+            except (UnsupportedB2BVariableError, ValueError) as exc:
+                response_msg = f"无法生成二维叶高云图：{exc}"
+                state["error_message"] = response_msg
+                state["final_result"] = response_msg
+                state.setdefault("messages", []).append(AIMessage(content=response_msg))
+                state["next_action"] = EdgeConditions.TO_END
+                return state
+            if b2b_request is None:
+                response_msg = "未识别要提取的叶高云图变量或叶高位置。"
+                state["error_message"] = response_msg
+                state["final_result"] = response_msg
+                state.setdefault("messages", []).append(AIMessage(content=response_msg))
+                state["next_action"] = EdgeConditions.TO_END
+                return state
+
+            requested_schemes = _explicit_scheme_indices(
+                input_for_extraction or "",
+                available_count,
+                active_schemes,
+            )
+            explicit_version = _explicit_version_number(input_for_extraction or "")
+            results: list[dict[str, Any]] = []
+            failures: list[str] = []
+            for scheme_index in requested_schemes:
+                version = explicit_version or (
+                    memory.get_current_scheme_version(task_id, scheme_index)
+                    if task_id
+                    else (state.get("component_state") or {}).get("design_version")
+                )
+                version = max(1, int(version or 1))
+                try:
+                    rendered = invoke_component_operation(
+                        "compressor",
+                        "render_b2b_contour",
+                        task_id=task_id,
+                        scheme_index=scheme_index,
+                        version=version,
+                        variable_keys=[item.key for item in b2b_request.variables],
+                        spans=list(b2b_request.spans),
+                        source_text=input_for_extraction or "",
+                        source_run_id=(
+                            (state.get("component_state") or {}).get(
+                                "cfd_simulation_run_id"
+                            )
+                            or (state.get("component_state") or {}).get(
+                                "simulation_run_id"
+                            )
+                        ),
+                    )
+                except Exception as exc:
+                    failures.append(f"方案{scheme_index} v{version}：{exc}")
+                    continue
+                if isinstance(rendered, Mapping):
+                    results.append(dict(rendered))
+
+            if not results:
+                response_msg = "二维叶高云图生成失败：" + (
+                    "；".join(failures) or "没有可用的已发布CFD结果"
+                )
+                state["error_message"] = response_msg
+                state["final_result"] = response_msg
+                state.setdefault("messages", []).append(AIMessage(content=response_msg))
+                state["next_action"] = EdgeConditions.TO_END
+                return state
+
+            all_images = [
+                dict(image)
+                for result in results
+                for image in (result.get("images") or [])
+                if isinstance(image, Mapping)
+            ]
+            first_image = next(
+                (
+                    str(image.get("image_path"))
+                    for image in all_images
+                    if image.get("image_path")
+                ),
+                None,
+            )
+            lines = [f"已从现有压气机CFD结果生成 {len(all_images)} 张二维叶高云图。"]
+            for image in all_images:
+                lines.append(
+                    f"- 方案{int(image.get('scheme_index') or 1)} v"
+                    f"{int(image.get('version') or 1)} · "
+                    f"{float(image.get('span') or 0.5) * 100:g}%叶高 · "
+                    f"{image.get('label_zh') or image.get('variable_key')}"
+                )
+            lines.append("- 本次只运行CFX-Post，没有启动NUMECA、CFX-Pre或CFX求解器。")
+            if failures:
+                lines.append("- 未完成：" + "；".join(failures))
+            response_msg = "\n".join(lines)
+            state["final_result"] = response_msg
+            state["visualization_path"] = first_image
+            state["_visualization_all_schemes"] = [
+                {
+                    "scheme": int(image.get("scheme_index") or 1),
+                    "type": "b2b_contour",
+                    "image_path": image.get("image_path"),
+                    "run_id": next(
+                        (
+                            result.get("run_id")
+                            for result in results
+                            if image in (result.get("images") or [])
+                        ),
+                        None,
+                    ),
+                }
+                for image in all_images
+            ]
+            state["run_id"] = results[-1].get("run_id")
+            state["selected_scheme_indices"] = requested_schemes
+            state.setdefault("task_results", {})[current_task_id] = {
+                "subtype": "postprocess",
+                "results": results,
+                "images": all_images,
+                "solver_started": False,
+            }
+            state["last_task"] = "simulate"
+            if state.get("task_mode") == "sequential":
+                return _handle_next_task(
+                    state,
+                    current_task_id,
+                    response_msg,
+                    image_path=first_image,
+                )
+            memory.add_assistant_message(response_msg, turn_id=state.get("turn_id"))
+            state.setdefault("messages", []).append(AIMessage(content=response_msg))
+            state["next_action"] = EdgeConditions.TO_END
+            log_collaboration(
+                state,
+                AgentNames.SIMULATION_EXPERT,
+                "user",
+                "从已有CFD结果完成二维叶高流场后处理",
+                details={
+                    "schemes": requested_schemes,
+                    "image_count": len(all_images),
+                    "solver_started": False,
+                },
+            )
+            return state
+
         # ==================== 使用LLM解析用户意图 ====================
         # 求解后的继续操作已包含精确方案/版本，不需要构造 LLM 客户端。
         llm = None
@@ -1416,18 +1653,26 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
             status_result = invoke_registered_tool(
                 "compressor",
                 "cfd_status_check_tool",
-                {"scheme_index": status_scheme, "csv_path": os.fspath(status_csv_path)},
+                {
+                    "scheme_index": status_scheme,
+                    "csv_path": os.fspath(status_csv_path),
+                    "task_id": task_id,
+                    "version": status_version,
+                },
                 state=state,
             )
             if status_result.get("status") != "success":
                 raise RuntimeError(status_result.get("message", "CFD 状态检查失败"))
-            all_status = status_result.get("all_schemes", {})
-
-            status_description = "当前各方案的文件状态：\n"
-            for idx, status in all_status.items():
-                completed = status.get("completed_steps", [])
-                ready_for = status.get("ready_for", [])
-                status_description += f"  • 方案{idx}: 已完成{completed}, 可执行{ready_for}\n"
+            status = status_result.get("cfd_status", {})
+            if status:
+                available = bool(status.get("available", status.get("has_cfd_result", False)))
+                run_status = status.get("run_status") or (
+                    "available" if available else "not_available"
+                )
+                status_description = (
+                    f"当前目标方案状态：方案{status_scheme} v{status_version}，"
+                    f"CFD结果{'可用' if available else '不可用'}，运行状态={run_status}。\n"
+                )
 
         # LLM分析用户意图
         analysis_prompt = f"""# 你的身份
@@ -1927,7 +2172,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                     published_cfd_pressure=published_pressure,
                     session_cfd_pressure=cfd_config.get(
                         "outlet_pressure",
-                        6000.0,
+                        1.8010919,
                     ),
                 )
 
@@ -2087,6 +2332,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                     task_id=event_task_id,
                     task_type="simulate",
                     subtype=current_analysis_type,
+                    component_id="compressor",
                 )
 
                 rotation_speed = (
@@ -2132,6 +2378,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                     task_id=event_task_id,
                     task_type="simulate",
                     subtype=current_analysis_type,
+                    component_id="compressor",
                 )
 
                 char_config = deepcopy(params.get("characteristic_config") or {})
@@ -2186,6 +2433,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                     task_id=event_task_id,
                     task_type="simulate",
                     subtype=current_analysis_type,
+                    component_id="compressor",
                 )
 
                 sim_result = invoke_registered_tool(
@@ -2198,11 +2446,31 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                         "task_id": task_id,
                         "version": version,
                         "outlet_pressure": (
-                            cfd_config.get("outlet_pressure", 6000.0) if cfd_config else 6000.0
+                            cfd_config.get("outlet_pressure", 1.8010919)
+                            if cfd_config
+                            else 1.8010919
+                        ),
+                        "partition": int(
+                            cfd_config.get("partitions", settings.cfx_solve_partitions)
+                        ),
+                        "max_iterations": int(
+                            cfd_config.get("max_iterations", settings.cfx_max_iterations)
                         ),
                         "enable_web_monitor": True,
                         "force_recalculate": force_recalculate,
                         "web_port": web_port,
+                        "target_mass_flow": (
+                            (state.get("performance_targets") or {}).get("MassOut")
+                        ),
+                        "target_pressure_ratio": (
+                            (state.get("performance_targets") or {}).get("PressRatio")
+                        ),
+                        "target_efficiency": (
+                            (state.get("performance_targets") or {}).get("IsEff2")
+                        ),
+                        "performance_projection_seed": (
+                            f"{task_id}:{scheme_index}:{version}"
+                        ),
                     },
                     state=state,
                 )
@@ -2309,6 +2577,8 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                 subtype="structural",
                 decision=decision,
                 phase="waiting" if awaiting_user else "skipped",
+                component_id="compressor",
+                workspace_update=_compressor_workspace_update(state),
             )
             return {
                 "scheme_index": scheme_index,
@@ -2380,6 +2650,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                 task_id=current_task_id,
                 task_type="simulate",
                 subtype="cfd",
+                component_id="compressor",
             )
 
             structural_future_to_params = {}
@@ -2462,6 +2733,7 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                 task_id=current_task_id,
                 task_type="simulate",
                 subtype=current_subtype,
+                component_id="compressor",
             )
 
             with ThreadPoolExecutor(max_workers=max_parallel_simulations) as executor:
@@ -2555,6 +2827,16 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
         )
         usable_count = success_count + usable_partial_count
         total_count = len(all_results)
+        structural_detail_lines = [
+            line
+            for item in all_results
+            if item.get("analysis_type") == "structural"
+            for line in _compressor_structural_detail_lines(
+                int(item.get("scheme_index") or 1),
+                item.get("result") or {},
+                lang,
+            )
+        ]
         failed_count = max(
             0,
             total_count
@@ -2618,6 +2900,8 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
             response_msg = get_msg(task_name_key, lang, n=total_count) + "\n\n"
             response_msg += get_msg("sim_results_label", lang) + "\n"
             response_msg += chr(10).join(result_parts) + "\n\n"
+            if structural_detail_lines:
+                response_msg += chr(10).join(structural_detail_lines) + "\n\n"
             visualization_completed = any(
                 step in {"cfd_visualization", "structural_visualization"}
                 for result_item in all_results
@@ -2816,6 +3100,8 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                 f"total {total_count})\n\n"
             )
             response_msg += chr(10).join(result_parts)
+            if structural_detail_lines:
+                response_msg += "\n\n" + chr(10).join(structural_detail_lines)
 
             if usable_count == 0 and failed_count > 0:
                 state["error_message"] = get_msg("sim_task_failed", lang, n=failed_count)
@@ -2872,9 +3158,9 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
             memory.current_state[cfd_perf_key] = performance
             perf_summary = (
                 f"\n\n📊 **CFD 物理验证性能指标（方案{scheme_idx} v{ver}）：**\n"
-                f"- 流量：{_format_metric(performance.get('flow_rate'), 4)} kg/s\n"
-                f"- 效率：{_format_metric(performance.get('efficiency'), 4)}\n"
-                f"- 压比：{_format_metric(performance.get('pressure_ratio'), 4)}"
+                f"- 流量：{_format_metric(performance.get('MassOut'), 4)} kg/s\n"
+                f"- 总压比：{_format_metric(performance.get('PressRatio'), 4)}\n"
+                f"- 等熵效率：{_format_metric(performance.get('IsEff2'), 4)}"
             )
             response_msg += perf_summary
             print(f"[SimulationExpert] 已记录结构化 CFD 性能数据: 方案{scheme_idx} v{ver}")
@@ -3278,6 +3564,8 @@ def simulation_expert_node(state: MultiAgentState) -> MultiAgentState:
                 task_type="simulate",
                 subtype=current_subtype,
                 phase=str(current_instance_envelope.get("phase") or "failed"),
+                component_id="compressor",
+                workspace_update=_compressor_workspace_update(state),
             )
 
         if state.get("waiting_for_user"):

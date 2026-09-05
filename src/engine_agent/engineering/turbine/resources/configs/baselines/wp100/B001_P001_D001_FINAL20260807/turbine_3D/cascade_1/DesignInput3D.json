@@ -1,0 +1,124 @@
+{
+  "points_suction": null,
+  "points_pressure": null,
+  "blade_height": 0.026391106,
+  "mean_radius": 0.064330112,
+  "blade_num": 27.0,
+  "tip_clearance": 0.0004,
+  "tip_gap": {
+    "mode": "explicit",
+    "leading_edge_m": 0.0004,
+    "trailing_edge_m": 0.0004
+  },
+  "rho": 7880.0,
+  "inlet_extension_factor": 1.5,
+  "outlet_extension_factor": 1.0,
+  "section_r": [
+    0.0,
+    0.486555887111511,
+    1.0
+  ],
+  "stacking_curve_control_points": [
+    [
+      0.4518301748992939,
+      -0.0026520557511654974,
+      0.0
+    ],
+    [
+      0.4520624324722127,
+      -0.0032115043766777146,
+      0.486555887111511
+    ],
+    [
+      0.4519386460107573,
+      -0.0031089884039412316,
+      1.0
+    ]
+  ],
+  "stacking_curve_degree": 2,
+  "stacking_curve_delta": 0.01,
+  "stacking_curve_mode": "direct",
+  "stacking_component_origin": [
+    0.0,
+    0.0
+  ],
+  "sweep_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.486555887111511,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "lean_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.486555887111511,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "bow_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.486555887111511,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "stacking_component_curve_degree": 2,
+  "stacking_component_curve_delta": 0.01,
+  "twist_curve_control_points": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.486555887111511,
+      0.0
+    ],
+    [
+      1.0,
+      0.0
+    ]
+  ],
+  "twist_curve_degree": 2,
+  "twist_curve_delta": 0.01,
+  "scale_curve_control_points": [
+    [
+      0.0,
+      1.0
+    ],
+    [
+      0.486555887111511,
+      1.0
+    ],
+    [
+      1.0,
+      1.0
+    ]
+  ],
+  "scale_curve_degree": 2,
+  "scale_curve_delta": 0.01,
+  "design_mode": "multi",
+  "stacking_mode": "centroid",
+  "coordinate_source": "geomturbo_absolute"
+}

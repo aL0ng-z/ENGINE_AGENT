@@ -96,7 +96,7 @@ def test_simulation_config_getter_returns_a_detached_snapshot() -> None:
 
     current = memory.get_simulation_config("characteristic")
     assert current["speed_fractions"] == [1.0]
-    assert current["pressure_step"] == 1000
+    assert current["pressure_step"] == 5000
 
 
 def test_legacy_characteristic_config_migrates_to_canonical_fields() -> None:
@@ -159,7 +159,7 @@ def test_characteristic_history_preserves_partial_line_status_and_stop_reasons()
                 "success": False,
                 "usable": True,
                 "status": "partial",
-                "data": [{"BackPressure": 6000, "MassFlow": 2.0}],
+                "data": [{"BackPressure": 6000, "MassOut": 2.0}],
                 "stop_reasons": {"stall": "stopped", "choke": "min_pressure"},
             }
         },
@@ -203,7 +203,7 @@ def test_characteristic_history_is_isolated_by_design_task_identity() -> None:
                     "success": True,
                     "usable": True,
                     "status": "success",
-                    "data": [{"BackPressure": 6000, "MassFlow": mass_flow}],
+                    "data": [{"BackPressure": 6000, "MassOut": mass_flow}],
                 }
             },
             task_id=task_id,
@@ -218,13 +218,13 @@ def test_characteristic_history_is_isolated_by_design_task_identity() -> None:
     assert (
         characteristic_results["task_20260724_010000::scheme1_v1"]["speed_results"]["1.0"][
             "operating_points"
-        ][0]["MassFlow"]
+        ][0]["MassOut"]
         == 2.0
     )
     assert (
         characteristic_results["task_20260724_020000::scheme1_v1"]["speed_results"]["1.0"][
             "operating_points"
-        ][0]["MassFlow"]
+        ][0]["MassOut"]
         == 3.0
     )
     assert set(memory.current_state["performance_comparison"]) == {

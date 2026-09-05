@@ -18,7 +18,8 @@ from ..compressor.design_state import update_design_ref_version
 from . import callbacks
 from .callbacks import _send_stream_end, _send_stream_start, _send_stream_token
 from ..compressor.planning import (
-    BLADE_21D_PARAMS,
+    BLADE_22D_PARAMS,
+    BLADE_22D_PARAMS_ORDER,
     _handle_next_task,
     clear_followup_state,
     create_llm,
@@ -47,7 +48,13 @@ from ..pending_actions import (
     infer_legacy_pending_actions,
     normalize_pending_action,
 )
-from ..state import AgentNames, EdgeConditions, MultiAgentState, log_collaboration
+from ..state import (
+    AgentNames,
+    EdgeConditions,
+    MultiAgentState,
+    log_collaboration,
+    validate_agent_params_22d as validate_params_22d,
+)
 from ..tool_execution import current_tool_execution, invoke_component_operation
 
 import math
@@ -254,6 +261,16 @@ def _guard_execution_claim(
             "我会在创建 run 后再报告真实运行状态。"
         )
 
+    if state.get("_unified_chat_query"):
+        state["pending_action"] = None
+        state["waiting_for_user"] = False
+        state["pending_agent"] = None
+        state["user_question"] = None
+        return (
+            "本轮是只读查询，没有分派工程任务，也没有启动设计、几何可视化或仿真。"
+            "如需执行，请明确说明部件、操作和方案数量。"
+        )
+
     action = normalize_pending_action(state.get("pending_action"))
     inference: Mapping[str, Any] | None = None
     if action is None:
@@ -300,7 +317,7 @@ def _analyze_user_intent_with_llm(state: MultiAgentState, user_input: str, memor
     使用LLM分析用户意图（增强版）
 
     支持识别以下类型的意图：
-    1. 叶片几何参数修改（21维参数）
+    1. 叶片几何参数修改（22维参数）
     2. 仿真配置参数修改（CFD/结构强度/特性计算）
     3. 性能目标修改
     4. 后续任务规划（如"修改后重新仿真"）
@@ -328,7 +345,7 @@ def _analyze_user_intent_with_llm(state: MultiAgentState, user_input: str, memor
 
     llm = create_llm(temperature=0.1)
 
-    analysis_prompt = f"""你是一个叶片设计系统的智能助手。系统当前有 {available_count} 个设计方案，每个方案包含21个几何参数。
+    analysis_prompt = f"""你是一个离心压气机设计系统的智能助手。系统当前有 {available_count} 个设计方案，每个方案包含22个正式参数。
 
 用户说："{user_input}"
 
@@ -351,9 +368,8 @@ def _analyze_user_intent_with_llm(state: MultiAgentState, user_input: str, memor
    用户明确指示修改参数，并给出了**具体的新数值**。
 
    典型表达：
-   - "把叶根进口角改成55"
-   - "将方案1的弦长设为0.2m"
-   - "方案2的效率目标改为0.88"
+   - "把方案1的 span=0.angle_in_metal 改成 -43.2"
+   - "将方案1的 span=1.thickness.max_thickness 设为 0.62"
 
    特点：必须同时有**参数名**和**具体新数值**，这是执行指令而非询问。
 
@@ -362,7 +378,7 @@ def _analyze_user_intent_with_llm(state: MultiAgentState, user_input: str, memor
 
 4. **查询当前状态** (query)
    询问当前参数值、系统状态或历史记录。
-   如："方案1的叶根进口角是多少"
+   如："方案1的 span=0.angle_in_metal 是多少"
 
 5. **普通对话** (chat)
    闲聊、讨论结果、解释概念等。
@@ -513,7 +529,7 @@ def _check_and_handle_param_modification(state: MultiAgentState, user_input: str
     if intent_type == "blade_param_modify":
         # 叶片几何参数修改
         design_params = state.get("design_params", {})
-        if not design_params or "第1个设计结果" not in design_params:
+        if not design_params or not design_params.get("designs"):
             return False, {"success": False, "message": "当前没有可修改的设计方案"}
 
         available_count = get_available_scheme_count(design_params)
@@ -614,7 +630,7 @@ def _execute_simulation_config_modification(
     }.get(str(config_type).strip().lower(), str(config_type).strip().lower())
 
     allowed_by_type = {
-        "cfd": {"outlet_pressure"},
+        "cfd": {"outlet_pressure", "partitions", "max_iterations"},
         "structural": {"rotation_speed", "density", "youngs_modulus", "poisson_ratio"},
         "characteristic": {
             "mode",
@@ -631,6 +647,8 @@ def _execute_simulation_config_modification(
     }
     value_ranges = {
         "outlet_pressure": (0.0, 1.0e7),
+        "partitions": (1, 256),
+        "max_iterations": (1, 1_000_000),
         "rotation_speed": (0.0, 2.0e5),
         "density": (1.0, 3.0e4),
         "youngs_modulus": (1.0e6, 1.0e13),
@@ -644,6 +662,13 @@ def _execute_simulation_config_modification(
         # CFD参数
         "出口压力": "outlet_pressure",
         "outlet_pressure": "outlet_pressure",
+        "并行核数": "partitions",
+        "核数": "partitions",
+        "partitions": "partitions",
+        "仿真轮数": "max_iterations",
+        "求解轮数": "max_iterations",
+        "迭代轮数": "max_iterations",
+        "迭代次数": "max_iterations",
         # 结构强度参数
         "转速": "rotation_speed",
         "rotation_speed": "rotation_speed",
@@ -728,7 +753,11 @@ def _execute_simulation_config_modification(
                     "success": False,
                     "message": f"参数 {name} 必须位于 [{lower:g}, {upper:g}] 范围内",
                 }
-            normalized_updates[name] = normalized_value
+            normalized_updates[name] = (
+                int(normalized_value)
+                if name in {"partitions", "max_iterations"}
+                else normalized_value
+            )
 
     # 更新记忆中的配置
     if hasattr(memory, "update_simulation_config"):
@@ -873,416 +902,247 @@ def _execute_param_modification_versioned(
     available_count: int,
     follow_up_tasks: list = None,
 ) -> tuple:
-    """
-    执行参数修改（带版本管理）
+    """Modify native centrifugal parameters and create immutable design versions."""
 
-    修改参数后会：
-    1. 更新state和memory中的方案参数
-    2. 创建新版本的CSV文件
-    3. 更新版本记录
-    4. 如果有后续任务，设置任务队列
-
-    Args:
-        state: 当前状态
-        scheme_indices: 要修改的方案编号列表
-        param_modifications: 参数修改列表
-        memory: 对话记忆实例
-        available_count: 可用方案数量
-        follow_up_tasks: 后续任务列表
-
-    Returns:
-        (True, result_dict)
-    """
     lang = get_lang_from_state(state)
-    design_params = state.get("design_params", {})
+    design_params = state.get("design_params") or {}
+    designs = design_params.get("designs")
+    if not isinstance(designs, list):
+        return True, {
+            "success": False,
+            "message": "旧轴流设计记录不受支持，请重新生成离心压气机方案。",
+            "modifications": [],
+        }
 
-    # 参数名称到完整键名的映射
-    param_key_mapping = {
-        # 叶根 Root — 支持旧名称 + 论文命名(β₁/β₂/C/T/TP/RS/RB)
-        "叶根进口角": "root_Angle_in（叶根进口金属角[°]）",
-        "叶根出口角": "root_Angle_out（叶根出口金属角[°]）",
-        "叶根前缘角": "root_Angle_in（叶根进口金属角[°]）",
-        "叶根尾缘角": "root_Angle_out（叶根出口金属角[°]）",
-        "叶根β₁": "root_Angle_in（叶根进口金属角[°]）",
-        "叶根β₂": "root_Angle_out（叶根出口金属角[°]）",
-        "叶根弦长": "root_Chord（叶根弦长[m]）",
-        "叶根C": "root_Chord（叶根弦长[m]）",
-        "叶根厚度": "root_THmax_CH（叶根最大相对厚度[%]）",
-        "叶根最大厚度": "root_THmax_CH（叶根最大相对厚度[%]）",
-        "叶根T": "root_THmax_CH（叶根最大相对厚度[%]）",
-        "叶根厚度位置": "root_THmaxP（叶根最大相对厚度位置[-]）",
-        "叶根TP": "root_THmaxP（叶根最大相对厚度位置[-]）",
-        "叶根swa": "root_SWA（叶根掠[m]）",
-        "叶根掠": "root_SWA（叶根掠[m]）",
-        "叶根RS": "root_SWA（叶根掠[m]）",
-        "叶根弯": "root_BOWA（叶根弯[m]）",
-        "叶根RB": "root_BOWA（叶根弯[m]）",
-        "叶根bowa": "root_BOWA（叶根弯[m]）",
-        # 叶中 Mid
-        "叶中进口角": "mid_Angle_in（叶中进口金属角[°]）",
-        "叶中出口角": "mid_Angle_out（叶中出口金属角[°]）",
-        "叶中前缘角": "mid_Angle_in（叶中进口金属角[°]）",
-        "叶中尾缘角": "mid_Angle_out（叶中出口金属角[°]）",
-        "叶中β₁": "mid_Angle_in（叶中进口金属角[°]）",
-        "叶中β₂": "mid_Angle_out（叶中出口金属角[°]）",
-        "叶中弦长": "mid_Chord（叶中弦长[m]）",
-        "叶中C": "mid_Chord（叶中弦长[m]）",
-        "叶中厚度": "mid_THmax_CH（叶中最大相对厚度[%]）",
-        "叶中最大厚度": "mid_THmax_CH（叶中最大相对厚度[%]）",
-        "叶中T": "mid_THmax_CH（叶中最大相对厚度[%]）",
-        "叶中厚度位置": "mid_THmaxP（叶中最大相对厚度位置[-]）",
-        "叶中TP": "mid_THmaxP（叶中最大相对厚度位置[-]）",
-        "叶中swa": "mid_SWA（叶中掠[m]）",
-        "叶中掠": "mid_SWA（叶中掠[m]）",
-        "叶中RS": "mid_SWA（叶中掠[m]）",
-        "叶中弯": "mid_BOWA（叶中弯[m]）",
-        "叶中RB": "mid_BOWA（叶中弯[m]）",
-        "叶中bowa": "mid_BOWA（叶中弯[m]）",
-        # 叶顶 Tip
-        "叶顶进口角": "tip_Angle_in（叶顶进口金属角[°]）",
-        "叶顶出口角": "tip_Angle_out（叶顶出口金属角[°]）",
-        "叶顶前缘角": "tip_Angle_in（叶顶进口金属角[°]）",
-        "叶顶尾缘角": "tip_Angle_out（叶顶出口金属角[°]）",
-        "叶顶β₁": "tip_Angle_in（叶顶进口金属角[°]）",
-        "叶顶β₂": "tip_Angle_out（叶顶出口金属角[°]）",
-        "叶顶弦长": "tip_Chord（叶顶弦长[m]）",
-        "叶顶C": "tip_Chord（叶顶弦长[m]）",
-        "叶顶厚度": "tip_THmax_CH（叶顶最大相对厚度[%]）",
-        "叶顶最大厚度": "tip_THmax_CH（叶顶最大相对厚度[%]）",
-        "叶顶T": "tip_THmax_CH（叶顶最大相对厚度[%]）",
-        "叶顶厚度位置": "tip_THmaxP（叶顶最大相对厚度位置[-]）",
-        "叶顶TP": "tip_THmaxP（叶顶最大相对厚度位置[-]）",
-        "叶顶swa": "tip_SWA（叶顶掠[m]）",
-        "叶顶掠": "tip_SWA（叶顶掠[m]）",
-        "叶顶RS": "tip_SWA（叶顶掠[m]）",
-        "叶顶弯": "tip_BOWA（叶顶弯[m]）",
-        "叶顶RB": "tip_BOWA（叶顶弯[m]）",
-        "叶顶bowa": "tip_BOWA（叶顶弯[m]）",
-    }
+    def canonical_name(raw_name: Any) -> str | None:
+        requested = str(raw_name or "").strip()
+        if not requested:
+            return None
+        folded = requested.casefold().replace(" ", "")
+        for name, metadata in BLADE_22D_PARAMS.items():
+            candidates = (name, *(metadata.get("aliases") or ()))
+            if any(str(candidate).casefold().replace(" ", "") == folded for candidate in candidates):
+                return name
+        return None
 
-    all_modifications = []
-    errors = []
-    version_updates = []  # 记录版本更新
-
-    # 获取当前任务ID
-    task_id = memory.get_active_task_id() if hasattr(memory, "get_active_task_id") else None
-    if not task_id:
-        # 尝试从design_params获取
-        task_id = design_params.get("task_id")
+    task_id = (
+        memory.get_active_task_id()
+        if hasattr(memory, "get_active_task_id")
+        else None
+    ) or design_params.get("task_id")
+    all_modifications: list[dict[str, Any]] = []
+    version_updates: list[dict[str, Any]] = []
+    errors: list[str] = []
 
     for scheme_idx in scheme_indices:
-        # 验证方案存在
-        if not (1 <= scheme_idx <= available_count):
-            errors.append(f"方案{scheme_idx}不存在（当前共有{available_count}个方案）")
+        if not isinstance(scheme_idx, int) or not 1 <= scheme_idx <= min(
+            available_count, len(designs)
+        ):
+            errors.append(f"方案{scheme_idx}不存在（当前共有{len(designs)}个方案）")
+            continue
+        entry = designs[scheme_idx - 1]
+        if not isinstance(entry, dict):
+            errors.append(f"方案{scheme_idx}数据无效")
             continue
 
-        scheme_key = f"第{scheme_idx}个设计结果"
-        original_scheme = design_params.get(scheme_key, {})
-        scheme = dict(original_scheme)
-
-        if not scheme:
-            errors.append(f"方案{scheme_idx}数据为空")
-            continue
-
-        scheme_modifications = []
-
-        for mod in param_modifications:
-            param_name = mod.get("param_name", "")
-            new_value = mod.get("new_value")
-
-            if new_value is None:
-                errors.append(f"参数{param_name}的新值无效")
+        by_name = entry.get("params_by_name")
+        if isinstance(by_name, Mapping):
+            candidate = dict(by_name)
+        else:
+            raw_values = entry.get("params_22d")
+            if not isinstance(raw_values, (list, tuple)) or len(raw_values) != 22:
+                errors.append(f"方案{scheme_idx}缺少 params_22d")
                 continue
+            candidate = dict(zip(BLADE_22D_PARAMS_ORDER, raw_values, strict=True))
 
-            # 查找完整的参数键名
-            full_key = None
-            param_name_lower = param_name.lower().replace(" ", "")
+        try:
+            validate_params_22d(candidate)
+        except (TypeError, ValueError) as exc:
+            errors.append(f"方案{scheme_idx}的22维参数无效: {exc}")
+            continue
 
-            for short_name, full_name in param_key_mapping.items():
-                if short_name.lower().replace(" ", "") == param_name_lower:
-                    full_key = full_name
-                    break
-
-            # 如果没找到，尝试直接匹配
-            if not full_key:
-                for key in scheme.keys():
-                    if param_name_lower in key.lower().replace(" ", ""):
-                        full_key = key
-                        break
-
-            if full_key and full_key in scheme:
-                old_value = scheme[full_key]
-                try:
-                    normalized_value = float(new_value)
-                except (TypeError, ValueError):
-                    errors.append(f"参数{param_name}的新值必须是数值")
-                    continue
-                canonical_key = next(
-                    (key for key in BLADE_21D_PARAMS if full_key.startswith(key)), None
+        scheme_changes: list[dict[str, Any]] = []
+        for modification in param_modifications:
+            name = canonical_name(modification.get("param_name"))
+            if name is None:
+                errors.append(
+                    f"方案{scheme_idx}中未找到离心参数"
+                    f"'{modification.get('param_name', '')}'"
                 )
-                if canonical_key is None or not math.isfinite(normalized_value):
-                    errors.append(f"参数{param_name}无法映射到有效的21维参数")
-                    continue
-                min_value, max_value = BLADE_21D_PARAMS[canonical_key]["range"]
-                if not min_value <= normalized_value <= max_value:
-                    errors.append(
-                        f"参数{param_name}={normalized_value:g}超出范围"
-                        f"[{min_value:g}, {max_value:g}]"
+                continue
+            raw_value = modification.get("new_value")
+            try:
+                value = float(raw_value)
+            except (TypeError, ValueError):
+                errors.append(f"参数{name}的新值必须是数值")
+                continue
+            minimum, maximum = BLADE_22D_PARAMS[name]["range"]
+            if not math.isfinite(value) or not minimum <= value <= maximum:
+                errors.append(
+                    f"参数{name}={value!r}超出范围[{minimum:g}, {maximum:g}]"
+                )
+                continue
+            previous = float(candidate[name])
+            candidate[name] = value
+            scheme_changes.append(
+                {
+                    "param": name,
+                    "full_key": name,
+                    "old_value": previous,
+                    "new_value": value,
+                }
+            )
+
+        if not scheme_changes:
+            continue
+        try:
+            values = validate_params_22d(candidate)
+            if not task_id:
+                raise RuntimeError("缺少设计任务ID，无法创建新版本")
+            current_version = (
+                int(memory.get_current_scheme_version(task_id, scheme_idx))
+                if hasattr(memory, "get_current_scheme_version")
+                else 1
+            )
+            new_version = current_version + 1
+            invoke_component_operation(
+                "compressor",
+                "write_versioned_scheme_csv",
+                task_id,
+                scheme_idx,
+                new_version,
+                values,
+            )
+            reference = invoke_component_operation(
+                "compressor",
+                "describe_design_version",
+                task_id,
+                scheme_idx,
+                new_version,
+            )
+            if hasattr(memory, "record_scheme_version"):
+                recorded_version = memory.record_scheme_version(
+                    task_id,
+                    scheme_idx,
+                    new_version,
+                    reference["artifact_id"],
+                    "; ".join(
+                        f"{item['param']}: "
+                        f"{item['old_value']:.8g}->{item['new_value']:.8g}"
+                        for item in scheme_changes
+                    ),
+                    source="user_modification",
+                    params=candidate,
+                )
+                if int(recorded_version) != new_version:
+                    raise RuntimeError(
+                        f"版本登记不一致：期望v{new_version}，实际v{recorded_version}"
                     )
-                    continue
-                scheme[full_key] = normalized_value
-                scheme_modifications.append(
+
+            entry["params_22d"] = values
+            entry["params_by_name"] = dict(candidate)
+            entry.pop("predicted_performance", None)
+            entry.pop("feasible", None)
+            entry["needs_evaluation"] = True
+            update_design_ref_version(state, task_id, scheme_idx, new_version)
+            state.setdefault("performance_by_scheme", {}).pop(str(scheme_idx), None)
+            state["performance_by_scheme"].pop(scheme_idx, None)
+
+            all_modifications.append(
+                {"scheme_idx": scheme_idx, "modifications": scheme_changes}
+            )
+            version_updates.append(
+                {
+                    "scheme_idx": scheme_idx,
+                    "old_version": current_version,
+                    "new_version": new_version,
+                    "artifact_id": reference["artifact_id"],
+                }
+            )
+            callback = callbacks.get_task_result_callback()
+            if callback:
+                callback(
                     {
-                        "param": param_name,
-                        "full_key": full_key,
-                        "old_value": old_value,
-                        "new_value": normalized_value,
+                        "stage": "optimization_scheme_complete",
+                        "task": "modification",
+                        "result": get_msg("scheme_param_modified", lang, idx=scheme_idx),
+                        "task_id": task_id,
+                        "scheme_index": scheme_idx,
+                        "version": new_version,
                     }
                 )
-                print(f"[ChatExpert] 方案{scheme_idx}: {param_name} {old_value:.4f} → {new_value}")
-            else:
-                errors.append(f"方案{scheme_idx}中未找到参数'{param_name}'")
+        except Exception as exc:
+            errors.append(f"方案{scheme_idx}版本保存失败，修改未应用: {exc}")
 
-        if scheme_modifications:
-            # 更新 state 中的设计参数
-            design_params[scheme_key] = scheme
-            all_modifications.append(
-                {"scheme_idx": scheme_idx, "modifications": scheme_modifications}
-            )
-
-            # ========== 版本管理：创建新版本 ==========
-            print(
-                f"[ChatExpert] 版本管理检查: task_id={task_id}, hasattr={hasattr(memory, 'record_scheme_version')}"
-            )
-            if task_id and hasattr(memory, "record_scheme_version"):
-                # 获取当前版本
-                current_version = memory.get_current_scheme_version(task_id, scheme_idx)
-                new_version = current_version + 1
-                print(f"[ChatExpert] 当前版本: v{current_version}, 新版本: v{new_version}")
-
-                # 提取21维参数
-                params_21d = _extract_21d_params_from_scheme(scheme)
-                print(
-                    f"[ChatExpert] 提取21维参数: 成功={len(params_21d) == 21}, 长度={len(params_21d)}"
-                )
-
-                if params_21d:
-                    # 保存新版本CSV
-                    try:
-                        invoke_component_operation(
-                            "compressor",
-                            "write_versioned_scheme_csv",
-                            task_id,
-                            scheme_idx,
-                            new_version,
-                            params_21d,
-                        )
-                        reference = invoke_component_operation(
-                            "compressor",
-                            "describe_design_version",
-                            task_id,
-                            scheme_idx,
-                            new_version,
-                        )
-
-                        # 记录版本到memory
-                        modification_desc = "; ".join(
-                            [
-                                f"{m['param']}: {m['old_value']:.4f}→{m['new_value']:.4f}"
-                                for m in scheme_modifications
-                            ]
-                        )
-                        recorded_version = memory.record_scheme_version(
-                            task_id,
-                            scheme_idx,
-                            new_version,
-                            reference["artifact_id"],
-                            modification_desc,
-                            source="user_modification",
-                            params=scheme,
-                        )
-                        if recorded_version != new_version:
-                            raise RuntimeError(
-                                f"版本登记不一致：期望v{new_version}，实际v{recorded_version}"
-                            )
-                        update_design_ref_version(
-                            state,
-                            task_id,
-                            scheme_idx,
-                            new_version,
-                        )
-
-                        version_updates.append(
-                            {
-                                "scheme_idx": scheme_idx,
-                                "old_version": current_version,
-                                "new_version": new_version,
-                                "artifact_id": reference["artifact_id"],
-                            }
-                        )
-                        print(
-                            f"[ChatExpert] 方案{scheme_idx} 版本更新: v{current_version} → v{new_version}"
-                        )
-
-                        # 🆕 推送版本更新到前端
-                        task_result_callback = callbacks.get_task_result_callback()
-                        if task_result_callback:
-                            try:
-                                result_msg = get_msg("scheme_param_modified", lang, idx=scheme_idx)
-                                task_result_callback(
-                                    {
-                                        "stage": "optimization_scheme_complete",  # 复用优化完成事件
-                                        "task": "modification",
-                                        "result": result_msg,
-                                        "task_id": task_id,
-                                        "scheme_index": scheme_idx,
-                                        "version": new_version,
-                                    }
-                                )
-                                print(
-                                    f"[ChatExpert] ✅ 已推送方案{scheme_idx}修改通知到前端 (v{new_version})"
-                                )
-                            except Exception as push_e:
-                                print(f"[ChatExpert] 推送修改通知失败: {push_e}")
-                    except Exception as e:
-                        print(f"[ChatExpert] 版本管理失败: {e}")
-                        # 文件/版本记录失败时回滚 state，避免内存参数与 CSV 分叉。
-                        design_params[scheme_key] = original_scheme
-                        if all_modifications and all_modifications[-1]["scheme_idx"] == scheme_idx:
-                            all_modifications.pop()
-                        errors.append(f"方案{scheme_idx}版本保存失败，修改已回滚: {e}")
-                else:
-                    design_params[scheme_key] = original_scheme
-                    if all_modifications and all_modifications[-1]["scheme_idx"] == scheme_idx:
-                        all_modifications.pop()
-                    errors.append(f"方案{scheme_idx}无法提取完整21维参数，修改已回滚")
-
-    # 更新 state
     state["design_params"] = design_params
+    memory_schemes = memory.current_state.get("design_schemes", [])
+    for modification in all_modifications:
+        index = modification["scheme_idx"] - 1
+        if 0 <= index < len(memory_schemes):
+            memory_schemes[index] = dict(designs[index]["params_by_name"])
 
-    # 同步到记忆中的设计方案
-    if memory.current_state.get("design_schemes"):
-        for mod_info in all_modifications:
-            idx = mod_info["scheme_idx"] - 1
-            if 0 <= idx < len(memory.current_state["design_schemes"]):
-                for mod in mod_info["modifications"]:
-                    memory.current_state["design_schemes"][idx][mod["full_key"]] = mod["new_value"]
-
-    # 构建结果消息 - 支持 i18n
-    lang = get_lang_from_state(state)
+    changes = [
+        f"{item['param']}: {item['old_value']:.8g}->{item['new_value']:.8g}"
+        for group in all_modifications
+        for item in group["modifications"]
+    ]
     if all_modifications:
-        message = get_msg("param_modify_success", lang) + "\n\n"
-
-        for mod_info in all_modifications:
-            scheme_idx = mod_info["scheme_idx"]
-            # 显示版本信息
-            version_info = next((v for v in version_updates if v["scheme_idx"] == scheme_idx), None)
-            if version_info:
-                message += (
-                    get_msg(
-                        "scheme_version_update",
-                        lang,
-                        idx=scheme_idx,
-                        old=version_info["old_version"],
-                        new=version_info["new_version"],
-                    )
-                    + "\n"
-                )
-            else:
-                message += get_msg("scheme_no_version", lang, idx=scheme_idx) + "\n"
-
-            for mod in mod_info["modifications"]:
-                message += (
-                    f"- {mod['param']}: `{mod['old_value']:.4f}` → `{mod['new_value']:.4f}`\n"
-                )
-            message += "\n"
-
+        title = (
+            "✅ **Centrifugal parameter modification complete**"
+            if lang == "en"
+            else "✅ **离心压气机参数修改完成**"
+        )
+        lines = [title, ""]
+        for group in all_modifications:
+            update = next(
+                item for item in version_updates
+                if item["scheme_idx"] == group["scheme_idx"]
+            )
+            lines.append(
+                f"- 方案{group['scheme_idx']}: "
+                f"v{update['old_version']} -> v{update['new_version']}"
+            )
+            lines.extend(
+                f"  - {item['param']}: "
+                f"{item['old_value']:.8g} -> {item['new_value']:.8g}"
+                for item in group["modifications"]
+            )
         if errors:
-            message += "\n" + get_msg("partial_ops_failed", lang) + "\n"
-            for err in errors:
-                message += f"- {err}\n"
-
-        message += "\n" + get_msg("params_effective", lang)
-
-        # 处理后续任务
+            lines.extend(("", "未应用的修改：", *(f"- {error}" for error in errors)))
         if follow_up_tasks:
-            message += get_msg("follow_up_detected", lang, tasks=", ".join(follow_up_tasks))
-            # TODO: 可以在这里设置任务队列，让coordinator处理后续任务
-        else:
-            message += get_msg("can_continue_ops", lang)
-
+            state["pending_follow_up_tasks"] = list(follow_up_tasks)
+            state["modified_schemes"] = [
+                item["scheme_idx"] for item in all_modifications
+            ]
         return True, {
             "success": True,
-            "message": message,
+            "message": "\n".join(lines),
             "modifications": all_modifications,
             "version_updates": version_updates,
             "follow_up_tasks": follow_up_tasks or [],
+            "changes": changes,
         }
-    else:
-        error_msg = get_msg("param_modify_failed", lang) + "\n\n"
-        if errors:
-            reason_label = "Reason:" if lang == "en" else "原因："
-            error_msg += reason_label + "\n"
-            for err in errors:
-                error_msg += f"- {err}\n"
-        else:
-            error_msg += get_msg("modify_reason_failed", lang)
 
-        return True, {"success": False, "message": error_msg, "modifications": []}
+    message = "❌ 离心压气机参数修改失败"
+    if errors:
+        message += "\n\n" + "\n".join(f"- {error}" for error in errors)
+    return True, {"success": False, "message": message, "modifications": [], "changes": []}
 
+def _extract_22d_params_from_scheme(scheme: dict) -> list:
+    """Extract and validate the canonical centrifugal 22D vector."""
 
-def _extract_21d_params_from_scheme(scheme: dict) -> list:
-    """
-    从方案字典中提取21维参数列表
-
-    Args:
-        scheme: 方案字典（包含完整键名的21维参数）
-
-    Returns:
-        21维参数列表，按标准顺序排列
-    """
-    # 21维参数的标准顺序
-    param_order = [
-        "root_Angle_in（叶根进口金属角[°]）",
-        "root_Angle_out（叶根出口金属角[°]）",
-        "root_Chord（叶根弦长[m]）",
-        "root_THmax_CH（叶根最大相对厚度[%]）",
-        "root_THmaxP（叶根最大相对厚度位置[-]）",
-        "root_SWA（叶根掠[m]）",
-        "root_BOWA（叶根弯[m]）",
-        "mid_Angle_in（叶中进口金属角[°]）",
-        "mid_Angle_out（叶中出口金属角[°]）",
-        "mid_Chord（叶中弦长[m]）",
-        "mid_THmax_CH（叶中最大相对厚度[%]）",
-        "mid_THmaxP（叶中最大相对厚度位置[-]）",
-        "mid_SWA（叶中掠[m]）",
-        "mid_BOWA（叶中弯[m]）",
-        "tip_Angle_in（叶顶进口金属角[°]）",
-        "tip_Angle_out（叶顶出口金属角[°]）",
-        "tip_Chord（叶顶弦长[m]）",
-        "tip_THmax_CH（叶顶最大相对厚度[%]）",
-        "tip_THmaxP（叶顶最大相对厚度位置[-]）",
-        "tip_SWA（叶顶掠[m]）",
-        "tip_BOWA（叶顶弯[m]）",
-    ]
-
-    params = []
-    missing_keys = []
-
-    for key in param_order:
-        value = scheme.get(key)
-        if value is not None:
-            params.append(float(value))
-        else:
-            missing_keys.append(key)
-
-    if missing_keys:
-        print(f"[_extract_21d] 警告: 方案缺少 {len(missing_keys)} 个参数: {missing_keys[:3]}...")
+    if not isinstance(scheme, Mapping):
         return []
-
-    print(f"[_extract_21d] 成功提取 {len(params)} 维参数")
-    return params
-
+    if isinstance(scheme.get("params_22d"), (list, tuple)):
+        source: Any = scheme["params_22d"]
+    elif isinstance(scheme.get("params_by_name"), Mapping):
+        source = scheme["params_by_name"]
+    else:
+        source = scheme
+    try:
+        return validate_params_22d(source)
+    except (TypeError, ValueError):
+        return []
 
 def _stream_contextual_chat_response(
     llm: Any,
@@ -1348,6 +1208,245 @@ def _stream_contextual_chat_response(
             retried = True
 
 
+def _saved_compressor_scheme_report(
+    text: str, state: Mapping[str, Any]
+) -> str | None:
+    """Render an exact read-only table for saved compressor-scheme questions."""
+
+    normalized = str(text or "").casefold()
+    if not re.search(
+        r"哪个设计|哪(?:个|一).*方案|最接近|已有方案|当前设计|"
+        r"方案\s*\d+.{0,10}(?:参数|性能)|"
+        r"(?:它|这个方案|该方案|当前方案).{0,8}(?:参数|性能)|"
+        r"设计参数|22\s*维参数|预测性能|比较.*(?:参数|性能)|"
+        r"对比.*(?:参数|性能)|(?:参数|性能).*(?:比较|对比)|"
+        r"哪个更好|哪个好|孰优|区别|差异|表格",
+        normalized,
+    ):
+        return None
+    if re.search(
+        r"重新(?:设计|生成|评估|预测)|生成(?:新)?方案|创建(?:新)?方案|"
+        r"帮我(?:设计|生成|评估|预测)|执行(?:评估|预测)|"
+        r"优化|可视化|仿真|求解|cfd|numeca|cfx",
+        normalized,
+    ) and not re.search(
+        r"(?:不要|无需|不需要|不再|别)\s*(?:重新)?\s*"
+        r"(?:设计|生成|评估|预测|优化|可视化|仿真|求解)",
+        normalized,
+    ):
+        return None
+
+    design_params = state.get("design_params")
+    if not isinstance(design_params, Mapping):
+        return None
+    designs = design_params.get("designs")
+    if not isinstance(designs, list) or not designs:
+        return None
+    targets = state.get("performance_targets")
+    if not isinstance(targets, Mapping) or not targets:
+        targets = design_params.get("target_performance")
+    targets = targets if isinstance(targets, Mapping) else {}
+    saved_performance = state.get("performance_by_scheme")
+    saved_performance = (
+        saved_performance if isinstance(saved_performance, Mapping) else {}
+    )
+
+    rows: list[dict[str, Any]] = []
+    metric_names = ("MassOut", "PressRatio", "IsEff2")
+    for ordinal, design in enumerate(designs, start=1):
+        if not isinstance(design, Mapping):
+            continue
+        scheme = int(design.get("rank") or ordinal)
+        performance = saved_performance.get(str(scheme)) or saved_performance.get(scheme)
+        if not isinstance(performance, Mapping):
+            performance = design.get("predicted_performance")
+        performance = performance if isinstance(performance, Mapping) else {}
+        errors: dict[str, float | None] = {}
+        finite_errors: list[float] = []
+        for metric in metric_names:
+            try:
+                actual = float(performance[metric])
+                target = float(targets[metric])
+                error = abs(actual - target) / abs(target) if target != 0.0 else abs(actual)
+                if not math.isfinite(error):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                errors[metric] = None
+            else:
+                errors[metric] = error
+                finite_errors.append(error)
+        rows.append(
+            {
+                "scheme": scheme,
+                "performance": performance,
+                "errors": errors,
+                "score": sum(finite_errors) if len(finite_errors) == 3 else math.inf,
+                "params": design.get("params_by_name"),
+                "raw_params": design.get("params_22d"),
+            }
+        )
+    if not rows:
+        return None
+    requested_schemes: list[int] = []
+    for match in re.finditer(r"方案\s*(\d+)", normalized):
+        scheme = int(match.group(1))
+        if scheme not in requested_schemes:
+            requested_schemes.append(scheme)
+    available_schemes = {int(row["scheme"]) for row in rows}
+    unavailable_schemes = [
+        scheme for scheme in requested_schemes if scheme not in available_schemes
+    ]
+    if unavailable_schemes:
+        missing = "、".join(str(item) for item in unavailable_schemes)
+        available = "、".join(str(item) for item in sorted(available_schemes))
+        return (
+            f"当前压气机工作区不存在方案{missing}；已保存的方案为：{available}。"
+            "本次只查询已有会话数据，没有重新设计、评估或启动仿真。"
+        )
+    closest = min(rows, key=lambda item: (float(item["score"]), int(item["scheme"])))
+
+    def _number(value: Any) -> str:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return "—"
+        return f"{number:.6g}" if math.isfinite(number) else "—"
+
+    def _percent(value: Any) -> str:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return "—"
+        return f"{number * 100:.4f}%" if math.isfinite(number) else "—"
+
+    lines = [
+        "以下直接读取当前已保存的压气机方案，没有重新设计或重新运行性能评估。",
+        "",
+        "| 方案 | 流量 MassOut (kg/s) | 流量误差 | 总压比 PressRatio | 压比误差 | 等熵效率 IsEff2 | 效率误差 | 三指标相对误差和 |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for row in sorted(rows, key=lambda item: int(item["scheme"])):
+        performance = row["performance"]
+        errors = row["errors"]
+        label = f"方案{row['scheme']}"
+        if row is closest and math.isfinite(float(row["score"])):
+            label += "（最接近目标）"
+        lines.append(
+            f"| {label} | {_number(performance.get('MassOut'))} | "
+            f"{_percent(errors.get('MassOut'))} | "
+            f"{_number(performance.get('PressRatio'))} | "
+            f"{_percent(errors.get('PressRatio'))} | "
+            f"{_percent(performance.get('IsEff2'))} | "
+            f"{_percent(errors.get('IsEff2'))} | "
+            f"{_percent(row['score'])} |"
+        )
+    if math.isfinite(float(closest["score"])):
+        lines.extend(
+            [
+                "",
+                f"按三个指标绝对相对误差等权求和，**方案{closest['scheme']}最接近当前设计目标**；"
+                "该判据只用于回答本次‘最接近’查询。",
+            ]
+        )
+
+    requested_rows = [
+        row for row in rows if int(row["scheme"]) in requested_schemes
+    ]
+    show_all_parameters = bool(
+        re.search(r"全部|所有|每个|各个|分别|方案\s*\d.*方案\s*\d|all|each", normalized)
+    )
+    parameter_rows = (
+        requested_rows
+        if requested_rows
+        else rows
+        if show_all_parameters
+        else [closest]
+    )
+    include_parameters = bool(re.search(r"参数|22\s*维|parameters?", normalized))
+    for row in parameter_rows if include_parameters else []:
+        params = row.get("params")
+        if not isinstance(params, Mapping):
+            raw = row.get("raw_params")
+            if isinstance(raw, list) and len(raw) == len(BLADE_22D_PARAMS_ORDER):
+                params = dict(zip(BLADE_22D_PARAMS_ORDER, raw, strict=True))
+        if not isinstance(params, Mapping):
+            continue
+        lines.extend(
+            [
+                "",
+                f"方案{row['scheme']}的 22 维设计参数：",
+                "",
+                "| 参数 | 叶根 span=0 | 叶顶 span=1 |",
+                "|---|---:|---:|",
+            ]
+        )
+        for root_name, tip_name in zip(
+            BLADE_22D_PARAMS_ORDER[:11],
+            BLADE_22D_PARAMS_ORDER[11:],
+            strict=True,
+        ):
+            parameter = root_name.removeprefix("span=0.")
+            lines.append(
+                f"| `{parameter}` | {_number(params.get(root_name))} | "
+                f"{_number(params.get(tip_name))} |"
+            )
+    lines.append(
+        "\n以上性能均为 ViT 代理模型预测值，尚不是 CFD 实际求解性能。"
+    )
+    return "\n".join(lines)
+
+
+def organize_structured_chat_answer(
+    question: str,
+    structured_answer: str,
+    state: Mapping[str, Any],
+) -> str:
+    """Append a DeepSeek interpretation without letting it rewrite fact tables."""
+
+    if not state.get("_organize_structured_answer") or not re.search(
+        r"为什么|解释|分析|建议|哪个好|哪个更好|最接近|比较|对比|差异|"
+        r"why|explain|analy[sz]e|recommend|better|closest|compare|difference",
+        question,
+        re.IGNORECASE,
+    ):
+        return structured_answer
+    prompt = f"""你是 EngineAgent 的统一聊天智能体。程序已经生成了下面的权威事实区。
+
+用户问题：{question}
+
+权威事实区：
+{structured_answer[:12000]}
+
+请只补充一个简短的“分析与结论”，要求：
+1. 不重写、不复制表格，不修改任何数值、单位、方案编号或数据来源；
+2. 仅依据事实区解释排序、差异或结论，不能补造未出现的数据；
+3. 最多4个要点；如果事实不足，明确说明不足；
+4. 不得声称已启动任何设计、优化或仿真任务；
+5. 不使用 LaTeX 命令，公式一律写成普通文本。"""
+    try:
+        llm = create_llm(temperature=0.1)
+        response = track_llm_call(
+            llm,
+            [HumanMessage(content=prompt)],
+            caller="unified_chat",
+            task_label="structured_interpretation",
+        )
+        content = getattr(response, "content", "")
+        if isinstance(content, list):
+            content = "".join(
+                str(item.get("text", "")) if isinstance(item, Mapping) else str(item)
+                for item in content
+            )
+        interpretation = str(content or "").strip()
+        if not interpretation:
+            return structured_answer
+        interpretation = _guard_execution_claim(interpretation, state, get_memory())
+        return structured_answer + "\n\n### DeepSeek 分析与结论\n\n" + interpretation
+    except Exception as exc:
+        print(f"[UnifiedChat] DeepSeek结构化结果解读失败，保留权威事实区：{type(exc).__name__}")
+        return structured_answer
+
+
 def chat_expert_node(state: MultiAgentState) -> MultiAgentState:
     """
     闲聊专家Agent（增强版）- 具备上下文感知能力的智能对话助手
@@ -1376,6 +1475,8 @@ def chat_expert_node(state: MultiAgentState) -> MultiAgentState:
 
     print(f"[ChatExpert] 上下文摘要长度: {len(context_summary)} 字符")
     print(f"[ChatExpert] 任务执行记录数: {len(memory.task_executions)}")
+
+    saved_scheme_response = _saved_compressor_scheme_report(user_input, state)
 
     # ==================== 1.5 【新增】检测是否是"修改参数"任务 ====================
     # 在多任务模式下，优先使用 task_context（更精确），否则用 user_input
@@ -1693,49 +1794,44 @@ def chat_expert_node(state: MultiAgentState) -> MultiAgentState:
     language_instruction = get_llm_language_instruction(lang)  # 获取语言指令
 
     if lang == "en":
-        system_prompt = f"""# Compressor Blade Intelligent Design System - Chat Assistant
+        system_prompt = f"""# EngineAgent Unified Chat Assistant
 
 {language_instruction}
 
 ## System Capabilities
-This is a multi-agent collaboration platform with the following capabilities:
-1. **Blade Design**: Generate blade designs based on performance targets (flow rate, efficiency, pressure ratio) using diffusion models
-2. **Performance Evaluation**: Predict blade aerodynamic performance using machine learning models
-3. **Design Optimization**: Improve specified performance metrics through iterative optimization
-4. **3D Visualization**: Generate three-dimensional geometry images of blades
+This is one shared conversation for the overall engine, centrifugal compressor,
+turbine and combustor workspaces. Engineering execution remains delegated to
+the corresponding domain workflows.
 
 ## Your Role
 You are the core dialogue assistant of this intelligent design system. With full session context memory, you can:
 1. **Understand User Intent**: Accurately understand user questions about task results, professional knowledge, or casual chat
 2. **Analyze Task Results**: Analyze design parameters, evaluation results, optimization data from context
 3. **Compare & Suggest**: Compare design goals with actual results, identify gaps, provide improvement suggestions
-4. **Professional Answers**: Answer professional questions about blade design
+4. **Professional Answers**: Answer questions about the whole engine and every component
 5. **Friendly Communication**: Communicate in a friendly, professional manner
 
 ## Response Principles
-1. **Utilize Context**: If the question relates to previous tasks (e.g., "how is my scheme's efficiency"), directly reference specific data
+1. **Utilize Context**: If the question relates to previous tasks (e.g., "how is my scheme's IsEff2"), directly reference specific data
 2. **Data-Driven**: Reference specific values and percentages when analyzing
 3. **Professional but Clear**: Use technical terms while ensuring understanding
 4. **Proactive Suggestions**: Actively suggest improvements when issues are found
 5. **Clear Format**: Use Markdown format with clear paragraphs and highlights"""
     else:
-        system_prompt = f"""# 航空发动机压气机叶片智能设计系统 - 对话助手
+        system_prompt = f"""# EngineAgent 航空发动机统一聊天智能体
 
 {language_instruction}
 
 ## 系统能力
-本系统是一个多智能体协作平台，包含以下专业能力：
-1. **叶片设计**：基于扩散模型，根据性能目标（流量、效率、压比）生成叶片设计方案
-2. **性能评估**：使用机器学习模型预测叶片的气动性能
-3. **设计优化**：通过迭代优化提升指定性能指标
-4. **3D可视化**：生成叶片的三维几何图像
+这是总体、离心压气机、涡轮和燃烧室共用的一段连续对话。你负责统一查询、
+比较和解释会话中的已有结果；真正的设计、优化、几何与仿真执行仍由对应工程工作流完成。
 
 ## 你的角色
 你是这个智能设计系统的核心对话助手。你拥有完整的会话上下文记忆，能够：
 1. **理解用户意图**：准确理解用户的问题，无论是关于任务结果、专业知识还是闲聊
 2. **分析任务结果**：根据上下文中的设计参数、评估结果、优化数据等，进行专业分析
 3. **对比与建议**：对比设计目标与实际结果，识别差距，提供改进建议
-4. **专业解答**：回答叶片设计相关的专业问题
+4. **专业解答**：回答总体及各部件相关的专业问题
 5. **友好交流**：以亲切、专业的方式与用户交流
 
 ## 回答原则
@@ -1760,7 +1856,7 @@ You are the core dialogue assistant of this intelligent design system. With full
 → 结合上下文（如当前正在设计的叶片）给出相关的专业解答
 
 ### 用户闲聊
-→ 友好回应，适当关联到叶片设计领域"""
+→ 友好回应，适当关联到航空发动机总体与部件设计领域"""
 
     # ==================== 3. 构建完整的 Prompt ====================
     # 如果是分析/建议请求，添加特定的分析指导
@@ -1815,6 +1911,7 @@ You are the core dialogue assistant of this intelligent design system. With full
 5. Maintain a professional but friendly tone
 6. CRITICAL: Distinguish between ML-predicted evaluation results and actual CFD simulation results
 7. CRITICAL: Never say an engineering task has started, is running, or was submitted unless this turn actually dispatched it and created a matching run; otherwise ask for confirmation
+8. Do not use LaTeX commands; write formulas as plain text
 
 Please answer the user's question directly:"""
         current_question_label = "## Current User Question"
@@ -1827,6 +1924,7 @@ Please answer the user's question directly:"""
 5. 语气专业但友好
 6. 关键：严格区分ML预测评估结果和CFD仿真真实结果，不可混淆
 7. 关键：除非本轮已真实分派任务并创建匹配的工程 run，否则不得声称任务已启动、正在运行或已提交；应改为请求用户确认
+8. 不使用 LaTeX 命令，公式统一写成普通文本，避免网页安全清洗导致显示缺失
 
 请直接回答用户的问题："""
         current_question_label = "## 用户当前问题"
@@ -1848,10 +1946,16 @@ Please answer the user's question directly:"""
 {answer_requirements}"""
 
     # ==================== 4. 调用 LLM 生成回答（流式输出）====================
-    try:
+    if saved_scheme_response is not None:
+        _send_stream_start()
+        response = organize_structured_chat_answer(
+            user_input, saved_scheme_response, state
+        )
+    else:
+        try:
         # 组装完整 prompt；若本地估算超窗，先压缩较早对话再重建投影。
-        def _build_chat_prompt(context_text: str) -> str:
-            return f"""{system_prompt}
+            def _build_chat_prompt(context_text: str) -> str:
+                return f"""{system_prompt}
 
 ---
 
@@ -1867,36 +1971,32 @@ Please answer the user's question directly:"""
 
 {answer_requirements}"""
 
-        llm = create_llm(temperature=0.5)  # 中等温度，平衡准确性和创造性
+            llm = create_llm(temperature=0.5)  # 中等温度，平衡准确性和创造性
 
-        print(f"[ChatExpert] 开始流式生成上下文感知回答...")
-        _send_stream_start()
-        response = _stream_contextual_chat_response(
-            llm,
-            memory,
-            state,
-            context_summary,
-            _build_chat_prompt,
-        )
+            print(f"[ChatExpert] 开始流式生成上下文感知回答...")
+            _send_stream_start()
+            response = _stream_contextual_chat_response(
+                llm,
+                memory,
+                state,
+                context_summary,
+                _build_chat_prompt,
+            )
 
-    except Exception as e:
-        print(f"[ChatExpert] LLM调用失败: {e}")
-        import traceback
+        except Exception as e:
+            print(f"[ChatExpert] LLM调用失败: {e}")
+            import traceback
 
-        traceback.print_exc()
+            traceback.print_exc()
 
-        # 降级回复
-        response = f"""抱歉，在处理您的问题时遇到了一些问题。
+            # 降级回复
+            response = f"""抱歉，组织本次答复时遇到了问题，本轮没有启动工程程序。
 
 您的问题是："{user_input}"
 
-我是航空发动机叶片设计助手，可以帮您：
-- 根据性能目标（流量、效率、压比）设计叶片方案
-- 评估设计的性能表现
-- 生成叶片的三维可视化图像
-- 优化设计方案
+我是航空发动机多部件智能设计助手，可以读取和解释当前会话中的总体、压气机、燃烧室与涡轮设计、仿真及后处理结果，也可以继续执行相应工程任务。
 
-请重新描述您的需求，或者告诉我具体想要什么帮助。"""
+请重试刚才的问题；如果需要读取指定结果，也可以补充部件、方案编号和结果类型。"""
 
     response = _guard_execution_claim(response, state, memory)
     if response:
@@ -1949,6 +2049,7 @@ __all__ = [
     "_execute_simulation_config_modification",
     "_execute_per_scheme_modifications",
     "_execute_param_modification_versioned",
-    "_extract_21d_params_from_scheme",
+    "_extract_22d_params_from_scheme",
     "chat_expert_node",
+    "organize_structured_chat_answer",
 ]

@@ -188,8 +188,9 @@ def execute_cfd_tasks(
     task_id: str | None,
     version: int | None,
     initial_state: Mapping[str, Any],
-    outlet_pressure: float = 6000.0,
+    outlet_pressure: float = 1.8010919,
     partition: int = 20,
+    max_iterations: int | None = None,
     enable_web_monitor: bool = True,
     web_port: int = 5001,
     steps: CfdStageSteps | None = None,
@@ -231,6 +232,7 @@ def execute_cfd_tasks(
                 outlet_pressure,
                 task_id=task_id,
                 version=version,
+                max_iterations=max_iterations,
             )
             if step_result.get("status") != "success":
                 result.update(status="error", message=step_result.get("message", "网格前处理失败"))
@@ -427,8 +429,9 @@ def run_full_simulation(
     task_timestamp: str | None = None,
     task_id: str | None = None,
     version: int | None = None,
-    outlet_pressure: float = 6000.0,
+    outlet_pressure: float = 1.8010919,
     partition: int = 20,
+    max_iterations: int | None = None,
     enable_web_monitor: bool = True,
     web_port: int = 5001,
     force_recalculate: bool = False,
@@ -478,6 +481,7 @@ def run_full_simulation(
                 initial_state=state,
                 outlet_pressure=outlet_pressure,
                 partition=partition,
+                max_iterations=max_iterations,
                 enable_web_monitor=enable_web_monitor,
                 web_port=web_port,
             )

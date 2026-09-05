@@ -40,6 +40,7 @@ def _save_result(
     status="succeeded",
     attempt=1,
     finished_at=None,
+    metadata=None,
 ):
     result_path = f"runs/{run_id}/result"
     repository.save_run(
@@ -53,6 +54,7 @@ def _save_result(
         status=status,
         result_path=result_path,
         finished_at=finished_at,
+        metadata=metadata,
     )
     if status != "succeeded":
         return
@@ -278,3 +280,52 @@ def test_production_status_projects_verified_artifact_urls_without_server_paths(
     assert status["run_id"] == "r_6666666666666666"
     assert status["artifacts"][0]["url"] == "/api/artifacts/a_6666666666666666"
     assert str(runtime_paths.data_dir) not in json.dumps(result)
+
+
+def test_production_status_uses_exact_design_version_and_preserves_partial_state(tmp_path):
+    _, repository, run_manager, engineering = _stack(tmp_path)
+    target_task_id = "task_20260721_170000"
+    _save_result(
+        repository,
+        run_id="r_7777777777777777",
+        artifact_id="a_7777777777777777",
+        session_id="session-1",
+        task_id=target_task_id,
+        scheme_index=2,
+        version=2,
+        kind="cfd",
+        finished_at="2026-07-21T01:00:00+00:00",
+        metadata={"domain_status": "partial"},
+    )
+    _save_result(
+        repository,
+        run_id="r_8888888888888888",
+        artifact_id="a_8888888888888888",
+        session_id="session-1",
+        task_id="task_20260721_180000",
+        scheme_index=2,
+        version=9,
+        kind="cfd",
+        finished_at="2026-07-21T02:00:00+00:00",
+    )
+    execution = ExecutionContext(
+        session_id="session-1",
+        execution_id="exec-5",
+        turn_id="turn-5",
+        metadata={"run_manager": run_manager, "session_repository": repository},
+    )
+
+    with engineering.bind(execution):
+        result = cfd_status_check_tool(
+            2,
+            task_id=target_task_id,
+            version=2,
+        )
+
+    status = result["cfd_status"]
+    assert status["run_id"] == "r_7777777777777777"
+    assert status["design_task_id"] == target_task_id
+    assert status["design_version"] == 2
+    assert status["run_status"] == "partial"
+    assert status["publication_status"] == "succeeded"
+    assert status["domain_status"] == "partial"

@@ -13,6 +13,7 @@ from engine_agent.agents.compressor import (
 )
 from engine_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
 from engine_agent.agents.state import AgentNames
+from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 
 
 class _CoordinatorMemory:
@@ -22,7 +23,15 @@ class _CoordinatorMemory:
 
 class _OptimizationMemory:
     def get_active_task_id(self):
-        return None
+        return "task_20260724_110000_pso"
+
+    def get_current_scheme_version(self, _task_id: str, _scheme_index: int) -> int:
+        return 1
+
+    def get_scheme_csv_path(
+        self, task_id: str, scheme_index: int, version: int
+    ) -> str:
+        return f"C:\\tmp\\{task_id}_scheme{scheme_index}_v{version}.csv"
 
 
 class _WorkflowMemory:
@@ -136,11 +145,16 @@ def test_unconditional_pso_reaches_optimization_tool_once_above_design_baseline(
         del state
         if tool_name == "blade_performance_evaluation_tool":
             return {
-                "第1个设计性能结果": {
-                    "mass flow rate（预测流量[kg/s]）": 15.0,
-                    "isentropic efficiency（预测等熵效率[-]）": 0.860,
-                    "total pressure ratio（预测总压比[-]）": 1.5,
-                }
+                "predictions": [
+                    {
+                        "rank": 1,
+                        "performance": {
+                            "IsEff2": 0.860,
+                            "MassOut": 0.8566,
+                            "PressRatio": 4.6757,
+                        },
+                    }
+                ]
             }
         assert tool_name == "blade_optimization_tool"
         optimizer_calls.append(payload)
@@ -149,12 +163,12 @@ def test_unconditional_pso_reaches_optimization_tool_once_above_design_baseline(
     extracted = json.dumps(
         {
             "algorithm": "pso",
-            "flow_target": "equal",
-            "flow_value": 15.0,
-            "efficiency_target": "equal",
-            "efficiency_value": 0.85,
-            "pressure_ratio_target": "equal",
-            "pressure_ratio_value": 1.5,
+            "MassOut_target": "equal",
+            "MassOut_value": 0.8566,
+            "IsEff2_target": "maximize",
+            "IsEff2_value": None,
+            "PressRatio_target": "equal",
+            "PressRatio_value": 4.6757,
         },
         ensure_ascii=False,
     )
@@ -171,9 +185,14 @@ def test_unconditional_pso_reaches_optimization_tool_once_above_design_baseline(
     )
     monkeypatch.setattr(optimization, "_extract_version_info", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(optimization, "get_memory", lambda: _OptimizationMemory())
+    monkeypatch.setattr(
+        optimization,
+        "read_design_params",
+        lambda *_args, **_kwargs: list(BLADE_22D_BASELINE),
+    )
     monkeypatch.setattr(optimization, "invoke_registered_tool", fake_tool)
 
-    design = {key: float(index) for index, key in enumerate(DESIGN_PARAMETER_KEYS, start=1)}
+    design = dict(zip(DESIGN_PARAMETER_KEYS, BLADE_22D_BASELINE, strict=True))
     state = {
         "user_input": "请执行",
         "original_user_input": (
@@ -192,14 +211,29 @@ def test_unconditional_pso_reaches_optimization_tool_once_above_design_baseline(
         "has_conditional_logic": False,
         "selected_scheme_indices": [1],
         "performance_targets": {
-            "flow_rate": 15.0,
-            "efficiency": 0.85,
-            "pressure_ratio": 1.5,
+            "MassOut": 0.8566,
+            "IsEff2": 0.7568,
+            "PressRatio": 4.6757,
         },
         "performance_by_scheme": {
-            "1": {"flow_rate": 15.0, "efficiency": 0.860, "pressure_ratio": 1.5}
+            "1": {"MassOut": 0.8566, "IsEff2": 0.860, "PressRatio": 4.6757}
         },
-        "design_params": {"第1个设计结果": design},
+        "design_params": {
+            "task_id": "task_20260724_110000_pso",
+            "parameter_contract": "centrifugal-22d-v1",
+            "designs": [
+                {
+                    "rank": 1,
+                    "params_22d": list(design.values()),
+                    "params_by_name": design,
+                    "predicted_performance": {
+                        "IsEff2": 0.860,
+                        "MassOut": 0.8566,
+                        "PressRatio": 4.6757,
+                    },
+                }
+            ],
+        },
         "task_results": {},
         "optimization_config": None,
         "use_existing_result": True,
@@ -210,21 +244,21 @@ def test_unconditional_pso_reaches_optimization_tool_once_above_design_baseline(
     assert len(optimizer_calls) == 1
     call = optimizer_calls[0]
     assert call["algorithm"] == "pso"
-    assert call["initial_performance"]["efficiency"] == 0.860
+    assert call["initial_performance"]["IsEff2"] == 0.860
     assert call["optimization_config"] == {
-        "flow_target": "equal",
-        "flow_value": 15.0,
-        "efficiency_target": "maximize",
-        "efficiency_value": None,
-        "pressure_ratio_target": "equal",
-        "pressure_ratio_value": 1.5,
+        "MassOut_target": "equal",
+        "MassOut_value": 0.8566,
+        "IsEff2_target": "maximize",
+        "IsEff2_value": None,
+        "PressRatio_target": "equal",
+        "PressRatio_value": 4.6757,
         "constraint_mode": "hard",
-        "flow_tolerance": 0.02,
-        "efficiency_tolerance": 0.02,
-        "pressure_ratio_tolerance": 0.02,
-        "flow_penalty_weight": 0.01,
-        "efficiency_penalty_weight": 0.01,
-        "pressure_ratio_penalty_weight": 0.01,
+        "MassOut_tolerance": 0.02,
+        "IsEff2_tolerance": 0.02,
+        "PressRatio_tolerance": 0.02,
+        "MassOut_penalty_weight": 0.01,
+        "IsEff2_penalty_weight": 0.01,
+        "PressRatio_penalty_weight": 0.01,
     }
     assert "mock optimizer stopped after invocation" in result["error_message"]
 
@@ -277,7 +311,7 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
     memory = _WorkflowMemory(task_id)
     optimizer_calls = []
     simulation_calls = []
-    base_design = {key: float(index) for index, key in enumerate(DESIGN_PARAMETER_KEYS, start=1)}
+    base_design = dict(zip(DESIGN_PARAMETER_KEYS, BLADE_22D_BASELINE, strict=True))
 
     def fake_component_operation(_component, operation, *args, **_kwargs):
         if operation == "write_versioned_scheme_csv":
@@ -298,14 +332,25 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
     def fake_optimization_tool(_component, tool_name, payload, *, state):
         del state
         if tool_name == "blade_performance_evaluation_tool":
-            return {}
+            return {
+                "predictions": [
+                    {
+                        "rank": 3,
+                        "performance": {
+                            "IsEff2": 0.760,
+                            "MassOut": 0.8566,
+                            "PressRatio": 4.6757,
+                        },
+                    }
+                ]
+            }
         assert tool_name == "blade_optimization_tool"
         optimizer_calls.append(dict(payload))
         initial = dict(payload["initial_performance"])
         optimized_by_algorithm = {
-            "ga": {"flow": 15.0, "efficiency": 0.865, "pressure_ratio": 1.5},
-            "pso": {"flow": 15.0, "efficiency": 0.88, "pressure_ratio": 1.5},
-            "de": {"flow": 15.0, "efficiency": 0.87, "pressure_ratio": 1.5},
+            "ga": {"IsEff2": 0.762, "MassOut": 0.8566, "PressRatio": 4.6757},
+            "pso": {"IsEff2": 0.768, "MassOut": 0.8566, "PressRatio": 4.6757},
+            "de": {"IsEff2": 0.765, "MassOut": 0.8566, "PressRatio": 4.6757},
         }
         algorithm_results = []
         for offset, name in enumerate(payload["algorithms"], start=1):
@@ -318,7 +363,7 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
                     "feasible": True,
                     "constraint_violation": 0.0,
                     "optimized_design": [
-                        value + offset * 0.01 for value in payload["initial_design"]
+                        value + offset * 0.00001 for value in payload["params_22d"]
                     ],
                     "initial_performance": initial,
                     "optimized_performance": optimized,
@@ -330,7 +375,7 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
                                 (optimized[metric] - initial[metric]) / initial[metric] * 100
                             ),
                         }
-                        for metric in ("flow", "efficiency", "pressure_ratio")
+                        for metric in ("IsEff2", "MassOut", "PressRatio")
                     },
                     "history": [],
                 }
@@ -380,9 +425,9 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
                     "post": {
                         "status": "success",
                         "performance": {
-                            "flow_rate": 15.0,
-                            "efficiency": 0.87,
-                            "pressure_ratio": 1.5,
+                            "IsEff2": 0.765,
+                            "MassOut": 0.8566,
+                            "PressRatio": 4.6757,
                         },
                     },
                 }
@@ -398,6 +443,8 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
     class _ExecutionSettings:
         cfd_max_concurrency = 2
         structural_max_concurrency = 2
+        cfx_solve_partitions = 30
+        cfx_max_iterations = 10
 
         @staticmethod
         def environment_value(_name: str, default: str) -> str:
@@ -431,11 +478,11 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
             content=json.dumps(
                 {
                     "algorithm": "pso",
-                    "flow_target": "equal",
-                    "flow_value": 15.0,
-                    "efficiency_target": "maximize",
-                    "pressure_ratio_target": "equal",
-                    "pressure_ratio_value": 1.5,
+                    "MassOut_target": "equal",
+                    "MassOut_value": 0.8566,
+                    "IsEff2_target": "maximize",
+                    "PressRatio_target": "equal",
+                    "PressRatio_value": 4.6757,
                     "constraint_mode": "hard",
                 },
                 ensure_ascii=False,
@@ -475,8 +522,16 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
     assert state["target_agent"] == AgentNames.DESIGN_EXPERT
 
     queue = list(state["task_queue"])
-    while state.get("next_action") != "to_end":
-        current_task = queue[state["current_task_index"]]
+    active_queue = list(queue)
+    dispatches_before_confirmation = []
+    while state.get("next_action") != "to_end" or state.get("pending_action"):
+        if state.get("pending_action"):
+            dispatches_before_confirmation = list(state["_task_dispatches"])
+            state["user_input"] = "确认执行"
+            state = coordinator.coordinator_node(state)
+            active_queue = list(state["task_queue"])
+            continue
+        current_task = active_queue[state["current_task_index"]]
         target_agent = state["target_agent"]
         assert state["_task_dispatches"][-1]["task_id"] == current_task
 
@@ -492,22 +547,31 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
                 ],
             }
             design_params = {
-                f"第{scheme_index}个设计结果": dict(base_design) for scheme_index in range(1, 6)
+                "task_id": task_id,
+                "scheme_count": 5,
+                "parameter_contract": "centrifugal-22d-v1",
+                "design_ref": design_ref,
+                "designs": [
+                    {
+                        "rank": scheme_index,
+                        "params_22d": list(base_design.values()),
+                        "params_by_name": dict(base_design),
+                        "predicted_performance": {
+                            "IsEff2": 0.760,
+                            "MassOut": 0.8566,
+                            "PressRatio": 4.6757,
+                        },
+                    }
+                    for scheme_index in range(1, 6)
+                ],
             }
-            design_params.update(
-                {
-                    "task_id": task_id,
-                    "scheme_count": 5,
-                    "design_ref": design_ref,
-                }
-            )
             state["design_params"] = design_params
             state["active_design_ref"] = design_ref
             state["selected_scheme_indices"] = [3]
             state["performance_targets"] = {
-                "flow_rate": 15.0,
-                "efficiency": 0.85,
-                "pressure_ratio": 1.5,
+                "MassOut": 0.8566,
+                "IsEff2": 0.7568,
+                "PressRatio": 4.6757,
             }
             state["task_results"][current_task] = design_params
             memory.set_active_design_ref(design_ref, [3])
@@ -516,9 +580,9 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
             state["evaluation_results"] = {"status": "completed", "scheme_index": 3}
             state["performance_by_scheme"] = {
                 "3": {
-                    "flow_rate": 15.0,
-                    "efficiency": 0.86,
-                    "pressure_ratio": 1.5,
+                    "MassOut": 0.8566,
+                    "IsEff2": 0.760,
+                    "PressRatio": 4.6757,
                 }
             }
             state["task_results"][current_task] = state["evaluation_results"]
@@ -560,8 +624,9 @@ def test_full_seven_instance_plan_dispatches_both_simulations_independently(
         "simulate_2",
         "chat",
     ]
+    all_dispatches = [*dispatches_before_confirmation, *state["_task_dispatches"]]
     assert [
-        (item["task_id"], item["task_type"], item["subtype"]) for item in state["_task_dispatches"]
+        (item["task_id"], item["task_type"], item["subtype"]) for item in all_dispatches
     ] == [
         ("design", "design", None),
         ("evaluate", "evaluate", None),

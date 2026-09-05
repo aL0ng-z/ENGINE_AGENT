@@ -162,7 +162,24 @@ def test_valid_followup_task_switch_clears_both_pending_fields(monkeypatch) -> N
 
     assert result["pending_agent"] is None
     assert result["pending_interaction"] is None
-    assert result["target_agent"] == AgentNames.DESIGN_EXPERT
+
+
+def test_fast_mode_followup_task_switch_never_calls_llm(monkeypatch) -> None:
+    state = _followup_state("取消")
+    state["planning_mode"] = "fast"
+    monkeypatch.setattr(coordinator, "get_memory", lambda: _Memory())
+    monkeypatch.setattr(
+        coordinator,
+        "create_llm",
+        lambda *_args, **_kwargs: pytest.fail("快速模式的追问判断不得调用 LLM"),
+    )
+
+    result = coordinator.coordinator_node(state)
+
+    assert result["planning_mode"] == "fast"
+    assert result["pending_agent"] is None
+    assert result["pending_interaction"] is None
+    assert result["next_action"] == EdgeConditions.TO_END
 
 
 def test_pending_action_rejection_clears_structured_interaction(monkeypatch) -> None:
@@ -224,13 +241,31 @@ class _EvaluationMemory:
 
 def test_direct_evaluation_record_includes_current_turn_id(monkeypatch) -> None:
     memory = _EvaluationMemory()
-    parameters = {key: 1.0 for key in evaluation.BLADE_21D_PARAMS_ORDER}
+    parameters = {
+        key: evaluation.BLADE_22D_PARAMS[key]["default"]
+        for key in evaluation.BLADE_22D_PARAMS_ORDER
+    }
     eval_result = {
         "第1个设计性能结果": {
             "mass flow rate（预测流量[kg/s]）": 15.0,
             "isentropic efficiency（预测等熵效率[-]）": 0.88,
             "total pressure ratio（预测总压比[-]）": 1.5,
         }
+    }
+    eval_result = {
+        "status": "success",
+        "parameter_contract": "centrifugal-22d-v1",
+        "performance_fields": ["IsEff2", "MassOut", "PressRatio"],
+        "predictions": [
+            {
+                "params_22d": list(parameters.values()),
+                "performance": {
+                    "IsEff2": 0.88,
+                    "MassOut": 0.856,
+                    "PressRatio": 4.675,
+                },
+            }
+        ],
     }
     state = {
         "turn_id": "turn-evaluate",
@@ -258,3 +293,5 @@ def test_direct_evaluation_record_includes_current_turn_id(monkeypatch) -> None:
 
     assert result.get("error_message") is None
     assert memory.calls[0]["turn_id"] == "turn-evaluate"
+    assert "| 方案 | 流量 (kg/s) | 总压比 | 等熵效率 |" in result["final_result"]
+    assert "| 方案1 | 0.856 | 4.675 | 0.88 |" in result["final_result"]

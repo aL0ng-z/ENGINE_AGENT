@@ -30,6 +30,7 @@ class CommandSpec:
     dry_run: bool = False
     check: bool = False
     capture_output: bool = True
+    discard_output: bool = False
     input_text: str | None = None
     encoding: str = "utf-8"
     creationflags: int = 0
@@ -45,6 +46,8 @@ class CommandSpec:
             raise ValueError("CommandSpec.argv must contain at least one non-empty argument")
         if self.timeout is not None and self.timeout <= 0:
             raise ValueError("CommandSpec.timeout must be greater than zero")
+        if self.capture_output and self.discard_output:
+            raise ValueError("capture_output and discard_output cannot both be enabled")
         object.__setattr__(self, "argv", argv)
         object.__setattr__(
             self,
@@ -426,6 +429,8 @@ class CommandRunner:
                 check=False,
                 shell=False,
                 capture_output=spec.capture_output,
+                stdout=subprocess.DEVNULL if spec.discard_output else None,
+                stderr=subprocess.DEVNULL if spec.discard_output else None,
                 input=spec.input_text,
                 text=True,
                 encoding=spec.encoding,
@@ -485,8 +490,16 @@ class CommandRunner:
                 env=environment,
                 shell=False,
                 stdin=subprocess.PIPE if spec.input_text is not None else None,
-                stdout=subprocess.PIPE if spec.capture_output else None,
-                stderr=subprocess.PIPE if spec.capture_output else None,
+                stdout=(
+                    subprocess.PIPE
+                    if spec.capture_output
+                    else subprocess.DEVNULL if spec.discard_output else None
+                ),
+                stderr=(
+                    subprocess.PIPE
+                    if spec.capture_output
+                    else subprocess.DEVNULL if spec.discard_output else None
+                ),
                 text=True,
                 encoding=spec.encoding,
                 errors="replace",

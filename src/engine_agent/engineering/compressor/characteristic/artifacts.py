@@ -91,16 +91,16 @@ def save_txt_summary(characteristic_data: List[dict], case_id: int, base_dir: st
             try:
                 f.write(
                     f"{int(data.get('BackPressure', 0)):<12} "
-                    f"{parse_value_to_float(data.get('MassFlow', 0)):<15.4f} "
-                    f"{parse_value_to_float(data.get('PressureRatio', 0)):<12.6f} "
-                    f"{parse_value_to_float(data.get('Efficiency', 0)):<12.6f}\n"
+                    f"{parse_value_to_float(data.get('MassOut', 0)):<15.4f} "
+                    f"{parse_value_to_float(data.get('PressRatio', 0)):<12.6f} "
+                    f"{parse_value_to_float(data.get('IsEff2', 0)):<12.6f}\n"
                 )
             except (ValueError, TypeError):
                 f.write(
                     f"{data.get('BackPressure', 0):<12} "
-                    f"{str(data.get('MassFlow', 0)):<15} "
-                    f"{str(data.get('PressureRatio', 0)):<12} "
-                    f"{str(data.get('Efficiency', 0)):<12}\n"
+                    f"{str(data.get('MassOut', 0)):<15} "
+                    f"{str(data.get('PressRatio', 0)):<12} "
+                    f"{str(data.get('IsEff2', 0)):<12}\n"
                 )
         f.write("-" * 80 + "\n\n")
 
@@ -171,7 +171,7 @@ def save_multi_speed_csv(
     """
     将多转速特性线数据保存为一个合并CSV。
 
-    每行包含 Speed(%), RPM, BackPressure, MassFlow, PressureRatio, Efficiency。
+    每行包含 Speed(%), RPM, BackPressure, MassOut, PressRatio, IsEff2。
     """
     csv_path = os.path.join(base_dir, f"multi_speed_characteristic_{case_id}.csv")
 
@@ -207,9 +207,9 @@ def plot_characteristics(characteristic_data: List[dict], case_id: int, base_dir
     if not characteristic_data:
         raise ValueError("特性线数据为空，无法绘图")
 
-    mf = [parse_value_to_float(d.get("MassFlow", 0)) for d in characteristic_data]
-    pr = [parse_value_to_float(d.get("PressureRatio", 0)) for d in characteristic_data]
-    eff = [parse_value_to_float(d.get("Efficiency", 0)) for d in characteristic_data]
+    mf = [parse_value_to_float(d.get("MassOut", 0)) for d in characteristic_data]
+    pr = [parse_value_to_float(d.get("PressRatio", 0)) for d in characteristic_data]
+    eff = [parse_value_to_float(d.get("IsEff2", 0)) for d in characteristic_data]
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
     try:
@@ -256,7 +256,7 @@ def plot_multi_speed_characteristics(
     all_speed_data: Dict[float, List[dict]],
     case_id: int,
     base_dir: str,
-    design_rpm: float = 22080.0,
+    design_rpm: float = 61000.0,
 ) -> str:
     """
     绘制多转速特性图（SCI 风格，Times New Roman，所有转速线绘制在同一张图上）。
@@ -295,9 +295,9 @@ def plot_multi_speed_characteristics(
             color = _SCI_COLORS[idx % len(_SCI_COLORS)]
             marker = _SCI_MARKERS[idx % len(_SCI_MARKERS)]
 
-            mf = [parse_value_to_float(d.get("MassFlow", 0)) for d in data_list]
-            pr = [parse_value_to_float(d.get("PressureRatio", 0)) for d in data_list]
-            eff = [parse_value_to_float(d.get("Efficiency", 0)) for d in data_list]
+            mf = [parse_value_to_float(d.get("MassOut", 0)) for d in data_list]
+            pr = [parse_value_to_float(d.get("PressRatio", 0)) for d in data_list]
+            eff = [parse_value_to_float(d.get("IsEff2", 0)) for d in data_list]
 
             ax1.plot(
                 mf,

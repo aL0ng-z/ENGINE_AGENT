@@ -4,8 +4,11 @@ from dataclasses import replace
 import json
 
 from engine_agent.agents.compressor.design import (
-    BLADE_21D_PARAMS,
     _execute_parameter_sweep,
+)
+from engine_agent.agents.compressor.planning import (
+    BLADE_22D_PARAMS,
+    BLADE_22D_PARAMS_ORDER,
 )
 from engine_agent.agents.tool_execution import current_tool_execution
 from engine_agent.bootstrap import create_application_container
@@ -21,14 +24,16 @@ from engine_agent.web.app import create_app
 
 class _ExpertWorkflow:
     def invoke(self, state):
-        base = {parameter: metadata["default"] for parameter, metadata in BLADE_21D_PARAMS.items()}
+        base = {parameter: metadata["default"] for parameter, metadata in BLADE_22D_PARAMS.items()}
+        swept_parameter = BLADE_22D_PARAMS_ORDER[-1]
+        minimum, maximum = BLADE_22D_PARAMS[swept_parameter]["range"]
         completed = _execute_parameter_sweep(
             state,
             base,
-            "tip_Chord",
-            base["tip_Chord"],
-            0.14,
-            0.20,
+            swept_parameter,
+            base[swept_parameter],
+            minimum,
+            maximum,
             3,
             resumed_from_followup=False,
             send_result_callback=False,
@@ -116,8 +121,8 @@ def test_web_expert_tool_call_uses_registry_context_progress_and_artifact_store(
     assert response.status_code == 200
     assert len(captured) == 1
     payload, context = captured[0]
-    assert len(payload.design_params) == 3
-    assert all(len(parameters) == 21 for parameters in payload.design_params)
+    assert len(payload.params_22d) == 3
+    assert all(len(parameters) == 22 for parameters in payload.params_22d)
     assert context.session_id == "registry-web"
     assert TASK_ID_PATTERN.fullmatch(context.task_id)
     assert context.artifact_store is container.artifact_store

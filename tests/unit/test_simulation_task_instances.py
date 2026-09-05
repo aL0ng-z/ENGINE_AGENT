@@ -7,6 +7,93 @@ import threading
 import pytest
 
 from engine_agent.agents.compressor import coordinator, simulation
+from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
+
+
+def test_explicit_cfd_task_is_not_overridden_by_negated_characteristic_words() -> None:
+    assert simulation._characteristic_requested_for_task(
+        "cfd",
+        "对方案1执行设计点CFD，不做特性线",
+    ) is False
+    assert simulation._characteristic_requested_for_task(
+        None,
+        "计算特性线",
+    ) is True
+
+
+def test_b2b_postprocess_uses_saved_cfd_run_when_design_task_id_is_missing(
+    monkeypatch,
+) -> None:
+    state = _state()
+    state.update(
+        {
+            "user_input": "我想看压气机95%叶高温度云图",
+            "original_user_input": "我想看压气机95%叶高温度云图",
+            "task_mode": "single",
+            "task_queue": ["simulate"],
+            "task_contexts": {"simulate": "我想看压气机95%叶高温度云图"},
+            "task_subtypes": {"simulate": "postprocess"},
+            "selected_scheme_indices": [1],
+            "active_design_ref": {},
+            "component_state": {
+                "simulation_run_id": "r_1111111111111111",
+                "design_version": 2,
+            },
+        }
+    )
+    state["design_params"] = _design_payload("unused", 1)
+    state["design_params"].pop("task_id")
+    memory = _Memory()
+    memory.active_task_id = None
+    calls = []
+
+    monkeypatch.setattr(simulation, "get_memory", lambda: memory)
+    monkeypatch.setattr(
+        simulation,
+        "create_llm",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("已有结果后处理不得调用LLM")
+        ),
+    )
+
+    def render(_component, operation, **kwargs):
+        calls.append((operation, dict(kwargs)))
+        return {
+            "run_id": "r_2222222222222222",
+            "images": [
+                {
+                    "scheme_index": 1,
+                    "version": 2,
+                    "span": 0.95,
+                    "label_zh": "静温",
+                    "image_path": "/api/artifacts/a_2222222222222222",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(simulation, "invoke_component_operation", render)
+
+    result = simulation.simulation_expert_node(state)
+
+    assert result.get("waiting_for_user") is not True
+    assert "只运行CFX-Post" in result["final_result"]
+    assert calls[0][0] == "render_b2b_contour"
+    assert calls[0][1]["task_id"] is None
+    assert calls[0][1]["source_run_id"] == "r_1111111111111111"
+    assert calls[0][1]["spans"] == [0.95]
+
+
+def _design_payload(task_id: str, scheme_count: int) -> dict:
+    return {
+        "status": "success",
+        "parameter_contract": "centrifugal-22d-v1",
+        "task_id": task_id,
+        "scheme_count": scheme_count,
+        "designs": [
+            {"rank": index, "params_22d": list(BLADE_22D_BASELINE)}
+            for index in range(1, scheme_count + 1)
+        ],
+    }
 
 
 class _Memory:
@@ -15,6 +102,7 @@ class _Memory:
         self.version_fallback_calls = []
         self.active_task_id = "task_20260724_010000"
         self.recorded = []
+        self.simulation_configs = {"cfd": {}, "structural": {}, "characteristic": {}}
 
     def get_active_task_id(self):
         return self.active_task_id
@@ -26,8 +114,8 @@ class _Memory:
     def get_scheme_csv_path(self, task_id, scheme_index, version):
         return f"unused/{task_id}/scheme{scheme_index}_v{version}.csv"
 
-    def get_simulation_config(self, _analysis_type):
-        return {}
+    def get_simulation_config(self, analysis_type):
+        return dict(self.simulation_configs.get(analysis_type, {}))
 
     def needs_recalculation(self, *_args):
         return False
@@ -46,9 +134,13 @@ class _Settings:
         *,
         cfd_max_concurrency: int = 2,
         structural_max_concurrency: int = 2,
+        cfx_solve_partitions: int = 20,
+        cfx_max_iterations: int = 10,
     ) -> None:
         self.cfd_max_concurrency = cfd_max_concurrency
         self.structural_max_concurrency = structural_max_concurrency
+        self.cfx_solve_partitions = cfx_solve_partitions
+        self.cfx_max_iterations = cfx_max_iterations
 
     @staticmethod
     def environment_value(_name, default=None):
@@ -62,12 +154,7 @@ def _state() -> dict:
         "original_user_input": "对优化后的方案3执行 CFD 和结构校核",
         "language": "zh",
         "messages": [],
-        "design_params": {
-            "task_id": task_id,
-            "第1个设计结果": {},
-            "第2个设计结果": {},
-            "第3个设计结果": {},
-        },
+        "design_params": _design_payload(task_id, 3),
         "active_design_ref": {
             "design_task_id": task_id,
             "schemes": [{"scheme_index": 3, "design_version": 2}],
@@ -94,10 +181,7 @@ def _multi_scheme_pipeline_state(scheme_count: int = 5) -> dict:
         "simulate": "对所有方案执行 CFD 验证",
         "simulate_2": "对所有方案执行结构强度校核",
     }
-    state["design_params"] = {
-        "task_id": task_id,
-        **{f"第{index}个设计结果": {} for index in range(1, scheme_count + 1)},
-    }
+    state["design_params"] = _design_payload(task_id, scheme_count)
     state["active_design_ref"] = {
         "design_task_id": task_id,
         "schemes": [
@@ -270,10 +354,7 @@ def test_simulation_batch_reports_and_uses_effective_worker_limit(
     state["task_queue"] = ["simulate"]
     state["task_contexts"] = {"simulate": state["user_input"]}
     state["task_subtypes"] = {"simulate": subtype}
-    state["design_params"] = {
-        "task_id": task_id,
-        **{f"第{index}个设计结果": {} for index in range(1, 6)},
-    }
+    state["design_params"] = _design_payload(task_id, 5)
     state["active_design_ref"] = {
         "design_task_id": task_id,
         "schemes": [{"scheme_index": index, "design_version": 2} for index in range(1, 6)],
@@ -343,16 +424,37 @@ def test_explicit_cfd_and_structural_instances_share_active_v2_and_keep_run_ids(
     ]
 
 
+def test_cfd_session_solver_controls_are_forwarded_to_tool(monkeypatch) -> None:
+    state = _state()
+    memory, tool_calls, _events, _handled = _install_mocks(
+        monkeypatch,
+        run_ids={"cfd": "r_1111111111111111", "structural": "r_2222222222222222"},
+    )
+    memory.simulation_configs["cfd"] = {
+        "outlet_pressure": 1.65,
+        "partitions": 30,
+        "max_iterations": 10,
+    }
+
+    simulation.simulation_expert_node(state)
+
+    tool_name, payload = tool_calls[0]
+    assert tool_name == "cfd_simulation_tool"
+    assert payload["outlet_pressure"] == 1.65
+    assert payload["partition"] == 30
+    assert payload["max_iterations"] == 10
+
+
 def test_cfd_design_targets_pass_and_start_structural_automatically(monkeypatch):
     state = _state()
     state["performance_targets"] = {
-        "flow_rate": 15.0,
-        "pressure_ratio": 1.5,
-        "efficiency": 0.85,
+        "MassOut": 15.0,
+        "PressRatio": 1.5,
+        "IsEff2": 0.85,
     }
     state["optimization_config"] = {
-        "flow_tolerance": 0.005,
-        "pressure_ratio_tolerance": 0.005,
+        "MassOut_tolerance": 0.005,
+        "PressRatio_tolerance": 0.005,
     }
     _memory, tool_calls, _sse_events, handled = _install_mocks(
         monkeypatch,
@@ -372,9 +474,9 @@ def test_cfd_design_targets_pass_and_start_structural_automatically(monkeypatch)
                     "post": {
                         "status": "success",
                         "performance": {
-                            "MassFlow": "15.004 [kg/s]",
-                            "PressureRatio": "1.495 [-]",
-                            "Efficiency": "0.85 [-]",
+                            "MassOut": "15.004 [kg/s]",
+                            "PressRatio": "1.495 [-]",
+                            "IsEff2": "0.85 [-]",
                         },
                     },
                     payload["target_task"]: {"status": "success"},
@@ -407,9 +509,9 @@ def test_usable_partial_cfd_participates_in_acceptance_and_starts_structural(
 ):
     state = _state()
     state["performance_targets"] = {
-        "flow_rate": 15.0,
-        "pressure_ratio": 1.5,
-        "efficiency": 0.85,
+        "MassOut": 15.0,
+        "PressRatio": 1.5,
+        "IsEff2": 0.85,
     }
     _memory, tool_calls, _sse_events, handled = _install_mocks(
         monkeypatch,
@@ -438,9 +540,9 @@ def test_usable_partial_cfd_participates_in_acceptance_and_starts_structural(
                     "post": {
                         "status": "success",
                         "performance": {
-                            "flow_rate": 15.0,
-                            "pressure_ratio": 1.5,
-                            "efficiency": 0.86,
+                            "MassOut": 15.0,
+                            "PressRatio": 1.5,
+                            "IsEff2": 0.86,
                         },
                     },
                     payload["target_task"]: {"status": "success"},
@@ -562,9 +664,9 @@ def test_partial_cfd_with_unconfirmed_convergence_waits_without_targets(
                 "post": {
                     "status": "success",
                     "performance": {
-                        "flow_rate": 15.0,
-                        "pressure_ratio": 1.5,
-                        "efficiency": 0.85,
+                        "MassOut": 15.0,
+                        "PressRatio": 1.5,
+                        "IsEff2": 0.85,
                     },
                 },
             },
@@ -662,9 +764,9 @@ def test_standalone_incomplete_cfd_emits_truthful_terminal_phase(
 def test_stopped_unusable_cfd_skips_acceptance_and_structural(monkeypatch):
     state = _state()
     state["performance_targets"] = {
-        "flow_rate": 15.0,
-        "pressure_ratio": 1.5,
-        "efficiency": 0.85,
+        "MassOut": 15.0,
+        "PressRatio": 1.5,
+        "IsEff2": 0.85,
     }
     _memory, tool_calls, sse_events, handled = _install_mocks(
         monkeypatch,
@@ -718,14 +820,14 @@ def test_cfd_design_target_failure_pauses_structural_and_builds_both_continuatio
     state["task_contexts"]["chat"] = "总结整个设计流程"
     state["task_subtypes"]["chat"] = "summary"
     state["performance_targets"] = {
-        "flow_rate": 15.0,
-        "pressure_ratio": 1.5,
-        "efficiency": 0.85,
+        "MassOut": 15.0,
+        "PressRatio": 1.5,
+        "IsEff2": 0.85,
     }
     state["optimization_config"] = {
         "algorithm": "de",
-        "flow_tolerance": 0.02,
-        "pressure_ratio_tolerance": 0.02,
+        "MassOut_tolerance": 0.02,
+        "PressRatio_tolerance": 0.02,
     }
     _memory, tool_calls, sse_events, handled = _install_mocks(
         monkeypatch,
@@ -745,9 +847,9 @@ def test_cfd_design_target_failure_pauses_structural_and_builds_both_continuatio
                 "post": {
                     "status": "success",
                     "performance": {
-                        "flow_rate": 15.31,
-                        "pressure_ratio": 1.5,
-                        "efficiency": 0.86,
+                        "MassOut": 15.31,
+                        "PressRatio": 1.5,
+                        "IsEff2": 0.86,
                     },
                 },
                 payload["target_task"]: {"status": "success"},
@@ -995,13 +1097,13 @@ def test_pipeline_runs_passing_schemes_and_holds_only_target_rejection(
 ):
     state = _multi_scheme_pipeline_state(3)
     state["performance_targets"] = {
-        "flow_rate": 15.0,
-        "pressure_ratio": 1.5,
-        "efficiency": 0.85,
+        "MassOut": 15.0,
+        "PressRatio": 1.5,
+        "IsEff2": 0.85,
     }
     state["optimization_config"] = {
-        "flow_tolerance": 0.02,
-        "pressure_ratio_tolerance": 0.02,
+        "MassOut_tolerance": 0.02,
+        "PressRatio_tolerance": 0.02,
     }
     _memory, tool_calls, _sse_events, handled = _install_mocks(
         monkeypatch,
@@ -1022,9 +1124,9 @@ def test_pipeline_runs_passing_schemes_and_holds_only_target_rejection(
                     "post": {
                         "status": "success",
                         "performance": {
-                            "flow_rate": 15.31 if scheme_index == 2 else 15.0,
-                            "pressure_ratio": 1.5,
-                            "efficiency": 0.86,
+                            "MassOut": 15.31 if scheme_index == 2 else 15.0,
+                            "PressRatio": 1.5,
+                            "IsEff2": 0.86,
                         },
                     },
                     payload["target_task"]: {"status": "success"},
