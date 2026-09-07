@@ -65,11 +65,9 @@ def test_agent_parser_metadata_is_derived_from_the_same_contract():
         BLADE_22D_PARAMETER_SPECS as AGENT_PARAMETER_SPECS,
     )
 
-    assert AGENT_PARAM_NAMES == BLADE_22D_PARAM_NAMES
-    assert AGENT_PARAMETER_SPECS == tuple(
-        (spec.name, spec.unit, spec.minimum, spec.maximum, spec.default)
-        for spec in BLADE_22D_PARAMETER_SPECS
-    )
+    # 单一来源：agent 侧复用 engineering 的同一对象，不再维护第二份数据。
+    assert AGENT_PARAM_NAMES is BLADE_22D_PARAM_NAMES
+    assert AGENT_PARAMETER_SPECS is BLADE_22D_PARAMETER_SPECS
 
     for spec in BLADE_22D_PARAMETER_SPECS:
         metadata = BLADE_22D_PARAMS[spec.name]

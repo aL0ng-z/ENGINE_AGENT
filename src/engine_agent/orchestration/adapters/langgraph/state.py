@@ -4,13 +4,15 @@
 同一类型。定义原样移动，未改变字段合同。
 """
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
-import math
-from typing import TypedDict, Literal, Optional, Dict, List, Any, Annotated, NamedTuple
+from typing import TypedDict, Literal, Optional, Dict, List, Any, Annotated
 from langgraph.graph.message import add_messages
 from langchain_core.messages import BaseMessage
+from engine_agent.engineering.compressor.contracts.blade import (
+    BLADE_22D_PARAM_NAMES,
+    BLADE_22D_PARAMETER_SPECS,
+    BladeParameterSpec,
+    validate_params_22d,
+)
 
 PLANNING_MODES = frozenset({"deep", "fast"})
 DEFAULT_PLANNING_MODE = "deep"
@@ -42,153 +44,11 @@ CHARACTERISTIC_CONFIG_DEFAULTS: Dict[str, Any] = {
 }
 
 
-class AgentBladeParameterSpec(NamedTuple):
-    """Agent-facing projection of one centrifugal design parameter."""
-
-    name: str
-    unit: str
-    minimum: float
-    maximum: float
-    default: float
-
-
-# Agents cannot import the engineering layer backwards.  Keep this prompt and
-# session projection locked to the canonical engineering contract by
-# tests/unit/test_blade_domain.py; numerical tools continue to use only
-# engineering/compressor/contracts/blade.py.
-_BLADE_22D_AGENT_ROWS = (
-    ("span=0.angle_in_metal", "source-model-unit", -45.46852861, -41.14116511, -43.305170519006666),
-    (
-        "span=0.angle_out_metal",
-        "source-model-unit",
-        -58.92363467,
-        -53.31606646,
-        -56.120985574306665,
-    ),
-    ("span=0.stack_offset_y", "source-model-unit", -0.05722133, -0.05177716, -0.054498970279999996),
-    (
-        "span=0.thickness.max_thickness",
-        "source-model-unit",
-        1.15313064,
-        1.27447852,
-        1.2138000417466668,
-    ),
-    (
-        "span=0.thickness.max_thick_pos",
-        "source-model-unit",
-        0.29376174,
-        0.32465806,
-        0.30920211799333336,
-    ),
-    ("span=0.thickness.rcir_LE", "source-model-unit", 0.31545229, 0.34863911, 0.33203809358666664),
-    ("span=0.thickness.rcir_TE", "source-model-unit", 0.69798422, 0.77136803, 0.73467070166),
-    (
-        "span=0.camber.coefficient[1]",
-        "source-model-unit",
-        -2.31154752,
-        -2.09151689,
-        -2.201547565966667,
-    ),
-    ("span=0.camber.coefficient[2]", "source-model-unit", -0.85444136, -0.77310702, -0.81377129526),
-    (
-        "span=0.camber.coefficient[3]",
-        "source-model-unit",
-        0.17186113,
-        0.18993427,
-        0.1808970168333333,
-    ),
-    (
-        "span=0.camber.coefficient[4]",
-        "source-model-unit",
-        0.30732011,
-        0.33964365,
-        0.32347517950666665,
-    ),
-    ("span=1.angle_in_metal", "source-model-unit", -68.31924527, -61.8158985, -65.06682037266),
-    ("span=1.angle_out_metal", "source-model-unit", -56.67443227, -51.28343256, -53.97904279168001),
-    ("span=1.stack_offset_y", "source-model-unit", -0.13945589, -0.12618636, -0.13281908437333334),
-    (
-        "span=1.thickness.max_thickness",
-        "source-model-unit",
-        0.59150485,
-        0.65372939,
-        0.6225998457733333,
-    ),
-    ("span=1.thickness.max_thick_pos", "source-model-unit", 0.45912756, 0.50742901, 0.48328888032),
-    ("span=1.thickness.rcir_LE", "source-model-unit", 0.13856407, 0.15313628, 0.14584893863999998),
-    ("span=1.thickness.rcir_TE", "source-model-unit", 0.38803016, 0.42883063, 0.4084311347533333),
-    (
-        "span=1.camber.coefficient[1]",
-        "source-model-unit",
-        0.13031697,
-        0.14402803,
-        0.13717298515999998,
-    ),
-    (
-        "span=1.camber.coefficient[2]",
-        "source-model-unit",
-        -0.90198698,
-        -0.81612056,
-        -0.8590680190933332,
-    ),
-    (
-        "span=1.camber.coefficient[3]",
-        "source-model-unit",
-        5.0402522,
-        5.57021436,
-        5.3052267974000005,
-    ),
-    ("span=1.camber.coefficient[4]", "source-model-unit", -0.01544546, -0.01397477, -0.01471000162),
-)
-
-BLADE_22D_PARAMETER_SPECS = tuple(
-    AgentBladeParameterSpec(name, unit, minimum, maximum, default)
-    for name, unit, minimum, maximum, default in _BLADE_22D_AGENT_ROWS
-)
-BLADE_22D_PARAM_NAMES = tuple(spec.name for spec in BLADE_22D_PARAMETER_SPECS)
-
-
-def validate_agent_params_22d(
-    values: Sequence[float] | Mapping[str, float] | Iterable[float],
-    *,
-    strict: bool = True,
-) -> list[float]:
-    """Validate the agent/session projection without importing engineering."""
-
-    if isinstance(values, Mapping):
-        missing = [name for name in BLADE_22D_PARAM_NAMES if name not in values]
-        extras = sorted(set(values) - set(BLADE_22D_PARAM_NAMES))
-        if missing or extras:
-            raise ValueError(
-                f"invalid centrifugal parameter keys; missing={missing}, extras={extras}"
-            )
-        ordered = [values[name] for name in BLADE_22D_PARAM_NAMES]
-    else:
-        ordered = list(values)
-    if len(ordered) != 22:
-        raise ValueError(f"centrifugal parameter vector must contain 22 values, got {len(ordered)}")
-
-    normalized: list[float] = []
-    for index, (raw_value, spec) in enumerate(
-        zip(ordered, BLADE_22D_PARAMETER_SPECS, strict=True), start=1
-    ):
-        if isinstance(raw_value, bool):
-            raise ValueError(f"parameter {index} {spec.name} must be numeric, got bool")
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"parameter {index} {spec.name} must be numeric, got {raw_value!r}"
-            ) from exc
-        if not math.isfinite(value):
-            raise ValueError(f"parameter {index} {spec.name} must be finite, got {value}")
-        if strict and not spec.minimum <= value <= spec.maximum:
-            raise ValueError(
-                f"parameter {index} {spec.name}={value} is outside "
-                f"[{spec.minimum}, {spec.maximum}] {spec.unit}"
-            )
-        normalized.append(value)
-    return normalized
+# 22D 离心参数唯一合同：Agent 投影与工程实现共用 engineering 的单一数据源，
+# 不再维护第二份硬编码行（Phase 8）。tests/unit/test_blade_domain.py 锁定
+# 两侧复用同一对象；旧公开名保留为别名，导入合同不变。
+AgentBladeParameterSpec = BladeParameterSpec
+validate_agent_params_22d = validate_params_22d
 
 
 class MultiAgentState(TypedDict, total=False):
@@ -411,135 +271,16 @@ class EdgeConditions:
     SIMULATION_STOP = "simulation_stop"  # 停止仿真求解
 
 
-# ==================== 工具函数 ====================
-
-
-def create_agent_message(
-    from_agent: str, to_agent: str, message_type: str, content: Any
-) -> Dict[str, Any]:
-    """
-    创建Agent间的标准消息
-
-    参数：
-        from_agent: 发送者Agent名称
-        to_agent: 接收者Agent名称
-        message_type: 消息类型（MessageType中的值）
-        content: 消息内容
-
-    返回：
-        标准化的消息字典
-    """
-    from datetime import datetime
-
-    return {
-        "from": from_agent,
-        "to": to_agent,
-        "type": message_type,
-        "content": content,
-        "timestamp": datetime.now().isoformat(),
-    }
-
-
-def log_collaboration(
-    state: MultiAgentState, from_agent: str, to_agent: str, action: str, details: Any = None
-) -> None:
-    """
-    记录Agent协作日志
-
-    参数：
-        state: 当前状态
-        from_agent: 发起者
-        to_agent: 目标者
-        action: 动作描述
-        details: 详细信息
-    """
-    from datetime import datetime
-
-    if "collaboration_log" not in state:
-        state["collaboration_log"] = []
-
-    log_entry = {
-        "from": from_agent,
-        "to": to_agent,
-        "action": action,
-        "details": details,
-        "timestamp": datetime.now().isoformat(),
-    }
-
-    state["collaboration_log"].append(log_entry)
-
-    # ✅ 实时推送协作状态到前端
-    push_agent_status(from_agent, to_agent, action, state)
-
-
-# ==================== Agent 状态推送回调 ====================
-AgentStatusCallback = Callable[[Dict[str, Any]], None]
-
-_agent_status_callback: ContextVar[AgentStatusCallback | None] = ContextVar(
-    "engine_agent_agent_status_callback",
-    default=None,
+# ==================== Agent 消息与状态推送（Phase 8 拆至 observers） ====================
+from engine_agent.orchestration.observers.agent_status import (
+    AgentStatusCallback,
+    bind_agent_status_callback,
+    create_agent_message,
+    get_agent_status_callback,
+    log_collaboration,
+    push_agent_status,
+    set_agent_status_callback,
 )
-
-
-@contextmanager
-def bind_agent_status_callback(
-    callback: AgentStatusCallback | None,
-) -> Iterator[AgentStatusCallback | None]:
-    """Bind an Agent status callback to the current request context."""
-
-    token = _agent_status_callback.set(callback)
-    try:
-        yield callback
-    finally:
-        _agent_status_callback.reset(token)
-
-
-def set_agent_status_callback(callback: AgentStatusCallback | None) -> None:
-    """设置Agent状态推送回调函数"""
-
-    _agent_status_callback.set(callback)
-
-
-def get_agent_status_callback() -> AgentStatusCallback | None:
-    """Return the Agent status callback bound to the current request."""
-
-    return _agent_status_callback.get()
-
-
-def push_agent_status(from_agent: str, to_agent: str, action: str, state: dict = None):
-    """
-    推送Agent协作状态到前端
-
-    参数：
-        from_agent: 发起Agent
-        to_agent: 目标Agent
-        action: 动作描述
-        state: 当前状态（可选，用于获取更多上下文）
-    """
-    callback = get_agent_status_callback()
-    if callback:
-        # 获取任务队列信息
-        task_queue = state.get("task_queue", []) if state else []
-        current_task_index = state.get("current_task_index", 0) if state else 0
-        task_subtypes = state.get("task_subtypes", {}) if state else {}
-
-        status_data = {
-            "stage": "agent_status",
-            "from_agent": from_agent,
-            "to_agent": to_agent,
-            "action": action,
-            "component_id": state.get("component_id") if state else None,
-            "task_queue": task_queue,
-            "current_task_index": current_task_index,
-            "task_subtypes": task_subtypes,
-            "active_agent": to_agent,  # 当前活跃的Agent
-        }
-
-        try:
-            callback(status_data)
-        except Exception as e:
-            print(f"[AgentStatus] 推送失败: {e}")
-
 
 # ==================== Agent 配置 ====================
 

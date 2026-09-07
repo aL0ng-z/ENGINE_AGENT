@@ -12,12 +12,17 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from typing import Any
 
 from engine_agent.engineering.compressor.contracts.blade import (
     BLADE_22D_PARAM_NAMES as BLADE_22D_PARAMS_ORDER,
+)
+from engine_agent.engineering.turbomachinery_postprocess import (
+    UnsupportedB2BVariableError,
+    parse_b2b_request,
 )
 from engine_agent.orchestration.adapters.langgraph.state import (
     AgentNames,
@@ -28,12 +33,30 @@ from engine_agent.orchestration.domain.task_plan import (
     component_task_contract,
     normalized_component_tasks,
 )
+from engine_agent.orchestration.parsing.common import extract_number, percent_fraction
+from engine_agent.orchestration.parsing.quantities import (
+    overall_report_mode,
+    overall_validation_error,
+    requested_combustion_candidate_count,
+    requested_combustion_scheme_indices,
+    requested_overall_candidate_count,
+    requested_overall_scheme_indices,
+    requested_turbine_candidate_count,
+    requested_turbine_scheme_index,
+)
+from engine_agent.orchestration.planning.solver_request import (
+    requested_solver_cores,
+    requested_solver_iterations,
+    turbine_optimization_options,
+)
 from engine_agent.orchestration.planning.whole_engine import (
     WHOLE_ENGINE_STAGE_ACTIONS,
     WHOLE_ENGINE_STAGE_ORDER,
     whole_engine_execution_options,
 )
+from engine_agent.orchestration.presentation.action_summary import summary_message
 from engine_agent.orchestration.presentation.common import result_performance
+from engine_agent.orchestration.presentation.pipeline_projection import ARTIFACT_ID
 from engine_agent.orchestration.presentation.pipeline_projection import (
     artifact_id_from_url,
     component_pipeline_status,
@@ -45,10 +68,19 @@ from engine_agent.orchestration.presentation.pipeline_projection import (
     stage_status,
     whole_pipeline_status,
 )
+from engine_agent.orchestration.presentation.scheme_selection import (
+    combustion_candidate_for_scheme,
+    overall_candidate_for_scheme,
+    overall_capability_result,
+    overall_status_result,
+    overall_stop_result,
+    turbine_candidate_for_scheme,
+)
 from engine_agent.orchestration.presentation.workspace_projection import (
     checkpoint_pipeline,
     component_action_label,
     component_name,
+    component_stage_workspace_update,
     pipeline_stage_summary,
     pipeline_stage_workspace_update,
     propagate_overall_requirements,
@@ -1760,11 +1792,1762 @@ def run_whole_engine_pipeline(
     return response
 
 
+def compressor_cross_target(text: str, component_state: Mapping[str, Any]) -> dict[str, float]:
+    """Derive the compressor target used by a cross-component compressor stage."""
+
+    target = dict(component_state.get("target") or {})
+    fields = {
+        "MassOut": extract_number(text, ("质量流量", "流量", "mass flow", "massout")),
+        "PressRatio": extract_number(text, ("总压比", "压比", "pressure ratio", "pressratio")),
+        "IsEff2": percent_fraction(
+            extract_number(text, ("等熵效率", "效率", "efficiency", "iseff2"))
+        ),
+    }
+    defaults = {
+        "MassOut": 0.8799570202827454,
+        "PressRatio": 4.643700122833252,
+        "IsEff2": 0.7538959980010986,
+    }
+    for key, default in defaults.items():
+        value = fields.get(key)
+        target[key] = float(value if value is not None else target.get(key, default))
+    return target
+
+
+def selected_compressor_params(component_state: Mapping[str, Any]) -> list[float] | None:
+    """Resolve the currently selected 22-dimensional compressor design vector."""
+
+    params = component_state.get("params_22d")
+    if isinstance(params, list) and len(params) == 22:
+        return [float(value) for value in params]
+    candidates = component_state.get("candidates")
+    if isinstance(candidates, list):
+        selected = next(
+            (item for item in candidates if isinstance(item, Mapping) and item.get("selected")),
+            None,
+        )
+        if selected is None:
+            selected = next((item for item in candidates if isinstance(item, Mapping)), None)
+        candidate_params = selected.get("params_22d") if isinstance(selected, Mapping) else None
+        if isinstance(candidate_params, list) and len(candidate_params) == 22:
+            return [float(value) for value in candidate_params]
+    return None
+
+
+def run_cross_compressor_action(
+    action: str,
+    text: str,
+    component_state: Mapping[str, Any],
+    state: MultiAgentState,
+    *,
+    invoke: Callable[..., Any],
+    invoke_operation: Callable[..., Any],
+) -> tuple[dict[str, Any], dict[str, float]]:
+    """Execute one compressor stage inside the cross-component workflow."""
+
+    target = compressor_cross_target(text, component_state)
+    if action == "design":
+        count = requested_turbine_candidate_count(text) or 1
+        task_id = design_task_id_for_execution(str(state.get("execution_id") or ""), 1)
+        return (
+            invoke(
+                "compressor",
+                "blade_design_tool",
+                {
+                    **target,
+                    "top_k": min(max(int(count), 1), 20),
+                    "batch_size": 200,
+                    "timesteps": 200,
+                    "design_task_id": task_id,
+                    "random_seed": 42,
+                },
+                state,
+            ),
+            target,
+        )
+    params = selected_compressor_params(component_state)
+    if params is None:
+        return ({"error": "当前压气机工作区没有可用的22维设计方案，请先执行设计。"}, target)
+    if action == "evaluate":
+        return (
+            invoke(
+                "compressor",
+                "blade_performance_evaluation_tool",
+                {"params_22d": [params]},
+                state,
+            ),
+            target,
+        )
+    if action == "visualize":
+        return (
+            invoke("compressor", "blade_visualization_tool", {"params_22d": params}, state),
+            target,
+        )
+    if action == "report":
+        performance = component_state.get("cfd_performance") or component_state.get(
+            "predicted_performance"
+        )
+        return (
+            {
+                "run_id": component_state.get("last_run_id"),
+                "params_22d": params,
+                "performance": deepcopy(performance) if isinstance(performance, Mapping) else None,
+                "report_only": True,
+                "no_new_run": True,
+            },
+            target,
+        )
+    if action in {"simulate", "structural"}:
+        task_id = component_state.get("design_task_id")
+        if not isinstance(task_id, str):
+            return ({"error": "当前压气机方案缺少受管理的设计任务编号。"}, target)
+        design_csv = invoke_operation("compressor", "resolve_design_version_csv", task_id, 1, 1)
+        if action == "structural":
+            payload = {
+                "csv_path": str(design_csv),
+                "scheme_index": 1,
+                "target_task": "structural_visualization",
+                "task_id": task_id,
+                "version": 1,
+                "rotation_speed": float(
+                    (component_state.get("overall_simulation_boundaries") or {}).get(
+                        "rotation_speed_rpm", 61000.0
+                    )
+                ),
+                "force_recalculate": False,
+            }
+            return (invoke("compressor", "structural_simulation_tool", payload, state), target)
+        boundaries = component_state.get("overall_simulation_boundaries")
+        boundaries = boundaries if isinstance(boundaries, Mapping) else {}
+        outlet_pressure = float(boundaries.get("outlet_static_pressure_pa") or 182496.0)
+        payload = {
+            "csv_path": str(design_csv),
+            "scheme_index": 1,
+            "target_task": "cfd_visualization",
+            "task_id": task_id,
+            "version": 1,
+            "outlet_pressure": outlet_pressure / 101325.0,
+            "partition": requested_solver_cores(text, default=30),
+            "max_iterations": requested_solver_iterations(text, default=30),
+            "enable_web_monitor": True,
+            "force_recalculate": False,
+            "web_port": 5100,
+            "target_mass_flow": target["MassOut"],
+            "target_pressure_ratio": target["PressRatio"],
+            "target_efficiency": target["IsEff2"],
+            "performance_projection_seed": f"{task_id}:1:1",
+        }
+        return (invoke("compressor", "cfd_simulation_tool", payload, state), target)
+    return ({"error": f"跨部件流程暂不支持压气机动作：{action}。"}, target)
+
+
+def run_cross_component_workflow(
+    state: MultiAgentState,
+    performance_state: Mapping[str, Any],
+    request_text: str,
+    *,
+    send_thinking: Callable[..., None],
+    send_task_result: Callable[..., None],
+    child_node: Callable[[MultiAgentState], dict[str, Any]],
+    stage_plan: Callable[[str], list[dict[str, str]]],
+    run_compressor_action: Callable[..., tuple[dict[str, Any], dict[str, float]]],
+) -> dict[str, Any]:
+    """Execute a chief-designer cross-component task sequence stage by stage."""
+
+    plan = stage_plan(request_text)
+    if not plan:
+        return {
+            "error": "没有从请求中解析出可执行的跨部件阶段。",
+            "results_usable": False,
+        }
+    solver_actions = {"simulate", "structural", "characteristic"}
+    if any(stage["action"] in solver_actions for stage in plan) and not bool(
+        state.get("full_access_mode")
+    ):
+        return {
+            "error": "跨部件任务包含求解器阶段。请开启完全访问模式后重新提交，或分部件确认边界条件。",
+            "results_usable": False,
+            "requires_full_access": True,
+        }
+
+    actions = [stage["action"] for stage in plan]
+    task_ids, task_subtypes, _ = normalized_component_tasks(actions)
+    state["task_queue"] = task_ids
+    state["task_subtypes"] = task_subtypes
+    intermediate: list[dict[str, Any]] = []
+    stage_records: list[dict[str, Any]] = []
+    failed = False
+    language = "en" if state.get("language") == "en" else "zh"
+
+    for index, (stage, task_id) in enumerate(zip(plan, task_ids, strict=True), start=1):
+        component = stage["component_id"]
+        action = stage["action"]
+        task_type, subtype = component_task_contract(action)
+        expert = component_agent_for_action(action)
+        state.update(
+            {
+                "component_id": component,
+                "current_task_index": index - 1,
+                "current_agent": AgentNames.COORDINATOR,
+                "target_agent": expert,
+            }
+        )
+        label = component_action_label(component, action, language)
+        log_collaboration(
+            state,
+            AgentNames.COORDINATOR,
+            expert,
+            f"分派跨部件阶段 {index}/{len(plan)}：{label}",
+            {"component_id": component, "component_action": action, "task_id": task_id},
+        )
+        send_thinking(
+            f"正在执行跨部件阶段 {index}/{len(plan)}："
+            f"{component_agent_label(component, action, language)} · {label}",
+            "dispatch",
+        )
+
+        workspaces = deepcopy(state.get("component_workspaces") or {})
+        workspace = workspaces.get(component)
+        workspace = deepcopy(dict(workspace)) if isinstance(workspace, Mapping) else {}
+        child_state = workspace.get("component_state")
+        child_state = deepcopy(dict(child_state)) if isinstance(child_state, Mapping) else {}
+
+        if component == "compressor":
+            result, target = run_compressor_action(
+                action, stage["request_text"], child_state, state
+            )
+            mini_pipeline = {
+                "target_bridge": {"compressor": target},
+                "target": dict(performance_state.get("target") or {}),
+            }
+            stage_name = {
+                "design": "compressor.design",
+                "evaluate": "compressor.evaluation",
+                "visualize": "compressor.visualization",
+                "simulate": "compressor.cfd",
+                "structural": "compressor.structural",
+            }.get(action)
+            if stage_name is not None:
+                workspace_update = pipeline_stage_workspace_update(
+                    state,
+                    mini_pipeline,
+                    stage=stage_name,
+                    component="compressor",
+                    result=result,
+                )
+            else:
+                child_state.update(result)
+                child_state["target"] = target
+                workspace_update = component_stage_workspace_update(state, component, child_state)
+            summary = summary_message(component, action, result, language=language)
+            run_id = result.get("run_id")
+            image_path = (
+                result.get("visualization_path")
+                or result.get("image_path")
+                or result.get("plot_path")
+            )
+            json_path = result.get("visualization_json_path") or result.get("json_path")
+            error = result.get("error")
+        else:
+            routed = {
+                **state,
+                "component_id": component,
+                "component_state": child_state,
+                "user_input": stage["request_text"],
+                "_forced_component_action": action,
+                "_suppress_component_plan": True,
+                "component_workspaces": workspaces,
+            }
+            child_result = child_node(routed)
+            state["component_workspaces"] = deepcopy(
+                child_result.get("component_workspaces") or workspaces
+            )
+            updated_child = child_result.get("component_state")
+            updated_child = (
+                deepcopy(dict(updated_child)) if isinstance(updated_child, Mapping) else child_state
+            )
+            workspace_update = component_stage_workspace_update(state, component, updated_child)
+            summary = str(child_result.get("final_result") or "")
+            run_id = child_result.get("run_id") or updated_child.get("last_run_id")
+            image_path = child_result.get("visualization_path")
+            json_path = child_result.get("visualization_json_path")
+            error = child_result.get("error_message")
+
+        phase = "failed" if error else "completed"
+        send_task_result(
+            task=action if action == "structural" else task_type,
+            result=summary,
+            task_index=index,
+            total_tasks=len(plan),
+            image_path=image_path,
+            json_path=json_path,
+            phase=phase,
+            task_id=task_id,
+            task_type=task_type,
+            subtype=subtype,
+            run_id=run_id,
+            component_id=component,
+            workspace_update=workspace_update,
+        )
+        intermediate.append(
+            {
+                "task": action if action == "structural" else task_type,
+                "task_id": task_id,
+                "task_type": task_type,
+                "subtype": subtype,
+                "component_id": component,
+                "component_action": action,
+                "result": summary,
+                "phase": phase,
+                "run_id": run_id,
+            }
+        )
+        stage_records.append(
+            {
+                "component_id": component,
+                "action": action,
+                "task_id": task_id,
+                "phase": phase,
+                "run_id": run_id,
+            }
+        )
+        state["current_task_index"] = index
+        state["current_agent"] = expert
+        log_collaboration(
+            state,
+            expert,
+            AgentNames.COORDINATOR,
+            f"返回跨部件阶段 {index}/{len(plan)}：{label}",
+            {"component_id": component, "component_action": action, "phase": phase},
+        )
+        if error:
+            failed = True
+            send_thinking(
+                f"总师决策：{component_name(component, language)}阶段失败，停止依赖于该结果的后续跨部件任务。",
+                "warning",
+            )
+            break
+        next_hint = (
+            f"继续调度下一阶段 {index + 1}/{len(plan)}。"
+            if index < len(plan)
+            else "全部跨部件阶段已完成。"
+        )
+        send_thinking(
+            f"总师决策：{component_name(component, language)}阶段结果已接收并同步到工作区；{next_hint}",
+            "success",
+        )
+
+    state["component_id"] = "performance"
+    completed = len(stage_records)
+    summary = (
+        f"跨部件动态任务编排{'失败' if failed else '完成'}："
+        f"已执行 {completed}/{len(plan)} 个阶段。"
+    )
+    return {
+        "run_id": next(
+            (item.get("run_id") for item in reversed(stage_records) if item.get("run_id")),
+            None,
+        ),
+        "multi_component_workflow": {
+            "task_queue": task_ids,
+            "task_subtypes": task_subtypes,
+            "stage_plan": plan,
+            "stages": stage_records,
+            "intermediate_results": intermediate,
+            "status": "failed" if failed else "success",
+        },
+        "summary": summary,
+        "results_usable": not failed,
+        "error": summary if failed else None,
+    }
+
+
+_RUN_ID = re.compile(r"\br_[0-9a-f]{16}\b")
+
+_TURBINE_BOUNDARY_FIELDS = (
+    "inlet_total_temperature_k",
+    "inlet_total_pressure_pa",
+    "outlet_static_pressure_pa",
+    "rotation_speed_rpm",
+)
+
+_COMBUSTION_FIXED_CONDITION_DEFAULTS = {
+    "air_mass_flow_kg_s": 0.17,
+    "fuel_mass_flow_kg_s": 0.0032,
+    "operating_pressure_pa": 183559.0,
+    "fuel_temperature_k": 700.0,
+    "air_temperature_k": 424.0,
+    "fuel_lower_heating_value_j_kg": 43_200_000.0,
+}
+
+
+def run_id(text: str, state: Mapping[str, Any]) -> str | None:
+    match = _RUN_ID.search(text)
+    if match is not None:
+        return match.group(0)
+    return state.get("simulation_run_id") or state.get("last_run_id")
+
+
+def require_design(
+    component: str,
+    target: Mapping[str, Any],
+    component_state: dict[str, Any],
+    state: MultiAgentState,
+    *,
+    invoke: Callable[..., Any],
+) -> dict[str, Any]:
+    if component == "turbine":
+        if component_state.get("params_66d"):
+            return {}
+        selected_index = int(component_state.get("selected_scheme_index") or 1)
+        selected = turbine_candidate_for_scheme(component_state, selected_index)
+        selected_params = selected.get("params_66d") if isinstance(selected, Mapping) else None
+        if isinstance(selected_params, list) and len(selected_params) == 66:
+            component_state["params_66d"] = list(selected_params)
+            component_state["design_params"] = deepcopy(selected.get("design_params") or {})
+            performance = selected.get("performance")
+            if isinstance(performance, Mapping):
+                component_state["predicted_performance"] = deepcopy(dict(performance))
+                component_state["performance"] = deepcopy(dict(performance))
+            return {}
+    if component == "combustion" and component_state.get("geometry_id"):
+        return {}
+    if component == "turbine":
+        result = invoke(
+            component,
+            "turbine_design_tool",
+            {
+                **target,
+                "candidate_count": 10,
+                "batch_size": 200,
+                "sampling_steps": 200,
+                "seed": 42,
+            },
+            state,
+        )
+        component_state.update(result)
+        if result.get("error"):
+            return result
+    elif component == "combustion":
+        result = invoke(component, "combustion_design_tool", target, state)
+        component_state.update(result)
+        if result.get("error"):
+            return result
+    return {}
+
+
+def select_turbine_scheme(text: str, component_state: dict[str, Any]) -> dict[str, Any] | None:
+    requested = requested_turbine_scheme_index(text)
+    if requested is None:
+        return None
+    candidate = turbine_candidate_for_scheme(component_state, requested)
+    if candidate is None:
+        available = len(component_state.get("candidates") or [])
+        return {"error": f"当前涡轮设计共有 {available} 个可用方案，找不到方案{requested}。"}
+    params = candidate.get("params_66d")
+    if not isinstance(params, list) or len(params) != 66:
+        return {"error": f"方案{requested}缺少有效的66维参数。"}
+    previous_selection = int(component_state.get("selected_scheme_index") or 1)
+    if requested != previous_selection:
+        component_state.pop("cfd_performance", None)
+        component_state.pop("simulation_run_id", None)
+        component_state.pop("error", None)
+    for item in component_state.get("candidates") or []:
+        if isinstance(item, dict):
+            item_scheme = item.get("scheme_index", item.get("rank"))
+            item["selected"] = item_scheme == requested
+    component_state.update(
+        {
+            "selected_scheme_index": requested,
+            "params_66d": list(params),
+            "design_params": deepcopy(candidate.get("design_params") or {}),
+            "predicted_performance": deepcopy(candidate.get("performance") or {}),
+            "performance": deepcopy(candidate.get("performance") or {}),
+        }
+    )
+    return candidate
+
+
+def turbine_existing_report(text: str, component_state: dict[str, Any]) -> dict[str, Any]:
+    selected = select_turbine_scheme(text, component_state)
+    if isinstance(selected, Mapping) and selected.get("error"):
+        return dict(selected)
+    if not component_state.get("params_66d"):
+        return {"error": "当前会话还没有涡轮设计方案，请先生成方案。"}
+    scheme_index = int(component_state.get("selected_scheme_index") or 1)
+    predicted = component_state.get("predicted_performance")
+    cfd = component_state.get("cfd_performance")
+    if not isinstance(cfd, Mapping) and component_state.get("simulation_run_id"):
+        restored_performance = component_state.get("performance")
+        if isinstance(restored_performance, Mapping) and any(
+            key in restored_performance for key in ("massflow", "ExpRatio", "isEff")
+        ):
+            cfd = restored_performance
+    return {
+        "report_only": True,
+        "include_parameters": bool(re.search(r"设计参数|66\s*维参数|parameters?", text, re.I)),
+        "include_candidates": bool(
+            re.search(
+                r"候选|所有|全部|各个|各方案|多方案|比较|对比|排序|最接近|哪个|"
+                r"(?:\d+|一|两|二|三|四|五|六|七|八|九|十)\s*个涡轮方案",
+                text,
+            )
+        ),
+        "table_requested": bool(re.search(r"表格|table", text, re.I)),
+        "include_target_comparison": bool(
+            re.search(
+                r"设计目标|目标.*(?:误差|偏差|相比|比较|对比)|"
+                r"误差|偏差|相比|比较|对比|"
+                r"target|errors?|deviation|compare",
+                text,
+                re.I,
+            )
+        ),
+        "run_id": component_state.get("simulation_run_id")
+        or component_state.get("last_design_run_id")
+        or component_state.get("last_run_id"),
+        "selected_scheme_index": scheme_index,
+        "target": deepcopy(component_state.get("target") or {}),
+        "params_66d": deepcopy(component_state.get("params_66d")),
+        "design_params": deepcopy(component_state.get("design_params") or {}),
+        "predicted_performance": deepcopy(predicted) if isinstance(predicted, Mapping) else None,
+        "cfd_performance": deepcopy(cfd) if isinstance(cfd, Mapping) else None,
+        "candidates": deepcopy(component_state.get("candidates") or []),
+    }
+
+
+def activate_combustion_scheme(
+    component_state: dict[str, Any], scheme_index: int
+) -> dict[str, Any] | None:
+    candidate = combustion_candidate_for_scheme(component_state, scheme_index)
+    if candidate is None:
+        return None
+    previous = int(component_state.get("selected_scheme_index") or 1)
+    for item in component_state.get("candidates") or []:
+        if isinstance(item, dict):
+            item_scheme = item.get("scheme_index", item.get("rank"))
+            item["selected"] = item_scheme == scheme_index
+    component_state.update(
+        {
+            "selected_scheme_index": scheme_index,
+            "geometry_id": candidate.get("geometry_id"),
+            "design_params": deepcopy(candidate.get("design_params") or {}),
+        }
+    )
+    performance_by_scheme = component_state.get("cfd_performance_by_scheme")
+    saved_performance = (
+        performance_by_scheme.get(str(scheme_index))
+        if isinstance(performance_by_scheme, Mapping)
+        else None
+    )
+    if isinstance(saved_performance, Mapping):
+        component_state["cfd_performance"] = deepcopy(dict(saved_performance))
+    elif scheme_index != previous:
+        component_state.pop("cfd_performance", None)
+        component_state.pop("simulation_run_id", None)
+        component_state.pop("error", None)
+    return candidate
+
+
+def combustion_requested_candidates(
+    text: str,
+    component_state: dict[str, Any],
+    *,
+    activate_single: bool = True,
+) -> tuple[list[dict[str, Any]], str | None]:
+    candidates = component_state.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        return [], "当前会话还没有燃烧室设计方案，请先生成方案。"
+    normalized = text.casefold()
+    requested = requested_combustion_scheme_indices(text)
+    if re.search(r"所有|全部|每个|各个|这些方案|均|all|every|each", normalized):
+        requested = [
+            int(item.get("scheme_index", item.get("rank")))
+            for item in candidates
+            if isinstance(item, Mapping) and item.get("scheme_index", item.get("rank")) is not None
+        ]
+    if not requested:
+        requested = [int(component_state.get("selected_scheme_index") or 1)]
+    resolved: list[dict[str, Any]] = []
+    missing: list[int] = []
+    for scheme_index in requested:
+        candidate = combustion_candidate_for_scheme(component_state, scheme_index)
+        if candidate is None:
+            missing.append(scheme_index)
+        else:
+            resolved.append(candidate)
+    if missing:
+        return [], (f"当前燃烧室设计共有 {len(candidates)} 个方案，找不到方案{missing[0]}。")
+    if activate_single and len(resolved) == 1:
+        scheme_index = int(resolved[0].get("scheme_index", resolved[0].get("rank")) or 1)
+        activate_combustion_scheme(component_state, scheme_index)
+    return resolved, None
+
+
+def set_active_overall_scheme(
+    component_state: dict[str, Any],
+    scheme_index: int,
+    *,
+    invoke_operation: Callable[..., Any],
+) -> dict[str, Any] | None:
+    candidate = overall_candidate_for_scheme(component_state, scheme_index)
+    if candidate is None:
+        return None
+    for item in component_state.get("candidates") or []:
+        if isinstance(item, dict):
+            item["active"] = item.get("rank") == scheme_index
+    component_state.update(
+        {
+            "selected_scheme_index": scheme_index,
+            "active_design": deepcopy(candidate),
+            "design_params": deepcopy(candidate.get("design_params") or {}),
+            "performance": deepcopy(candidate.get("performance") or {}),
+        }
+    )
+    try:
+        component_state["target_bridge"] = invoke_operation(
+            "performance", "derive_component_targets", candidate
+        )
+    except Exception:
+        # Older saved candidates may not carry full design-point station data.
+        # Selection itself remains valid; the existing bridge is retained.
+        pass
+    return candidate
+
+
+def workspace_state(
+    state: Mapping[str, Any], component: str
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    workspaces = state.get("component_workspaces")
+    workspace = (
+        workspaces.get(component)
+        if isinstance(workspaces, Mapping) and isinstance(workspaces.get(component), Mapping)
+        else {}
+    )
+    nested = workspace.get("component_state")
+    component_state = nested if isinstance(nested, Mapping) else workspace
+    return workspace, component_state
+
+
+def combustion_simulation_conditions(
+    component_state: Mapping[str, Any], text: str
+) -> dict[str, Any]:
+    inherited = component_state.get("overall_fixed_cfd")
+    conditions = dict(inherited) if isinstance(inherited, Mapping) else {}
+    for key, value in _COMBUSTION_FIXED_CONDITION_DEFAULTS.items():
+        conditions.setdefault(key, value)
+    confirmed = component_state.get("confirmed_simulation_boundaries")
+    if isinstance(confirmed, Mapping):
+        for key in _COMBUSTION_FIXED_CONDITION_DEFAULTS:
+            if confirmed.get(key) is not None:
+                conditions[key] = float(confirmed[key])
+    default_iterations = int(conditions.get("iterations") or 10)
+    default_cores = int(conditions.get("cores") or 24)
+    confirmed_controls = component_state.get("confirmed_simulation_controls")
+    controls = confirmed_controls if isinstance(confirmed_controls, Mapping) else {}
+    conditions["iterations"] = int(
+        controls.get("iterations") or requested_solver_iterations(text, default=default_iterations)
+    )
+    conditions["cores"] = int(
+        controls.get("cores") or requested_solver_cores(text, default=default_cores)
+    )
+    return conditions
+
+
+def combustion_field_image_request(text: str) -> dict[str, str] | None:
+    normalized = str(text or "").strip().casefold()
+    if not normalized or not re.search(
+        r"看看|查看|看一下|看下|展示|显示|打开|给我|云图|等值图|分布图|"
+        r"show|display|open|contour|plot",
+        normalized,
+        re.IGNORECASE,
+    ):
+        return None
+    if re.search(
+        r"出口.{0,12}(?:流场|场分布|云图)|(?:流场|场分布|云图).{0,12}出口|"
+        r"outlet.{0,20}(?:flow field|field|contour)",
+        normalized,
+        re.IGNORECASE,
+    ):
+        return {
+            "key": "outlet_surface_fields",
+            "artifact_name": "surface_fields.png",
+            "label": "燃烧室出口表面流场（静温、表压、速度模和混合分数）",
+        }
+    if re.search(
+        r"出口.{0,12}(?:静温|温度(?:场)?|表压|静压|速度模|速度大小|混合分数)|"
+        r"(?:静温|温度(?:场)?|表压|静压|速度模|速度大小|混合分数).{0,12}出口|"
+        r"outlet.{0,20}(?:static temperature|pressure|velocity|mixture fraction)",
+        normalized,
+        re.IGNORECASE,
+    ):
+        return {
+            "key": "outlet_surface_fields",
+            "artifact_name": "surface_fields.png",
+            "label": "燃烧室出口表面流场（静温、表压、速度模和混合分数）",
+        }
+    if re.search(
+        r"(?:mid|纵向|中间|中心).{0,12}(?:截面|切面)?.{0,12}总温|"
+        r"总温.{0,12}(?:mid|纵向|中间|中心|截面|切面)|"
+        r"mid.{0,20}total temperature",
+        normalized,
+        re.IGNORECASE,
+    ):
+        return {
+            "key": "mid_total_temperature",
+            "artifact_name": "mid_total_temperature.png",
+            "label": "燃烧室纵向 mid 截面总温云图",
+        }
+    if re.search(r"残差|收敛曲线|residual", normalized, re.IGNORECASE):
+        return {
+            "key": "residuals",
+            "artifact_name": "residuals.png",
+            "label": "燃烧室 Fluent 残差历史",
+        }
+    if re.search(
+        r"性能历史|性能曲线|燃烧效率.{0,8}(?:历史|变化|曲线)|performance history",
+        normalized,
+        re.IGNORECASE,
+    ):
+        return {
+            "key": "performance_history",
+            "artifact_name": "performance_history.png",
+            "label": "燃烧室 Fluent 性能历史",
+        }
+    return None
+
+
+def combustion_field_artifact(
+    component_state: Mapping[str, Any],
+    artifact_name: str,
+    *,
+    invoke_operation: Callable[..., Any],
+) -> dict[str, str] | None:
+    selected = int(component_state.get("selected_scheme_index") or 1)
+    artifact_groups: list[Any] = []
+    simulations = component_state.get("simulation_results")
+    if isinstance(simulations, list):
+        ordered = sorted(
+            (item for item in simulations if isinstance(item, Mapping)),
+            key=lambda item: int(item.get("scheme_index") or 0) != selected,
+        )
+        artifact_groups.extend(item.get("artifacts") for item in ordered)
+    artifact_groups.append(component_state.get("artifacts"))
+    expected = artifact_name.casefold()
+    for artifacts in artifact_groups:
+        if not isinstance(artifacts, list):
+            continue
+        for artifact in artifacts:
+            if not isinstance(artifact, Mapping):
+                continue
+            if str(artifact.get("name") or "").casefold() != expected:
+                continue
+            match = ARTIFACT_ID.search(
+                str(artifact.get("url") or artifact.get("artifact_id") or "")
+            )
+            if match is None:
+                continue
+            artifact_id = match.group(1)
+            return {
+                "artifact_id": artifact_id,
+                "image_path": f"/api/artifacts/{artifact_id}",
+            }
+
+    run_ids: list[str] = []
+    if isinstance(simulations, list):
+        for item in simulations:
+            if not isinstance(item, Mapping):
+                continue
+            if int(item.get("scheme_index") or selected) != selected:
+                continue
+            run_id = item.get("run_id")
+            if isinstance(run_id, str) and run_id not in run_ids:
+                run_ids.append(run_id)
+    current_run_id = component_state.get("simulation_run_id")
+    if isinstance(current_run_id, str) and current_run_id not in run_ids:
+        run_ids.append(current_run_id)
+    for run_id in run_ids:
+        try:
+            artifact = invoke_operation(
+                "combustion",
+                "resolve_postprocess_artifact",
+                run_id,
+                artifact_name,
+            )
+        except (RuntimeError, TypeError, ValueError):
+            continue
+        if not isinstance(artifact, Mapping):
+            continue
+        artifact_id = str(artifact.get("artifact_id") or "")
+        if ARTIFACT_ID.fullmatch(artifact_id) is None:
+            continue
+        return {
+            "artifact_id": artifact_id,
+            "image_path": f"/api/artifacts/{artifact_id}",
+        }
+    return None
+
+
+def combustion_existing_report(
+    text: str,
+    component_state: dict[str, Any],
+    *,
+    invoke_operation: Callable[..., Any],
+) -> dict[str, Any]:
+    normalized = text.casefold()
+    field_request = combustion_field_image_request(text)
+    if field_request is not None:
+        artifact = combustion_field_artifact(
+            component_state, field_request["artifact_name"], invoke_operation=invoke_operation
+        )
+        if artifact is None:
+            return {
+                "error": (
+                    f"当前会话没有可读取的{field_request['label']}。"
+                    "请先完成一次燃烧室设计点 Fluent 仿真及后处理。"
+                ),
+                "report_only": True,
+                "solver_started": False,
+            }
+        image = {
+            **artifact,
+            "type": "chat_only",
+            "display_target": "chat_only",
+            "label": field_request["label"],
+        }
+        history = [
+            dict(item)
+            for item in component_state.get("chat_image_history") or []
+            if isinstance(item, Mapping)
+        ]
+        history = [item for item in history if item.get("artifact_id") != artifact["artifact_id"]]
+        history.append(image)
+        return {
+            "report_only": True,
+            "mode": "field_image",
+            "run_id": component_state.get("simulation_run_id")
+            or component_state.get("last_run_id"),
+            "requested_field": field_request["key"],
+            "requested_field_label": field_request["label"],
+            "requested_artifact_name": field_request["artifact_name"],
+            "solver_started": False,
+            "visualization_path": artifact["image_path"],
+            "visualization_all_schemes": [image],
+            "_visualization_all_schemes": [image],
+            "chat_image_history": history,
+        }
+    variable_query = bool(
+        re.search(
+            r"(?:可以|能|可)?(?:看|查看|展示|输出).{0,8}(?:哪些|什么)?(?:流场)?变量|"
+            r"(?:哪些|什么)(?:流场)?变量(?:可以|能|可)?.{0,6}(?:看|查看|展示|输出)|"
+            r"可视化变量|云图变量|available variables?|what variables",
+            normalized,
+            re.IGNORECASE,
+        )
+    )
+    if variable_query:
+        return {
+            "report_only": True,
+            "mode": "variables",
+            "run_id": component_state.get("simulation_run_id")
+            or component_state.get("last_run_id"),
+        }
+    requested, error = combustion_requested_candidates(text, component_state)
+    if error:
+        return {"error": error, "report_only": True}
+    include_performance = bool(
+        re.search(
+            r"实际性能|最终性能|性能结果|性能(?:是多少|呢|怎么样)|"
+            r"燃烧效率|总压损失|温升|(?:空气|燃料|出口|质量)?流量|"
+            r"actual performance|final performance",
+            normalized,
+            re.IGNORECASE,
+        )
+    )
+    mode = "summary"
+    if re.search(r"区别|差异|对比|比较|compare", normalized):
+        mode = "compare"
+    elif re.search(r"设计参数|几何参数|参数|parameters?", normalized):
+        mode = "parameters"
+    elif re.search(
+        r"实际性能|最终性能|性能|评估|燃烧效率|总压损失|温升|"
+        r"(?:空气|燃料|出口|质量)?流量|performance|evaluate",
+        normalized,
+    ):
+        mode = "performance"
+    elif re.search(r"选择|选中|切换|使用|采用|select|use", normalized):
+        mode = "select"
+    elif re.search(r"几个方案|多少(?:个|套|组)?方案|方案(?:数量|数)|how many", normalized):
+        mode = "count"
+    if mode == "parameters" and re.search(r"性能|performance", normalized, re.IGNORECASE):
+        include_performance = True
+    selected_scheme = int(component_state.get("selected_scheme_index") or 1)
+    performance_by_scheme = component_state.get("cfd_performance_by_scheme")
+    return {
+        "report_only": True,
+        "mode": mode,
+        "table_requested": bool(re.search(r"表格|table", normalized, re.IGNORECASE)),
+        "include_performance": include_performance,
+        "run_id": component_state.get("simulation_run_id")
+        or component_state.get("last_design_run_id")
+        or component_state.get("last_run_id"),
+        "selected_scheme_index": selected_scheme,
+        "candidate_count": len(component_state.get("candidates") or []),
+        "reported_candidates": deepcopy(requested),
+        "candidates": deepcopy(component_state.get("candidates") or []),
+        "targets": deepcopy(component_state.get("target") or {}),
+        "design_params": deepcopy(component_state.get("design_params") or {}),
+        "cfd_performance": deepcopy(component_state.get("cfd_performance")),
+        "cfd_performance_by_scheme": (
+            deepcopy(dict(performance_by_scheme))
+            if isinstance(performance_by_scheme, Mapping)
+            else {}
+        ),
+    }
+
+
+def overall_existing_report(
+    text: str,
+    component_state: dict[str, Any],
+    language: str = "zh",
+    *,
+    invoke_operation: Callable[..., Any],
+) -> dict[str, Any]:
+    mode = overall_report_mode(text)
+    requested = requested_overall_scheme_indices(text)
+    component_performance = component_state.get("component_performance")
+    if (
+        component_state.get("latest_overall_result_type") == "integrated"
+        and mode == "performance"
+        and not requested
+        and isinstance(component_performance, Mapping)
+        and component_performance
+    ):
+        return {
+            "status": "success",
+            "report_only": True,
+            "integrated_report": True,
+            "run_id": component_state.get("last_run_id") or component_state.get("run_id"),
+            "target": deepcopy(component_state.get("target") or {}),
+            "solver_policy": deepcopy(component_state.get("solver_policy") or {}),
+            "whole_engine_pipeline": deepcopy(component_state.get("whole_engine_pipeline") or {}),
+            "component_performance": deepcopy(component_performance),
+            "pipeline_status": component_state.get("pipeline_status"),
+        }
+
+    candidates = component_state.get("candidates")
+    if isinstance(candidates, list) and candidates:
+        copied_candidates = deepcopy(candidates)
+        valid_candidates = [
+            item
+            for item in copied_candidates
+            if isinstance(item, Mapping) and item.get("rank") is not None
+        ]
+        valid_candidates.sort(key=lambda item: int(item.get("rank") or 10**9))
+        available = {int(item["rank"]): item for item in valid_candidates}
+        selected_index = int(component_state.get("selected_scheme_index") or 1)
+        normalized = text.casefold()
+        if not requested and re.search(r"上一个方案|previous scheme", normalized):
+            requested = [selected_index - 1]
+        elif not requested and re.search(r"下一个方案|next scheme", normalized):
+            requested = [selected_index + 1]
+
+        missing = [index for index in requested if index not in available]
+        if missing:
+            return {
+                "error": (
+                    f"The current overall design has {len(valid_candidates)} valid schemes; "
+                    f"scheme {missing[0]} does not exist."
+                    if language == "en"
+                    else (
+                        f"当前总体设计共有 {len(valid_candidates)} 个有效方案，"
+                        f"找不到方案{missing[0]}。"
+                    )
+                ),
+                "report_only": True,
+            }
+
+        selection_changed = False
+        focus_markers = bool(
+            re.search(
+                r"只看|选择|选中|切换|使用|采用|设为当前|这个方案|该方案|当前方案|它的|"
+                r"only|select|use|this scheme|current scheme|its ",
+                normalized,
+            )
+        )
+        if len(requested) == 1 and (focus_markers or mode in {"select", "parameters"}):
+            previous_index = selected_index
+            selected_index = requested[0]
+            selected = set_active_overall_scheme(
+                component_state, selected_index, invoke_operation=invoke_operation
+            )
+            selection_changed = selected is not None and selected_index != previous_index
+
+        show_all = bool(
+            re.search(
+                r"所有|全部|每个|各个|这些方案|所有方案|有哪些方案|"
+                r"几个方案|多少个方案|方案数量|方案列表|"
+                r"all|every|each|these schemes|list schemes|how many schemes",
+                normalized,
+            )
+        )
+        if requested:
+            reported_candidates = [available[index] for index in requested]
+        elif mode in {"compare", "explain"} or show_all:
+            reported_candidates = valid_candidates
+        else:
+            active = available.get(selected_index) or available.get(1)
+            reported_candidates = [active] if active is not None else valid_candidates
+
+        best = component_state.get("best_design")
+        if not isinstance(best, Mapping):
+            best = next(
+                (
+                    item
+                    for item in copied_candidates
+                    if isinstance(item, Mapping) and item.get("rank") == 1
+                ),
+                copied_candidates[0],
+            )
+        active_candidate = available.get(selected_index) or (
+            reported_candidates[0] if reported_candidates else best
+        )
+        for item in copied_candidates:
+            if isinstance(item, dict):
+                item["active"] = item.get("rank") == selected_index
+        performance = (
+            active_candidate.get("performance") if isinstance(active_candidate, Mapping) else None
+        )
+        return {
+            "status": "success",
+            "report_only": True,
+            "run_id": component_state.get("last_design_run_id")
+            or component_state.get("last_run_id")
+            or component_state.get("run_id"),
+            "target": deepcopy(component_state.get("target") or {}),
+            "candidates": copied_candidates,
+            "candidate_count": len(copied_candidates),
+            "valid_candidate_count": sum(
+                1
+                for item in copied_candidates
+                if isinstance(item, Mapping) and item.get("rank") is not None
+            ),
+            "best_design": deepcopy(best),
+            "active_design": deepcopy(active_candidate),
+            "selected_scheme_index": selected_index,
+            "selection_changed": selection_changed,
+            "report_mode": mode,
+            "reported_candidates": deepcopy(reported_candidates),
+            "requested_scheme_indices": list(requested),
+            "include_parameters": mode in {"parameters", "select"},
+            "explain_ranking": mode in {"compare", "explain"},
+            "include_requirements": bool(
+                re.search(
+                    r"设计需求|设计目标|部件目标|进出口|边界条件|仿真边界|接口条件|"
+                    r"requirements?|component targets?|inlet|outlet|boundar|interface",
+                    text,
+                    re.IGNORECASE,
+                )
+            )
+            or mode == "select",
+            "design_params": (
+                deepcopy(active_candidate.get("design_params"))
+                if isinstance(active_candidate, Mapping)
+                else None
+            ),
+            "performance": deepcopy(performance) if isinstance(performance, Mapping) else None,
+            "target_bridge": deepcopy(component_state.get("target_bridge") or {}),
+        }
+
+    if isinstance(component_performance, Mapping) and component_performance:
+        return {
+            "status": "success",
+            "report_only": True,
+            "integrated_report": True,
+            "run_id": component_state.get("last_run_id") or component_state.get("run_id"),
+            "target": deepcopy(component_state.get("target") or {}),
+            "solver_policy": deepcopy(component_state.get("solver_policy") or {}),
+            "whole_engine_pipeline": deepcopy(component_state.get("whole_engine_pipeline") or {}),
+            "component_performance": deepcopy(component_performance),
+            "pipeline_status": component_state.get("pipeline_status"),
+        }
+
+    return {
+        "error": (
+            "There is no overall design result in this workspace. Generate an overall scheme first."
+            if language == "en"
+            else "当前总体工作区还没有可查询的设计结果，请先生成总体方案。"
+        ),
+        "report_only": True,
+    }
+
+
+def whole_engine_geometry_payload(
+    overall_state: Mapping[str, Any], state: Mapping[str, Any]
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Return strict current-scheme assembly inputs and UI-ready diagnostics."""
+
+    overall_run_id = overall_state.get("last_design_run_id") or overall_state.get("overall_run_id")
+    overall_scheme_index = int(overall_state.get("selected_scheme_index") or 1)
+    readiness: dict[str, Any] = {
+        "overall_run_id": overall_run_id,
+        "overall_scheme_index": overall_scheme_index,
+        "ready": False,
+        "components": {},
+    }
+    if not isinstance(overall_run_id, str) or _RUN_ID.fullmatch(overall_run_id) is None:
+        readiness["message"] = "请先完成并选择一个总体设计方案。"
+        return None, readiness
+
+    artifact_ids: dict[str, str] = {}
+    image_artifact_ids: dict[str, str] = {}
+    provenance_payload: dict[str, Any] = {}
+    labels = {"compressor": "压气机", "combustion": "燃烧室", "turbine": "涡轮"}
+    for component in ("compressor", "combustion", "turbine"):
+        workspace, child_state = workspace_state(state, component)
+        provenance = workspace.get("geometry_provenance")
+        if not isinstance(provenance, Mapping):
+            provenance = child_state.get("geometry_provenance")
+        source = child_state.get("overall_requirement_source")
+        status = {"label": labels[component], "ready": False}
+        readiness["components"][component] = status
+        if not isinstance(source, Mapping) or (
+            source.get("overall_run_id") != overall_run_id
+            or int(source.get("overall_scheme_index") or 0) != overall_scheme_index
+        ):
+            status["reason"] = "尚未继承当前总体方案的设计需求"
+            continue
+        if not isinstance(provenance, Mapping):
+            status["reason"] = "尚未生成当前部件几何"
+            continue
+        if (
+            provenance.get("overall_run_id") != overall_run_id
+            or int(provenance.get("overall_scheme_index") or 0) != overall_scheme_index
+        ):
+            status["reason"] = "几何来自旧总体方案，需要重新生成"
+            continue
+
+        current_scheme = int(
+            child_state.get("selected_scheme_index")
+            or (workspace.get("selected_scheme_indices") or [1])[0]
+            or 1
+        )
+        geometry_scheme = int(provenance.get("component_scheme_index") or 0)
+        if component == "compressor":
+            active_ref = workspace.get("active_design_ref")
+            active_ref = active_ref if isinstance(active_ref, Mapping) else {}
+            active_task = active_ref.get("design_task_id")
+            active_schemes = active_ref.get("schemes")
+            exact_ref = (
+                next(
+                    (
+                        item
+                        for item in active_schemes
+                        if isinstance(item, Mapping)
+                        and int(item.get("scheme_index") or 0) == geometry_scheme
+                        and int(item.get("design_version") or item.get("version") or 0)
+                        == int(provenance.get("design_version") or 0)
+                    ),
+                    None,
+                )
+                if isinstance(active_schemes, list)
+                else None
+            )
+            if (
+                active_task != provenance.get("design_task_id")
+                or exact_ref is None
+                or geometry_scheme not in list(workspace.get("selected_scheme_indices") or [])
+            ):
+                status["reason"] = "当前压气机设计版本已变化，需要重新生成几何"
+                continue
+        else:
+            if geometry_scheme != current_scheme:
+                status["reason"] = "当前部件方案已切换，需要重新生成几何"
+                continue
+            current_design_run = child_state.get("last_design_run_id")
+            if current_design_run != provenance.get("component_design_run_id"):
+                status["reason"] = "当前部件已重新设计，需要重新生成几何"
+                continue
+            if component == "combustion":
+                candidate = combustion_candidate_for_scheme(child_state, current_scheme)
+                geometry_id = (
+                    candidate.get("geometry_id")
+                    if isinstance(candidate, Mapping)
+                    else child_state.get("geometry_id")
+                )
+                if geometry_id != provenance.get("geometry_id"):
+                    status["reason"] = "当前燃烧室几何方案已变化，需要重新生成几何"
+                    continue
+
+        artifact_id = artifact_id_from_url(provenance.get("visualization_json_path"))
+        if artifact_id is None:
+            status["reason"] = "交互几何产物不可用，请重新生成几何"
+            continue
+        image_artifact_id = artifact_id_from_url(provenance.get("visualization_path"))
+        if image_artifact_id is None:
+            status["reason"] = "静态几何预览不可用，请重新生成几何"
+            continue
+        artifact_ids[component] = artifact_id
+        image_artifact_ids[component] = image_artifact_id
+        provenance_payload[component] = dict(provenance)
+        status.update(
+            {
+                "ready": True,
+                "scheme_index": geometry_scheme,
+                "geometry_run_id": provenance.get("geometry_run_id"),
+            }
+        )
+
+    missing = [item["label"] for item in readiness["components"].values() if not item["ready"]]
+    if missing:
+        readiness["message"] = "请先完成当前方案的" + "、".join(missing) + "几何生成。"
+        return None, readiness
+    readiness["ready"] = True
+    readiness["message"] = "压气机、燃烧室和涡轮当前方案几何均已就绪。"
+    return {
+        "overall_run_id": overall_run_id,
+        "overall_scheme_index": overall_scheme_index,
+        "compressor_json_artifact_id": artifact_ids["compressor"],
+        "combustion_json_artifact_id": artifact_ids["combustion"],
+        "turbine_json_artifact_id": artifact_ids["turbine"],
+        "compressor_image_artifact_id": image_artifact_ids["compressor"],
+        "combustion_image_artifact_id": image_artifact_ids["combustion"],
+        "turbine_image_artifact_id": image_artifact_ids["turbine"],
+        "component_provenance": provenance_payload,
+    }, readiness
+
+
+def tool_request(
+    component: str,
+    action: str,
+    text: str,
+    target: Mapping[str, Any],
+    component_state: dict[str, Any],
+    state: MultiAgentState,
+    *,
+    language: str = "zh",
+    invoke: Callable[..., Any],
+    invoke_operation: Callable[..., Any],
+    run_whole_engine: Callable[..., Any],
+    run_cross_component: Callable[..., Any],
+) -> dict[str, Any]:
+    if component == "performance":
+        if action == "integrated":
+            return run_whole_engine(
+                target,
+                component_state,
+                state,
+                request_text=text,
+            )
+        if action == "multi_component":
+            return run_cross_component(state, component_state, request_text=text)
+        if action in {"report", "evaluate"}:
+            return overall_existing_report(
+                text, component_state, language, invoke_operation=invoke_operation
+            )
+        if action == "status":
+            return overall_status_result(component_state)
+        if action == "stop":
+            return overall_stop_result(component_state)
+        if action in {"optimize", "simulate"}:
+            return overall_capability_result(action)
+        if action == "visualize":
+            component_state.pop("visualization_path", None)
+            component_state.pop("visualization_json_path", None)
+            payload, readiness = whole_engine_geometry_payload(component_state, state)
+            if payload is None:
+                return {
+                    "error": readiness["message"],
+                    "geometry_readiness": readiness,
+                    "no_new_run": True,
+                }
+            result = invoke(component, "overall_visualization_tool", payload, state)
+            result["geometry_readiness"] = readiness
+            return result
+        if action != "design":
+            return {
+                "error": (
+                    f"Unsupported overall action: {action}."
+                    if language == "en"
+                    else f"暂未识别要执行的总体操作：{action}。"
+                ),
+                "no_new_run": True,
+            }
+        requested_count = requested_overall_candidate_count(text)
+        candidate_count = 10 if requested_count is None else requested_count
+        validation_error = overall_validation_error(target, candidate_count, language)
+        if validation_error:
+            return {"error": validation_error, "validation_error": True}
+        generation_sequence = int(component_state.get("generation_sequence") or 0) + 1
+        generation_seed = 20260829 + generation_sequence
+        result = invoke(
+            component,
+            "overall_design_tool",
+            {
+                **target,
+                "candidate_count": candidate_count,
+                "top_k": min(candidate_count, 20),
+                "batch_size": 200,
+                "sampling_steps": 200,
+                "seed": generation_seed,
+            },
+            state,
+        )
+        result["generation_sequence"] = generation_sequence
+        result["generation_seed"] = generation_seed
+        result["request_include_parameters"] = bool(
+            re.search(r"设计参数|循环参数|design parameters?|cycle parameters?", text, re.I)
+        )
+        candidates = result.get("candidates")
+        if isinstance(candidates, list):
+            for item in candidates:
+                if isinstance(item, dict):
+                    item["active"] = item.get("rank") == 1
+            active = next(
+                (
+                    item
+                    for item in candidates
+                    if isinstance(item, Mapping) and item.get("rank") == 1
+                ),
+                None,
+            )
+            if isinstance(active, Mapping):
+                result["selected_scheme_index"] = 1
+                result["active_design"] = deepcopy(active)
+                result["design_params"] = deepcopy(active.get("design_params") or {})
+                result["performance"] = deepcopy(active.get("performance") or {})
+                try:
+                    result["target_bridge"] = invoke_operation(
+                        "performance", "derive_component_targets", active
+                    )
+                except Exception as exc:
+                    result["target_bridge_warning"] = str(exc)
+        return result
+
+    if component == "combustion":
+        if action in {"visualize", "simulate"}:
+            prepared = require_design(component, target, component_state, state, invoke=invoke)
+            if prepared.get("error"):
+                return prepared
+        if action == "design":
+            requested_count = requested_combustion_candidate_count(text)
+            candidate_count = 1 if requested_count is None else requested_count
+            if candidate_count < 1 or candidate_count > 10:
+                return {
+                    "error": "燃烧室候选方案数量必须在 1–10 之间。",
+                    "validation_error": True,
+                }
+            return invoke(
+                component,
+                "combustion_design_tool",
+                {**target, "candidate_count": candidate_count},
+                state,
+            )
+        if action in {"report", "postprocess"}:
+            return combustion_existing_report(
+                text, component_state, invoke_operation=invoke_operation
+            )
+        if action == "visualize":
+            requested, error = combustion_requested_candidates(text, component_state)
+            if error:
+                return {"error": error}
+            visualizations: list[dict[str, Any]] = []
+            successful_results: list[dict[str, Any]] = []
+            failures: list[str] = []
+            for candidate in requested:
+                scheme_index = int(candidate.get("scheme_index", candidate.get("rank")) or 1)
+                geometry_id = str(candidate.get("geometry_id") or "")
+                rendered = invoke(
+                    component,
+                    "combustion_visualization_tool",
+                    {
+                        "geometry_id": geometry_id,
+                        "scheme_index": scheme_index,
+                    },
+                    state,
+                )
+                if rendered.get("error"):
+                    failures.append(f"方案{scheme_index}：{rendered['error']}")
+                    continue
+                rendered["scheme_index"] = scheme_index
+                successful_results.append(rendered)
+                visualizations.append(
+                    {
+                        "scheme": scheme_index,
+                        "type": "visualization",
+                        "image_path": rendered.get("visualization_path"),
+                        "json_path": rendered.get("visualization_json_path"),
+                        "run_id": rendered.get("run_id"),
+                    }
+                )
+            if not successful_results:
+                return {"error": "；".join(failures) or "燃烧室几何可视化失败。"}
+            selected_scheme = int(component_state.get("selected_scheme_index") or 1)
+            selected_result = next(
+                (
+                    item
+                    for item in successful_results
+                    if int(item.get("scheme_index") or 0) == selected_scheme
+                ),
+                successful_results[0],
+            )
+            active_candidate = combustion_candidate_for_scheme(component_state, selected_scheme)
+            return {
+                **selected_result,
+                "geometry_id": (
+                    active_candidate.get("geometry_id")
+                    if isinstance(active_candidate, Mapping)
+                    else component_state.get("geometry_id")
+                ),
+                "selected_scheme_index": selected_scheme,
+                "visualized_scheme_indices": [item["scheme"] for item in visualizations],
+                "visualization_all_schemes": visualizations,
+                "_visualization_all_schemes": visualizations,
+                "visualization_failures": failures,
+                "run_ids": [item.get("run_id") for item in successful_results],
+            }
+        if action == "simulate":
+            confirmed_indices = component_state.pop("confirmed_simulation_scheme_indices", None)
+            if isinstance(confirmed_indices, list) and confirmed_indices:
+                requested = []
+                for scheme_index in confirmed_indices:
+                    candidate = combustion_candidate_for_scheme(component_state, int(scheme_index))
+                    if candidate is None:
+                        return {"error": f"找不到燃烧室方案{scheme_index}。"}
+                    requested.append(candidate)
+            else:
+                requested, error = combustion_requested_candidates(text, component_state)
+                if error:
+                    return {"error": error}
+            fixed_conditions = combustion_simulation_conditions(component_state, text)
+            simulation_results: list[dict[str, Any]] = []
+            performance_by_scheme: dict[str, Any] = {}
+            for candidate in requested:
+                scheme_index = int(candidate.get("scheme_index", candidate.get("rank")) or 1)
+                simulation = {
+                    **fixed_conditions,
+                    "geometry_id": str(candidate.get("geometry_id") or ""),
+                    "scheme_index": scheme_index,
+                    "iterations": int(fixed_conditions["iterations"]),
+                    "cores": int(fixed_conditions["cores"]),
+                }
+                simulated = invoke(component, "combustion_simulation_tool", simulation, state)
+                simulated["scheme_index"] = scheme_index
+                simulation_results.append(simulated)
+                performance = simulated.get("performance")
+                if isinstance(performance, Mapping):
+                    performance_by_scheme[str(scheme_index)] = deepcopy(dict(performance))
+            successful = [item for item in simulation_results if not item.get("error")]
+            if not successful:
+                return {
+                    "error": "所有燃烧室设计点仿真均失败。",
+                    "simulation_results": simulation_results,
+                }
+            selected_scheme = int(component_state.get("selected_scheme_index") or 1)
+            selected_result = next(
+                (
+                    item
+                    for item in successful
+                    if int(item.get("scheme_index") or 0) == selected_scheme
+                ),
+                successful[0],
+            )
+            selected_was_simulated = any(
+                int(item.get("scheme_index") or 0) == selected_scheme for item in successful
+            )
+            active_candidate = combustion_candidate_for_scheme(component_state, selected_scheme)
+            response = {
+                **selected_result,
+                "geometry_id": (
+                    active_candidate.get("geometry_id")
+                    if isinstance(active_candidate, Mapping)
+                    else component_state.get("geometry_id")
+                ),
+                "selected_scheme_index": selected_scheme,
+                "simulation_results": simulation_results,
+                "simulated_scheme_indices": [
+                    int(item.get("scheme_index") or 0) for item in successful
+                ],
+                "cfd_performance_by_scheme": performance_by_scheme,
+                "fixed_design_point": fixed_conditions,
+                "run_ids": [item.get("run_id") for item in successful],
+            }
+            if not selected_was_simulated:
+                response.pop("performance", None)
+                response.pop("summary", None)
+            return response
+        if action in {"stop", "status"}:
+            selected_run = run_id(text, component_state)
+            if selected_run is None:
+                return {"error": "当前工作区还没有可查询的燃烧室仿真任务。"}
+            tool = (
+                "combustion_solve_stop_tool" if action == "stop" else "combustion_status_check_tool"
+            )
+            return invoke(component, tool, {"run_id": selected_run}, state)
+        return {"error": "燃烧室当前不提供结构强度或独立优化工具。"}
+
+    # Turbine
+    if action == "postprocess":
+        try:
+            request = parse_b2b_request(text)
+        except UnsupportedB2BVariableError as exc:
+            return {"error": str(exc), "solver_started": False}
+        except ValueError as exc:
+            return {"error": str(exc), "solver_started": False}
+        if request is None:
+            return {"error": "未识别要绘制的叶高云图变量。", "solver_started": False}
+        explicit_run = _RUN_ID.search(text)
+        source_run_id = (
+            explicit_run.group(0)
+            if explicit_run is not None
+            else component_state.get("simulation_run_id")
+        )
+        if not isinstance(source_run_id, str):
+            return {
+                "error": "当前涡轮工作区没有可用的设计点CFD结果，请先完成一次涡轮仿真。",
+                "solver_started": False,
+            }
+        postprocess_result = dict(
+            invoke_operation(
+                "turbine",
+                "render_b2b_contour",
+                source_run_id=source_run_id,
+                variable_keys=[item.key for item in request.variables],
+                spans=list(request.spans),
+                source_text=text,
+            )
+        )
+        images = postprocess_result.get("images")
+        if isinstance(images, list):
+            presentations = [
+                {
+                    **dict(image),
+                    "type": "b2b_contour",
+                    "display_target": "chat_only",
+                }
+                for image in images
+                if isinstance(image, Mapping) and image.get("image_path")
+            ]
+            if presentations:
+                postprocess_result["visualization_all_schemes"] = presentations
+                postprocess_result["_visualization_all_schemes"] = presentations
+        return postprocess_result
+    if action == "design":
+        candidate_count = requested_turbine_candidate_count(text) or 10
+        return invoke(
+            component,
+            "turbine_design_tool",
+            {
+                **target,
+                "candidate_count": candidate_count,
+                "batch_size": 200,
+                "sampling_steps": 200,
+                "seed": 42,
+            },
+            state,
+        )
+    if action == "report":
+        return turbine_existing_report(text, component_state)
+    if action in {"evaluate", "optimize", "visualize"}:
+        prepared = require_design(component, target, component_state, state, invoke=invoke)
+        if prepared.get("error"):
+            return prepared
+        selected = select_turbine_scheme(text, component_state)
+        if isinstance(selected, Mapping) and selected.get("error"):
+            return dict(selected)
+        params = component_state["params_66d"]
+        if action == "evaluate":
+            return invoke(
+                component,
+                "turbine_performance_evaluation_tool",
+                {"params_66d": params},
+                state,
+            )
+        if action == "optimize":
+            optimization_options = turbine_optimization_options(text)
+            return invoke(
+                component,
+                "turbine_optimization_tool",
+                {
+                    **target,
+                    "params_66d": params,
+                    **optimization_options,
+                    "seed": 42,
+                },
+                state,
+            )
+        selected_scheme = int(component_state.get("selected_scheme_index") or 1)
+        explicit_scheme = requested_turbine_scheme_index(text)
+        requested_count = requested_turbine_candidate_count(text)
+        candidates = component_state.get("candidates")
+        visualize_all = explicit_scheme is None and (
+            requested_count is not None or bool(re.search(r"全部|所有|每个|各个|各方案", text))
+        )
+        requested_candidates: list[Mapping[str, Any]] = []
+        if visualize_all and isinstance(candidates, list):
+            limit = requested_count or len(candidates)
+            requested_candidates = [
+                candidate for candidate in candidates[:limit] if isinstance(candidate, Mapping)
+            ]
+        if not requested_candidates:
+            candidate = turbine_candidate_for_scheme(
+                component_state, explicit_scheme or selected_scheme
+            )
+            requested_candidates = [
+                (
+                    candidate
+                    if isinstance(candidate, Mapping)
+                    else {
+                        "scheme_index": selected_scheme,
+                        "params_66d": params,
+                    }
+                )
+            ]
+
+        rendered_results: list[dict[str, Any]] = []
+        visualization_entries: list[dict[str, Any]] = []
+        failures: list[str] = []
+        for candidate in requested_candidates:
+            scheme_index = int(
+                candidate.get("scheme_index", candidate.get("rank")) or selected_scheme
+            )
+            candidate_params = candidate.get("params_66d")
+            if not isinstance(candidate_params, list) or len(candidate_params) != 66:
+                failures.append(f"方案{scheme_index}：缺少有效的66维参数")
+                continue
+            rendered = invoke(
+                component,
+                "turbine_visualization_tool",
+                {
+                    **target,
+                    "params_66d": candidate_params,
+                    "scheme_index": scheme_index,
+                    "seed": 42,
+                },
+                state,
+            )
+            if rendered.get("error"):
+                failures.append(f"方案{scheme_index}：{rendered['error']}")
+                continue
+            rendered["scheme_index"] = scheme_index
+            rendered_results.append(rendered)
+            entries = rendered.get("visualization_all_schemes")
+            if isinstance(entries, list):
+                visualization_entries.extend(
+                    deepcopy(entry) for entry in entries if isinstance(entry, Mapping)
+                )
+            else:
+                visualization_entries.append(
+                    {
+                        "scheme": scheme_index,
+                        "type": "visualization",
+                        "image_path": rendered.get("visualization_path"),
+                        "json_path": rendered.get("visualization_json_path"),
+                        "run_id": rendered.get("run_id"),
+                    }
+                )
+        if not rendered_results:
+            return {"error": "；".join(failures) or "涡轮几何可视化失败。"}
+        selected_result = next(
+            (
+                rendered
+                for rendered in rendered_results
+                if int(rendered.get("scheme_index") or 0) == selected_scheme
+            ),
+            rendered_results[0],
+        )
+        return {
+            **selected_result,
+            "selected_scheme_index": selected_scheme,
+            "visualized_scheme_indices": [
+                int(rendered.get("scheme_index") or 0) for rendered in rendered_results
+            ],
+            "visualization_all_schemes": visualization_entries,
+            "_visualization_all_schemes": visualization_entries,
+            "visualization_failures": failures,
+            "run_ids": [rendered.get("run_id") for rendered in rendered_results],
+        }
+    if action in {"simulate", "characteristic"}:
+        prepared = require_design(component, target, component_state, state, invoke=invoke)
+        if prepared.get("error"):
+            return prepared
+        selected = select_turbine_scheme(text, component_state)
+        if isinstance(selected, Mapping) and selected.get("error"):
+            return dict(selected)
+        tool = (
+            "turbine_characteristic_line_tool"
+            if action == "characteristic"
+            else "turbine_simulation_tool"
+        )
+        payload = {
+            **target,
+            "seed": 42,
+            "run_optimization": False,
+            "optimization_algorithm": "pso",
+            "optimization_population_size": 40,
+            "optimization_generations": 30,
+            "cores": int(
+                (
+                    component_state.get("confirmed_simulation_controls")
+                    if isinstance(component_state.get("confirmed_simulation_controls"), Mapping)
+                    else {}
+                ).get("cores")
+                or requested_solver_cores(text, default=40)
+            ),
+            "maximum_iterations": int(
+                (
+                    component_state.get("confirmed_simulation_controls")
+                    if isinstance(component_state.get("confirmed_simulation_controls"), Mapping)
+                    else {}
+                ).get("maximum_iterations")
+                or requested_solver_iterations(text, default=30)
+            ),
+        }
+        if component_state.get("params_66d"):
+            payload["params_66d"] = component_state["params_66d"]
+        confirmed_boundaries = component_state.get("confirmed_simulation_boundaries")
+        if isinstance(confirmed_boundaries, Mapping):
+            payload.update(
+                {
+                    key: float(confirmed_boundaries[key])
+                    for key in _TURBINE_BOUNDARY_FIELDS
+                    if confirmed_boundaries.get(key) is not None
+                }
+            )
+        return invoke(
+            component,
+            tool,
+            payload,
+            state,
+        )
+    if action in {"stop", "status", "structural"}:
+        explicit_run = _RUN_ID.search(text)
+        selected_run = (
+            explicit_run.group(0)
+            if explicit_run is not None
+            else component_state.get("simulation_run_id")
+        )
+        if selected_run is None:
+            return {"error": "当前工作区还没有可用于该操作的涡轮仿真任务。"}
+        tool = {
+            "stop": "turbine_solve_stop_tool",
+            "status": "turbine_status_check_tool",
+            "structural": "turbine_structural_simulation_tool",
+        }[action]
+        return invoke(component, tool, {"run_id": selected_run}, state)
+    return {"error": "暂未识别要执行的涡轮工程操作。"}
+
+
 __all__ = [
     "component_agent_for_action",
     "component_agent_label",
+    "compressor_cross_target",
     "pipeline_call",
     "record_pipeline_stage",
+    "run_cross_component_workflow",
+    "run_cross_compressor_action",
     "run_whole_engine_pipeline",
+    "selected_compressor_params",
     "skipped_pipeline_stage",
+    "tool_request",
 ]
