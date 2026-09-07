@@ -1,13 +1,21 @@
-"""
-LangGraph 多智能体工作流构建（增强版）
-======================================
+"""LangGraph 多智能体工作流兼容 facade（PLAN.md Phase 7）。
 
-构建多Agent协作的状态图
-调度功能已合并至协调者节点
+路由函数实际定义于 ``orchestration/adapters/langgraph/routing.py``，
+``MultiAgentState`` 位于 ``orchestration/adapters/langgraph/state.py``；
+本模块保留 graph 构建与全部公开导入合同（节点名、拓扑、路由结果不变）。
 """
 
 from langgraph.graph import StateGraph, END
-from .state import MultiAgentState, AgentNames, EdgeConditions
+
+from engine_agent.orchestration.adapters.langgraph.routing import (
+    route_from_coordinator,
+    route_from_expert,
+)
+from engine_agent.orchestration.adapters.langgraph.state import (
+    AgentNames,
+    EdgeConditions,
+    MultiAgentState,
+)
 from .compressor import (
     coordinator_node,
     design_expert_node,
@@ -25,105 +33,13 @@ from .component_expert import (
     unified_chat_expert_node,
 )
 
-# ==================== 路由函数（增强版）====================
-
-
-def route_from_coordinator(state: MultiAgentState) -> str:
-    """
-    从协调者路由（增强版 - 调度功能已合并）
-
-    决策逻辑：
-    1. 如果等待用户输入 → 结束（等待用户回答）
-    2. 如果有错误 → 错误处理节点
-    3. 如果指定了目标Agent → 路由到对应Agent
-    4. 否则 → 结束
-    """
-
-    # 检查是否等待用户输入
-    if state.get("waiting_for_user"):
-        print(f"[Router] 协调者 → 结束（等待用户输入）")
-        return END
-
-    # 检查错误
-    if state.get("error_message"):
-        print(f"[Router] 协调者 → 错误处理")
-        return EdgeConditions.TO_ERROR
-
-    # 路由到目标Agent
-    target_agent = state.get("target_agent")
-
-    if target_agent == AgentNames.DESIGN_EXPERT:
-        print(f"[Router] 协调者 → 设计专家")
-        return EdgeConditions.TO_DESIGN
-
-    elif target_agent == AgentNames.EVALUATION_EXPERT:
-        print(f"[Router] 协调者 → 评估专家")
-        return EdgeConditions.TO_EVALUATION
-
-    elif target_agent == AgentNames.VISUALIZATION_EXPERT:
-        print(f"[Router] 协调者 → 可视化专家")
-        return EdgeConditions.TO_VISUALIZATION
-
-    elif target_agent == AgentNames.OPTIMIZATION_EXPERT:
-        print(f"[Router] 协调者 → 优化专家")
-        return EdgeConditions.TO_OPTIMIZATION
-
-    elif target_agent == AgentNames.SIMULATION_EXPERT:
-        print(f"[Router] 协调者 → 仿真专家")
-        return EdgeConditions.TO_SIMULATION
-
-    elif target_agent == AgentNames.CHAT_EXPERT:
-        print(f"[Router] 协调者 → 闲聊专家")
-        return EdgeConditions.TO_CHAT
-
-    else:
-        # 默认结束
-        print(f"[Router] 协调者 → 结束")
-        return END
-
-
-def route_from_expert(state: MultiAgentState) -> str:
-    """
-    从专家Agent路由（增强版 - 调度功能已合并至协调者）
-
-    决策逻辑：
-    1. 如果等待用户输入 → 结束（等待用户回答）
-    2. 如果需要继续调度（多任务序列）→ 返回协调者
-    3. 如果next_action是TO_END → 结束
-    4. 如果有错误 → 错误处理
-    5. 否则 → 结束（专家完成即结束）
-    """
-
-    current_agent = state.get("current_agent", "unknown")
-
-    # 检查是否等待用户输入
-    if state.get("waiting_for_user"):
-        print(f"[Router] {current_agent} → 结束（等待用户输入）")
-        return END
-
-    # 错误优先于 final_result/next_action。错误节点可能同时写入最终提示，
-    # 若先检查 final_result 会把失败误路由成正常结束。
-    if state.get("error_message"):
-        print(f"[Router] {current_agent} → 错误处理")
-        return EdgeConditions.TO_ERROR
-
-    # 检查是否需要返回协调者继续调度（多任务序列）
-    if state.get("next_action") == "to_coordinator":
-        print(f"[Router] {current_agent} → 协调者（继续调度下一任务）")
-        return "to_coordinator"
-
-    # 检查next_action
-    next_action = state.get("next_action")
-    if next_action == EdgeConditions.TO_END or state.get("final_result"):
-        print(f"[Router] {current_agent} → 结束")
-        return END
-
-    # 默认结束
-    print(f"[Router] {current_agent} → 结束")
-    return END
-
-
-# ==================== 工作流构建（增强版 - 调度功能已合并至协调者）====================
+__all__ = [
+    "build_multi_agent_workflow",
+    "create_multi_agent_app",
+    "route_from_coordinator",
+    "route_from_expert",
+    "visualize_multi_agent_workflow",
+]
 
 
 def build_multi_agent_workflow() -> StateGraph:

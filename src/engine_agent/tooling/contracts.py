@@ -3,12 +3,15 @@
 The tooling layer owns validation and result adaptation.  Engineering algorithms receive
 validated inputs plus an :class:`ExecutionContext`; they do not reach into Flask,
 LangGraph, or process-global callback state.
+
+``TaskStatus``/``TaskResult`` live in :mod:`engine_agent.core.results` since the
+Phase 2 core-layer extraction and are re-exported here unchanged; importing them
+from either module yields the same class object.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
 from pathlib import Path
 import re
 import threading
@@ -17,47 +20,17 @@ from typing import Any, Callable, Mapping, Protocol, TypeAlias
 
 from pydantic import BaseModel
 
+from engine_agent.core.identifiers import _RUN_ID_PATTERN as _RUN_ID
+from engine_agent.core.identifiers import _SAFE_CONTEXT_ID_PATTERN as _SAFE_CONTEXT_ID
+from engine_agent.core.identifiers import (
+    validate_context_id as _validate_context_id,
+)
+from engine_agent.core.identifiers import (
+    validate_positive_index as _validate_positive_index,
+)
+from engine_agent.core.results import TaskResult, TaskStatus
+
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-_SAFE_CONTEXT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
-_RUN_ID = re.compile(r"^r_[0-9a-f]{16}$")
-
-
-class TaskStatus(str, Enum):
-    """Object-neutral lifecycle states returned by every registered tool."""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    SUCCESS = "success"
-    PARTIAL = "partial"
-    ERROR = "error"
-    STOPPED = "stopped"
-    WAITING_FOR_USER = "waiting_for_user"
-
-
-@dataclass(frozen=True, slots=True)
-class TaskResult:
-    """Structured result shared by tooling, agents, and engineering components."""
-
-    status: TaskStatus
-    message: str = ""
-    data: Mapping[str, Any] = field(default_factory=dict)
-    artifacts: Mapping[str, str] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.status, TaskStatus):
-            object.__setattr__(self, "status", TaskStatus(self.status))
-        if not isinstance(self.message, str):
-            raise TypeError("TaskResult.message must be a string")
-        object.__setattr__(self, "data", dict(self.data))
-        object.__setattr__(self, "artifacts", dict(self.artifacts))
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "status": self.status.value,
-            "message": self.message,
-            "data": dict(self.data),
-            "artifacts": dict(self.artifacts),
-        }
 
 
 class ExecutionCancelled(RuntimeError):
@@ -131,18 +104,6 @@ class UnavailableArtifactStore:
 
 class _RunPathResolver(Protocol):
     def run_dir(self, run_id: str, *parts: str | Path) -> Path: ...
-
-
-def _validate_context_id(value: str, *, label: str) -> str:
-    if not isinstance(value, str) or _SAFE_CONTEXT_ID.fullmatch(value) is None:
-        raise ValueError(f"{label} must match {_SAFE_CONTEXT_ID.pattern}: {value!r}")
-    return value
-
-
-def _validate_positive_index(value: int, *, label: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 9999:
-        raise ValueError(f"{label} must be an integer between 1 and 9999")
-    return value
 
 
 @dataclass(frozen=True, slots=True)

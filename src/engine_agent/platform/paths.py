@@ -9,20 +9,14 @@ import re
 import secrets
 from typing import ClassVar, Iterator, Mapping
 
-from .settings import Settings
+from engine_agent.core.identifiers import _DESIGN_ID_PATTERN, _RUN_ID_PATTERN
+from engine_agent.core.identifiers import validate_design_id, validate_run_id
 
-_DESIGN_ID_PATTERN = re.compile(r"^d_[0-9a-f]{16}$")
-_RUN_ID_PATTERN = re.compile(r"^r_[0-9a-f]{16}$")
+from .settings import Settings
 
 
 def _generate_short_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(8)}"
-
-
-def _validate_short_id(value: str, *, label: str, pattern: re.Pattern[str]) -> str:
-    if not isinstance(value, str) or pattern.fullmatch(value) is None:
-        raise ValueError(f"{label} must match {pattern.pattern}: {value!r}")
-    return value
 
 
 def generate_design_id() -> str:
@@ -35,18 +29,6 @@ def generate_run_id() -> str:
     """Return a short filesystem-safe run storage identifier."""
 
     return _generate_short_id("r")
-
-
-def validate_design_id(value: str) -> str:
-    """Validate and return a canonical ``d_<16hex>`` identifier."""
-
-    return _validate_short_id(value, label="design_id", pattern=_DESIGN_ID_PATTERN)
-
-
-def validate_run_id(value: str) -> str:
-    """Validate and return a canonical ``r_<16hex>`` identifier."""
-
-    return _validate_short_id(value, label="run_id", pattern=_RUN_ID_PATTERN)
 
 
 @dataclass(frozen=True, slots=True)

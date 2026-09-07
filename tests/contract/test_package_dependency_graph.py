@@ -110,6 +110,32 @@ def test_low_layers_do_not_import_high_layers_or_legacy_tools():
         "tools": {"agents", "viewer", "web"},
         "agents": {"web"},
         "viewer": {"agents", "web"},
+        # Clean Architecture 渐进迁移层（PLAN.md Phase 1）：目录存在才生效。
+        "core": {
+            "application",
+            "orchestration",
+            "engineering",
+            "tooling",
+            "platform",
+            "web",
+            "viewer",
+            "agents",
+            "composition",
+            "compatibility",
+        },
+        "application": {
+            "orchestration",
+            "engineering",
+            "tooling",
+            "platform",
+            "web",
+            "viewer",
+            "agents",
+        },
+        "compatibility": set(),
+        "orchestration": {"web", "viewer"},
+        "engineering": {"agents", "web", "viewer"},
+        "composition": set(),
     }
     offenders = []
     for path in PACKAGE_ROOT.rglob("*.py"):

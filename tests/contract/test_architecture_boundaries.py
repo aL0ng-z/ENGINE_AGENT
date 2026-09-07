@@ -80,12 +80,17 @@ def test_agent_workflow_uses_split_experts_without_legacy_monolith():
     assert "from .compressor import" in workflow
     assert "from .shared import" in workflow
 
+    # Phase 7：state/routing 的实际定义已迁至 orchestration/adapters/langgraph，
+    # workflow.py 是薄 graph factory；旧 facade agents.state 不再被相对导入。
     relative_imports = {
         node.module
         for node in ast.parse(workflow, filename=str(workflow_path)).body
         if isinstance(node, ast.ImportFrom) and node.level == 1
     }
-    assert relative_imports == {"compressor", "component_expert", "shared", "state"}
+    assert relative_imports == {"compressor", "component_expert", "shared"}
+    # 路由与状态来自 langgraph adapter（同一实现，旧路径 re-export）。
+    assert "from engine_agent.orchestration.adapters.langgraph.routing import" in workflow
+    assert "from engine_agent.orchestration.adapters.langgraph.state import" in workflow
 
     compressor_names = {
         "coordinator",
@@ -189,3 +194,142 @@ def test_business_layers_do_not_resolve_deprecated_openai_aliases_themselves():
             if any(token in text for token in deprecated):
                 offenders.append(source.relative_to(PROJECT_ROOT).as_posix())
     assert offenders == []
+
+
+# ---------------------------------------------------------------------------
+# Clean Architecture 渐进迁移边界（PLAN.md Phase 1）
+#
+# 以下断言只约束新建目录（core / application / orchestration / composition /
+# compatibility）。目录尚不存在时跳过检查，避免在迁移完成前要求旧代码满足
+# 最终规则；旧目录的既有断言保持不变。
+# ---------------------------------------------------------------------------
+
+_NEW_LAYER_ROOTS = ("core", "application", "orchestration", "composition", "compatibility")
+
+
+def _new_layer_sources() -> list[Path]:
+    sources: list[Path] = []
+    for layer in _NEW_LAYER_ROOTS:
+        root = PACKAGE_ROOT / layer
+        if root.is_dir():
+            sources.extend(sorted(root.rglob("*.py")))
+    return sources
+
+
+def test_core_layer_stays_framework_and_layer_pure():
+    root = PACKAGE_ROOT / "core"
+    if not root.is_dir():
+        return
+    forbidden = (
+        "engine_agent.application",
+        "engine_agent.orchestration",
+        "engine_agent.engineering",
+        "engine_agent.tooling",
+        "engine_agent.platform",
+        "engine_agent.web",
+        "engine_agent.viewer",
+        "engine_agent.agents",
+        "engine_agent.composition",
+        "engine_agent.compatibility",
+        "flask",
+        "langgraph",
+        "langchain",
+        "langchain_core",
+        "langchain_openai",
+        "langchain_anthropic",
+        "langmem",
+        "pydantic",
+        "torch",
+    )
+    offenders = []
+    for source in _python_sources(root):
+        for imported in _absolute_imports(source):
+            if any(imported == item or imported.startswith(f"{item}.") for item in forbidden):
+                offenders.append((source.relative_to(PROJECT_ROOT).as_posix(), imported))
+    assert offenders == []
+
+
+def test_application_layer_does_not_import_implementations_or_frameworks():
+    root = PACKAGE_ROOT / "application"
+    if not root.is_dir():
+        return
+    forbidden = (
+        "engine_agent.orchestration",
+        "engine_agent.engineering",
+        "engine_agent.tooling",
+        "engine_agent.platform",
+        "engine_agent.web",
+        "engine_agent.viewer",
+        "engine_agent.agents",
+        "engine_agent.composition",
+        "flask",
+        "langgraph",
+        "langchain",
+        "langchain_core",
+        "langchain_openai",
+        "langchain_anthropic",
+        "langmem",
+        "torch",
+    )
+    offenders = []
+    for source in _python_sources(root):
+        for imported in _absolute_imports(source):
+            if any(imported == item or imported.startswith(f"{item}.") for item in forbidden):
+                offenders.append((source.relative_to(PROJECT_ROOT).as_posix(), imported))
+    assert offenders == []
+
+
+def test_orchestration_planning_does_not_import_web_or_viewer():
+    root = PACKAGE_ROOT / "orchestration" / "planning"
+    if not root.is_dir():
+        return
+    forbidden = (
+        "engine_agent.web",
+        "engine_agent.viewer",
+        "flask",
+    )
+    offenders = []
+    for source in _python_sources(root):
+        for imported in _absolute_imports(source):
+            if any(imported == item or imported.startswith(f"{item}.") for item in forbidden):
+                offenders.append((source.relative_to(PROJECT_ROOT).as_posix(), imported))
+    assert offenders == []
+
+
+def test_langgraph_imports_are_confined_to_the_langgraph_adapter():
+    orchestration_root = PACKAGE_ROOT / "orchestration"
+    if not orchestration_root.is_dir():
+        return
+    offenders = []
+    adapter_root = orchestration_root / "adapters" / "langgraph"
+    for source in _python_sources(orchestration_root):
+        in_adapter = adapter_root in source.parents
+        for imported in _absolute_imports(source):
+            is_langgraph = imported == "langgraph" or imported.startswith("langgraph.")
+            if is_langgraph and not in_adapter:
+                offenders.append((source.relative_to(PROJECT_ROOT).as_posix(), imported))
+    assert offenders == []
+
+
+def test_new_layers_do_not_import_legacy_agent_facades():
+    legacy_facades = ("engine_agent.agents.component_expert",)
+    offenders = []
+    for source in _new_layer_sources():
+        if source.parent == PACKAGE_ROOT / "compatibility":
+            continue
+        for imported in _absolute_imports(source):
+            if any(imported == item or imported.startswith(f"{item}.") for item in legacy_facades):
+                offenders.append((source.relative_to(PROJECT_ROOT).as_posix(), imported))
+    assert offenders == []
+
+
+def test_composition_may_import_all_layers():
+    # composition 是最终装配根：允许导入任意 engine_agent 层。
+    # 此测试固化该例外，防止其他新层模仿 composition 的宽依赖。
+    composition_root = PACKAGE_ROOT / "composition"
+    if not composition_root.is_dir():
+        return
+    for source in _python_sources(composition_root):
+        text = source.read_text(encoding="utf-8")
+        assert "sys.path.insert" not in text
+        assert "sys.path.append" not in text

@@ -4,66 +4,60 @@ Experts know stable tool names, while the application composition layer binds
 an already assembled registry and ``ExecutionContext`` for one request.
 ``ContextVar`` isolation prevents credentials or artifact stores from leaking
 between nested or concurrent application scopes.
+
+Phase 3 起，实际调用 registry、checkpoint（planned/before_tool/after_tool）、
+run ID 收集与异常优先级的职责统一委托
+:mod:`engine_agent.tooling.adapters.request_execution` 的正式入口；本模块保留
+ContextVar 绑定与 ``invoke_registered_tool`` 的 legacy payload 转换 facade。
+新旧入口共用一次 handler 调用与同一套请求生命周期，不在两处各写一遍 checkpoint。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from threading import RLock
 from typing import Any, Iterator
 import re
 import uuid
 
-from engine_agent.platform.paths import validate_run_id
-from engine_agent.tooling.contracts import ExecutionContext, TaskResult
+from engine_agent.core.results import TaskResult
+from engine_agent.tooling.adapters.request_execution import RequestToolExecution
+from engine_agent.tooling.contracts import ExecutionContext
 from engine_agent.tooling.langchain import task_result_to_legacy_payload
 from engine_agent.tooling.registry import ToolRegistry
 
 
-class _CheckpointLifecycle:
-    """Serialize request-local checkpoint writes and emit ``planned`` once."""
-
-    def __init__(self) -> None:
-        self._lock = RLock()
-        self._planned = False
-
-    def before_tool(
-        self,
-        callback: Any,
-        state: Mapping[str, Any],
-        summary: Mapping[str, str],
-    ) -> None:
-        with self._lock:
-            if not self._planned:
-                callback("planned", state, {**summary, "status": "planned"})
-                self._planned = True
-            callback("before_tool", state, {**summary, "status": "running"})
-
-    def after_tool(
-        self,
-        callback: Any,
-        state: Mapping[str, Any],
-        summary: Mapping[str, str],
-    ) -> None:
-        with self._lock:
-            callback("after_tool", state, summary)
-
-
 @dataclass(frozen=True, slots=True)
 class AgentToolExecution:
-    """All per-request dependencies required by a formal tool invocation."""
+    """All per-request dependencies required by a formal tool invocation.
+
+    ``request_execution`` 持有正式调用入口的全部请求级状态（planned 标记、
+    run ID 收集锁）；ContextVar 绑定与 legacy payload 转换继续由本 facade 提供。
+    新旧入口共用同一实例，planned 只写一次。
+    """
 
     registry: ToolRegistry
     context: ExecutionContext
-    _checkpoint_lifecycle: _CheckpointLifecycle = field(
-        default_factory=_CheckpointLifecycle,
+    _request_execution: RequestToolExecution | None = field(
+        default=None,
+        init=False,
         repr=False,
     )
-    _state_lock: RLock = field(default_factory=RLock, repr=False)
+
+    @property
+    def request_execution(self) -> RequestToolExecution:
+        """Return the lazily-created formal entry bound to this request scope."""
+
+        if self._request_execution is None:
+            object.__setattr__(
+                self,
+                "_request_execution",
+                RequestToolExecution(self.registry, self.context),
+            )
+        return self._request_execution
 
 
 _active_execution: ContextVar[AgentToolExecution | None] = ContextVar(
@@ -147,36 +141,6 @@ def invoke_component_operation(
     return operation(*args, **kwargs)
 
 
-def _append_turn_run_id(
-    execution: AgentToolExecution,
-    state: Mapping[str, Any] | None,
-    payload: Any,
-) -> None:
-    """Collect validated managed run IDs without trusting arbitrary tool payloads."""
-
-    if not isinstance(state, MutableMapping) or not isinstance(payload, Mapping):
-        return
-    try:
-        run_id = validate_run_id(payload.get("run_id"))
-    except ValueError:
-        return
-
-    with execution._state_lock:
-        current = state.get("_turn_run_ids")
-        normalized: list[str] = []
-        if isinstance(current, (list, tuple)):
-            for item in current:
-                try:
-                    safe_item = validate_run_id(item)
-                except ValueError:
-                    continue
-                if safe_item not in normalized:
-                    normalized.append(safe_item)
-        if run_id not in normalized:
-            normalized.append(run_id)
-        state["_turn_run_ids"] = normalized
-
-
 def invoke_registered_tool(
     component_id: str,
     tool_name: str,
@@ -189,6 +153,9 @@ def invoke_registered_tool(
     Expert nodes are internal application nodes, not standalone public entry
     points.  Refusing an unbound call keeps dependency assembly exclusively in
     the composition layer and prevents hidden runtime assembly.
+
+    Phase 3 起委托 :class:`RequestToolExecution` 的正式入口返回 ``TaskResult``，
+    再在兼容边界转换为既有 legacy payload；签名、异常与 payload 不变。
     """
 
     execution = current_tool_execution()
@@ -197,63 +164,21 @@ def invoke_registered_tool(
             "agent tool execution is not bound; invoke experts through the composed application"
         )
 
-    checkpoint_callback = execution.context.metadata.get("checkpoint_callback")
-    if checkpoint_callback is not None:
-        if not callable(checkpoint_callback):
-            raise TypeError("checkpoint_callback must be callable")
-        if not isinstance(state, Mapping):
-            raise TypeError("checkpointed tool execution requires a mapping state")
-        execution._checkpoint_lifecycle.before_tool(
-            checkpoint_callback,
-            state,
-            {"tool": f"{component_id}/{tool_name}"},
-        )
-
-    try:
-        result = execution.registry.invoke(
-            component_id,
-            tool_name,
-            payload,
-            execution.context,
-        )
-        if not isinstance(result, TaskResult):
-            raise TypeError(
-                f"registry returned {type(result).__name__} for {tool_name}, expected TaskResult"
-            )
-        legacy_payload = task_result_to_legacy_payload(result)
-    except BaseException as tool_error:
-        if checkpoint_callback is not None:
-            try:
-                execution._checkpoint_lifecycle.after_tool(
-                    checkpoint_callback,
-                    state,
-                    {
-                        "tool": f"{component_id}/{tool_name}",
-                        "status": "error",
-                        "error": type(tool_error).__name__,
-                    },
-                )
-            except BaseException as checkpoint_error:
-                tool_error.add_note(
-                    "after_tool checkpoint failed: " f"{type(checkpoint_error).__name__}"
-                )
-        raise
-
-    _append_turn_run_id(execution, state, legacy_payload)
-    if checkpoint_callback is not None:
-        execution._checkpoint_lifecycle.after_tool(
-            checkpoint_callback,
-            state,
-            {
-                "tool": f"{component_id}/{tool_name}",
-                "status": result.status.value,
-            },
-        )
+    result = execution.request_execution.invoke_tool(
+        component_id,
+        tool_name,
+        payload,
+        state=state,
+    )
+    legacy_payload = task_result_to_legacy_payload(result)
+    # run ID 已由正式入口从 result.data 收集；legacy_payload 与 result 共享同一
+    # data mapping，无需重复收集。
     return legacy_payload
 
 
 __all__ = [
     "AgentToolExecution",
+    "RequestToolExecution",
     "bind_tool_execution",
     "current_tool_execution",
     "current_execution_settings",

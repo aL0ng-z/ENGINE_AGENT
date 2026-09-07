@@ -1,5 +1,188 @@
 # 开发日志
 
+## 2026-09-07：Phase 7 整机管线执行簇迁移（B6 批）
+
+- 新增 `orchestration/adapters/langgraph/execution.py`（1770 行）：整机管线执行绑定层原样下移——`_TASK_AGENT`/`_AGENT_ROLE_LABELS` 角色标签与 `component_agent_for_action`/`component_agent_label`（与 `AgentNames` 同包）、`record_pipeline_stage`/`pipeline_call`/`skipped_pipeline_stage`/`run_whole_engine_pipeline`。函数体逐字迁移，仅重命名引用已迁移的 orchestration 符号；工具调用（`invoke`）、组件操作（`invoke_operation`）、thinking/task_result 回调与计划事件（`emit_task_plan`）经关键字参数注入。旧位置 `agents/component_expert.py` 保留薄 wrapper `_run_whole_engine_pipeline`（调用时传入模块级 `_invoke`/`invoke_component_operation`/`_send_thinking`/`_send_task_result`/`_emit_component_task_plan_normalized`——`monkeypatch` 替换继续生效，`test_agent_routing.py` 的整机 characterization 锁定行为）；`_component_agent_for_action`/`_component_agent_label`/`_component_task_result_phase` 改为 re-import。
+- `orchestration/presentation/pipeline_projection.py` 扩展：`component_task_result_phase`（原 `_component_task_result_phase`，`stage_status` → completed/partial/failed 映射，与 `compatibility/legacy_execution_policy.legacy_task_result_phase` 同语义；旧位置 re-import）。双份合并留待 Phase 12。
+- 本批零外部依赖注入遗漏：`pipeline_call` 23 个调用点 + `skipped_pipeline_stage` 31 个调用点全部经 AST 锚点注入（`pipeline,\n<ind>stage=` 前插依赖），幂等生成脚本存于 `var/phase7/b6_migrate.py`（写前备份 `var/phase7/b6/component_expert.py.pre-b6`）。
+- `component_expert.py` 净减至 4361 行（本轮 −1291 行，Phase 7 累计 −5500 行，突破 4400 行关口）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归；`pytest -q tests/unit/orchestration + 架构合同 + test_agent_tool_execution + test_whole_engine_geometry_preview` → `78 passed + 2 项 Phase 0 既有失败`（#1/#2，原因未变化）；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12）；批后全量对照 `pytest -q --ignore=tests/external` 实际 `18 failed, 1783 passed`——18 项失败 node ID 与 Phase 0 基线逐项完全一致（集合 diff 为空），通过数较基线 +162（本轮新增 2 项结构断言 + 前序累计）。`compileall`、`black --check`（触及 4 文件，`execution.py` 重格式化一次后通过）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 部件请求解析函数迁移（B5 批）
+
+- `orchestration/parsing/quantities.py` 扩展：`_requested_turbine_candidate_count`/`_requested_turbine_scheme_index`/`_requested_combustion_candidate_count`/`_turbine_boundary_updates` 4 个纯文本解析函数原样下移为公开名；`_turbine_optimization_options` 下移至 `orchestration/planning/solver_request.py`（`turbine_optimization_options`，补 `parse_small_positive_integer`/`Any` 导入）。
+- 中途修复三次"夹带迁移"回归（统一 Gate 第 3 条，全部当场发现并恢复 162 passed）：本批按锚点删除 `_requested_combustion_candidate_count → _turbine_optimization_options` 与 `_turbine_optimization_options → _deep_component_task_plan` 两段时，把夹在中间的 `_requested_combustion_scheme_indices`（进了 quantities）与 `_DEEP_COMPONENT_ACTIONS`/`_DEEP_COMPONENT_CAPABILITIES`（进了 solver_request）一并带走但未 re-import，先后触发 3 个 NameError（16 项 characterization 失败）；逐个公开化（`requested_combustion_scheme_indices`/`DEEP_COMPONENT_ACTIONS`/`DEEP_COMPONENT_CAPABILITIES`）并旧位置 re-import 后恢复。另修复 quantities 缺 `math` 导入与 `_NUMBER` 未重命名两处。
+- `component_expert.py` 净减至 5888 行（本轮再 −201 行，Phase 7 累计 −4207 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归（修复后）；`pytest -q tests/unit/orchestration/ + 架构合同` → `55 passed + 2 项 Phase 0 既有失败`（#1/#2）；`pytest -q tests/unit -k "parsing or quantities or solver or turbine or combustion"` → `113 passed + 1 项既有失败`（#18 viewer_layers，原因未变化）；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12）。`compileall`、`black --check`、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 总体计划预告消息迁移（B4 批）
+
+- 新增 `orchestration/presentation/plan_messages.py`：`overall_plan_message`（原 `_overall_plan_message`，10.3KB 的总体/整机/跨部件计划预告文本：design/report/multi_component/integrated 等分支中英文渲染）与 `unified_chat_plan_message`（统一对话的计划提示）共 2 函数从 `component_expert.py` 原样下移；依赖（`overall_report_mode`/`requested_overall_candidate_count`/`whole_engine_execution_options`/`component_action_label`/`component_name`）均已在前批迁移。
+- 跨部件分支对本地 `_cross_component_stage_plan` 的依赖经 `cross_component_plan` 参数注入（默认空计划；旧位置保留薄 wrapper `_overall_plan_message` 传入本地实现，签名与行为与旧函数逐字一致；planning 注入版与本地版的等价性已由 `test_cross_component_stage_plan_matches_legacy_output` 锁定）。`_unified_chat_plan_message` 旧位置 re-import。
+- `component_expert.py` 净减至 6089 行（本轮再 −222 行，Phase 7 累计 −4006 行，突破 6000 行关口）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归；`pytest -q tests/unit/orchestration/ + 架构合同` → `55 passed + 2 项 Phase 0 既有失败`（#1/#2）；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12）；行为 spot check（design/multi_component 计划消息文本）与旧输出一致。`compileall`、`black --check`、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 部件方案选择与总体状态结果迁移（B3 批）
+
+- 新增 `orchestration/presentation/scheme_selection.py`：`turbine_candidate_for_scheme`/`combustion_candidate_for_scheme`/`overall_candidate_for_scheme`（按方案编号从部件工作区选择候选，纯读投影）与 `overall_status_result`/`overall_stop_result`/`overall_capability_result`（总体状态/停止/能力检查只读结果）共 6 函数从 `component_expert.py` 原样下移；全部零内部依赖（仅 `display_number`/`deepcopy`），不写 state、不调工具。中途补齐一次遗漏的 `deepcopy` 导入（`overall_status_result` 的 target 深拷贝）。
+- 依赖本地解析器（`_requested_turbine_scheme_index`/`_requested_combustion_scheme_indices`）或 `invoke_component_operation`（`_set_active_overall_scheme`/`_combustion_field_artifact`）的选择/报告函数（`_select_turbine_scheme`/`_turbine_existing_report`/`_activate_combustion_scheme`/`_combustion_requested_candidates`/`_combustion_existing_report`/`_set_active_overall_scheme`/`_overall_existing_report`）留在 component_expert，待解析函数迁 `orchestration/parsing` 后同批处理。
+- `component_expert.py` 净减至 6311 行（本轮再 −69 行，Phase 7 累计 −3784 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归；`pytest -q tests/unit/orchestration/ + 架构合同` → `55 passed + 2 项 Phase 0 既有失败`（#1/#2）；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12）。`compileall`、`black --check`、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 工作区投影与执行辅助迁移（B1+B2 批）
+
+- 新增 `orchestration/presentation/workspace_projection.py`：B1 批迁入 `ACTION_LABELS` 常量与 `component_name`/`component_action_label`（部件/动作中英文展示标签）、`checkpoint_pipeline`/`component_stage_workspace_update`/`pipeline_stage_workspace_update`（copy-on-write 深拷贝写回 `state["component_workspaces"]`）、`pipeline_stage_summary`（管线阶段汇总消息，依赖已迁的 `summary_message`/`display_number`/`WHOLE_ENGINE_STAGE_ACTIONS`）共 7 符号；B2 批追加 `project_performance_by_scheme`/`propagate_overall_requirements`（按方案投影性能、总体需求下发到部件工作区，依赖 `overall_summary.bridge_simulation_requirements`）。函数体原样下移，`state` 形参注解从 `MultiAgentState` 放宽为 `Mapping[str, Any]`（TypedDict 兼容 Mapping，调用方不变、行为不变）。
+- 依赖 AgentNames 的调度角色标签（`_TASK_AGENT`/`_AGENT_ROLE_LABELS`/`_component_agent_for_action`/`_component_agent_label`）与回调绑定函数（`_emit_component_task_plan_normalized`/`_announce_*`/`_record_pipeline_stage`/`_pipeline_call`）留在 component_expert，与节点入口同批迁移（届时迁入 langgraph adapter，AgentNames 同包）。
+- `component_expert.py` 净减至 6380 行（本轮两批合计 −493 行，Phase 7 累计 −3715 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归（两批各自迁移后均复验）；`pytest -q tests/unit/orchestration/ + 架构合同` → `55 passed + 2 项 Phase 0 既有失败`（#1/#2）；`pytest -q tests/unit -k "..."` → `123 passed`；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12）。`compileall`、`black`（触及文件，workspace_projection.py 重格式化一次后通过）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 跨部件动作汇总与闲聊回复迁移
+
+- 新增 `orchestration/presentation/action_summary.py`：`summary_message`（原 `_summary_message`，按部件/动作分发到已迁移的部件展示簇：compressor/turbine/combustion/performance 分支与 integrated 整机汇总）与 `chat_message`（原 `_chat_message`，工作区闲聊回复）共 2 函数从 `component_expert.py` 原样下移；全部依赖（各部件 summary、`_existing_integrated_performance_lines`、`_overall_candidate_summary_lines`、`_metrics_lines`、`_result_performance`、`_requested_requirement_components`、`_overall_component_requirement_lines`、`DISPLAY_NAMES`）均已在此前批次迁移，本批无新增外部依赖。
+- 涡轮分支的 fallback 递归改写为同模块内 `turbine_summary_message(action, result, fallback_summary=summary_message("turbine", action, result, _skip_turbine=True))`——与旧 `_turbine_summary_message` wrapper 的 eager fallback 求值顺序逐字一致（fallback 参数在调用前求值）。旧位置保留薄 wrapper `_turbine_summary_message`（委托 `presentation.turbine_results.turbine_summary_message` + re-import 的 `_summary_message`）——`test_agent_routing.py` 5 处直接调用该名称做 characterization 对照，属公开测试合同，不删除。
+- 中途发现并修复一次回归：初版删除 wrapper 后 `test_agent_routing` 3 项涡轮 characterization 失败（`AttributeError: no attribute '_turbine_summary_message'`），按统一 Gate 第 3 条立即恢复 wrapper 并复验 162 passed。
+- `component_expert.py` 净减至 6873 行（本轮再 −267 行，Phase 7 累计 −3222 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归（恢复 wrapper 后）；`pytest -q tests/unit/orchestration/ + 架构合同` → `55 passed + 2 项 Phase 0 既有失败`（#1/#2）；`pytest -q tests/unit -k "..."` → `147 passed`；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12）。`compileall`、`black`（触及文件，action_summary.py 重格式化一次后通过）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 管线投影与状态汇总迁移
+
+- 新增 `orchestration/presentation/pipeline_projection.py`：整机管线结果投影与状态汇总簇 `stage_status`/`completed_pipeline_state_projection`/`completed_integrated_result_projection`/`compressor_evaluation_performance`/`component_target_assessment`/`report_artifact_links`/`pipeline_component_runs`/`component_pipeline_status`/`whole_pipeline_status`/`artifact_id_from_url`（含 `ARTIFACT_ID` 正则）共 10 函数 + 1 正则从 `component_expert.py` 原样下移；纯投影/汇总，不写 state、不调工具。旧位置以 12 个 re-import（10 函数 + `ARTIFACT_ID` 正则 + 常量别名）保持调用合同。`stage_status` 与 `compatibility/legacy_execution_policy.legacy_stage_status` 仍存在双份（Phase 3 提取时遗留），本批不新增第三份、不合并（属 Phase 12 兼容层清理范围）。
+- 常量合并：`component_expert.py` 本地 `_WHOLE_ENGINE_STAGE_ORDER`/`_WHOLE_ENGINE_STAGE_ACTIONS` 定义删除，改为 re-import `orchestration/planning/whole_engine` 的单一来源（两份逐字一致已由 `test_whole_engine_planning.py` 锁定，现合并为同一对象，消除双份逻辑）。`_ARTIFACT_ID` 正则随函数迁出，旧位置 re-import 同一对象。
+- `component_expert.py` 净减至 7140 行（本轮再 −287 行，Phase 7 累计 −2955 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归；`pytest -q tests/unit/orchestration/ tests/unit/test_blade_domain.py tests/contract/test_architecture_boundaries.py tests/contract/test_package_dependency_graph.py` → `64 passed + 2 项 Phase 0 既有失败`（#1/#2）；`pytest -q tests/unit -k "..."` → `152 passed`；`pytest -q tests/unit/test_whole_engine_geometry_preview.py tests/unit/test_chat_turn_state.py` → `10 passed`；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12）。`compileall`、`black --check`（触及文件）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 展示层迁移（整机/集成展示簇）
+
+- 新增 `orchestration/presentation/whole_engine_results.py`：`recover_overall_target_from_candidates`（原 `_recover_overall_target_from_candidates`，总体目标损坏修复纯投影函数，依赖 `orchestration/parsing` 的 `overall_validation_error`/`is_rp3_lhv` 既有原语）与整机/集成展示簇 `whole_engine_performance_lines`/`integrated_target_comparison_lines`/`existing_integrated_performance_lines` 共 4 函数从 `component_expert.py` 原样下移；`_combustion_full_annulus_flows` 依赖复用 presentation/combustion_results 同一实现（presentation 同层互引，无环）。旧位置以 3 个 re-import（`_recover_overall_target_from_candidates`/`_whole_engine_performance_lines`/`_existing_integrated_performance_lines`）保持 `_updated_target` 与 `_summary_message` 的调用合同。
+- `component_expert.py` 净减至 7427 行（本轮再 −352 行，Phase 7 累计 −2668 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归；`pytest -q tests/unit/orchestration/ tests/unit/test_blade_domain.py + -k "compressor or blade or presentation or whole_engine or overall"` → `99 passed`；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12，原因未变化）；架构合同 `14 passed + 2 项既有失败`（#1/#2）。批后全量对照 `pytest -q --ignore=tests/external` 实际 `18 failed, 1781 passed`——18 项失败 node ID 与 Phase 0 基线逐项完全一致（集合 diff 为空），通过数较基线 +160。`compileall`（触及文件）、`black --check`、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-07：Phase 7 展示层迁移（压气机展示簇）
+
+- 新增 `orchestration/presentation/compressor_results.py`：压气机展示簇 `COMPRESSOR_PARAMETER_LABELS` 常量与 13 个函数（`compressor_target`/`compressor_target_lines`/`compressor_parameter_mapping`/`compressor_parameter_table_lines`/`compressor_relative_error`/`compressor_performance_table_lines`/`compressor_design_summary`/`compressor_evaluation_summary`/`compressor_visualization_summary`/`compressor_simulation_summary`/`compressor_structural_summary`/`compressor_summary_message`）从 `component_expert.py` 原样下移；函数体逐字不变，仅旧私有名改公开名。22 维参数顺序取 `engineering/compressor/contracts/blade.py` 的 `BLADE_22D_PARAM_NAMES`（与旧 `agents/compressor/planning.BLADE_22D_PARAMS_ORDER` 同源同序，已实测三元组完全一致；tuple 与 list 在簇内 zip/len/切片用法下行为等价）。
+- `orchestration/presentation/common.py` 扩展：`_result_performance` 原样下移为 `result_performance` 共享原语（`_compressor_simulation_summary`/`_compressor_structural_summary` 依赖它提取嵌套 `results.post.performance`，同批处理；它在旧文件中的其余 18 个调用点——管线执行簇与 `_summary_message`——经旧位置 re-import 继续指向同一实现）。旧位置以 `_result_performance`/`_compressor_summary_message` 两个 re-import 保持调用合同。
+- `component_expert.py` 净减至 7779 行（本轮再 −421 行，Phase 7 累计 −2316 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` → `162 passed` 零回归；`pytest -q tests/unit/orchestration/ tests/contract/test_architecture_boundaries.py tests/contract/test_package_dependency_graph.py` → `55 passed + 2 项 Phase 0 既有失败`（#1/#2，原因未变化）；`pytest -q tests/unit/test_blade_domain.py` → `9 passed`（22D 单一来源合同锁定）；`pytest -q tests/unit -k "compressor or blade or presentation"` → `61 passed`；`pytest -q tests/integration` → `58 passed + 4 项 Phase 0 既有失败`（#9–#12，原因未变化）。`compileall`（触及 3 文件）、`black --check`（触及文件）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-06：Phase 7 展示层迁移（共享原语与涡轮展示两批）
+
+- `orchestration/presentation/common.py` 扩展：`_metrics_lines`/`_stress_extrema_table`/`_characteristic_summary_message` 三个跨部件共享展示原语从 `component_expert.py` 原样下移（`metrics_lines` 性能别名顺序、`stress_extrema_table` 表头与行序、`characteristic_summary_message` 压气机/涡轮双分支与 `precision=8` 格式全部不变）；旧位置 re-import 同名符号。
+- 新增 `orchestration/presentation/turbine_results.py`：涡轮展示簇 `_turbine_target_lines`/`_turbine_performance_lines`/`_turbine_target_comparison_lines`/`_turbine_candidate_performance_lines`/`_turbine_candidate_performance_table`/`_turbine_selected_parameter_lines`/`_turbine_summary_message` 共 7 函数原样迁出。`turbine_summary_message` 对未迁移的 `_summary_message(_skip_turbine=True)` fallback 经 `fallback_summary` 参数注入（presentation 不反向导入旧实现）；旧位置保留薄 wrapper `_turbine_summary_message` 调用新实现并传入 fallback，行为与旧分支逐字一致。
+- `component_expert.py` 净减至 8201 行（本轮再 −342 行，Phase 7 累计 −1895 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` 两批迁移后均 `162 passed` 零回归；`tests/unit/orchestration/` 合并 `203 passed`；批后全量对照 `pytest -q --ignore=tests/external` 实际 `18 failed, 1781 passed`——18 项失败 node ID 与 Phase 0 基线逐项完全一致（与上一次全量的失败清单 diff 为空），原因未变化。`compileall`（presentation/component_expert）、`black`（触及文件）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-06：Phase 7 展示层迁移（候选汇总/需求展示与燃烧室展示两批）
+
+- 新增 `orchestration/presentation/overall_summary.py`：`_overall_candidate_summary_lines`/`_overall_component_requirement_lines`/`_bridge_simulation_requirements`/`_simulation_requirement_lines`/`_component_state_simulation_requirements`/`_requested_requirement_components`（含 `_SIMULATION_BOUNDARY_FIELDS`/`_SIMULATION_CONTROL_FIELDS` 两常量）整体迁出 `component_expert.py`，同时删除旧文件中重复定义的本地 `_display_percent_fraction`（改用 presentation.common 的同一实现）与 `_requested_requirement_components` 重复定义（保留函数体逐字一致的一份）；`engineering.performance.component.project_component_simulation_requirements` 依赖随函数整体带入 presentation（依赖方向合规：orchestration→engineering）。旧位置以 8 个同名 re-import 保持调用合同。
+- 新增 `orchestration/presentation/combustion_results.py`：燃烧室展示簇 `_combustion_target_lines`/`_combustion_hole_rows_text`/`_combustion_candidate_parameter_lines`/`_combustion_candidate_parameter_table`/`_combustion_full_annulus_flows`/`_combustion_performance_lines`/`_combustion_performance_table`/`_combustion_summary_message` 共 8 函数原样迁出；扇区常量 `COMBUSTION_SECTOR_COUNT` 从 `engineering.combustion.common` 直接导入（与 performance.component 既有先例一致）。旧位置同名 re-import。
+- `component_expert.py` 净减至 8648 行（本轮再 −774 行，Phase 7 累计 −1449 行）。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` 两批迁移后均 `162 passed` 零回归；`tests/unit/orchestration/` 合并运行 `203 passed`；中途全量对照 `pytest -q --ignore=tests/external` 实际 `18 failed, 1781 passed`——18 项失败 node ID 与 `docs/architecture/clean-architecture.md` 第 6 节登记的 Phase 0 基线逐项完全一致，原因未变化，通过数较基线 +160。`compileall`（presentation/component_expert）、`black`（触及文件）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-06：Phase 7 节点迁移（进行中，第二批与回滚记录）
+
+- 尝试把 `_overall_candidate_summary_lines`/`_overall_component_requirement_lines`/`_bridge_simulation_requirements`/`_simulation_requirement_lines` 迁到 presentation：分段迁移在函数边界上产生两处截断（`_bridge_simulation_requirements` 依赖 `project_component_simulation_requirements`，`_overall_component_requirement_lines` 依赖 `_simulation_requirement_lines`），引发收集错误。按最小修复原则回滚该批次：presentation 恢复为已验证子集（`common.py` 两原语 + `parameter_lines`/`ranking_explanation_lines`），四个函数与常量从 git HEAD 原文恢复为 component_expert 本地实现，删除对应 re-import。回滚后 `test_agent_routing` 162 passed 恢复绿色。
+- 两次全量对照（--ignore=tests/external）均 `18 failed, 1781 passed`——失败集合与 Phase 0 基线逐项完全一致，通过数较基线 +160。`component_expert.py` 当前 9422 行（累计净减 675 行）。
+- Phase 7 剩余：候选汇总/需求展示/整机管线执行/跨部件执行/报告等业务实现的分批迁移（每批依赖链完整迁移 + characterization 锁定）；未启动商业求解器。
+
+## 2026-09-06：Phase 7 节点迁移（进行中）
+
+- `MultiAgentState` 定义整体移动到 `orchestration/adapters/langgraph/state.py`，`agents/state.py` 变为 re-export facade（23 个符号，导入合同不变，`MultiAgentState is` 同一类型）；路由函数 `route_from_coordinator`/`route_from_expert` 移到 `orchestration/adapters/langgraph/routing.py`，`agents/workflow.py` 变为薄 graph factory（保留节点名/拓扑/条件路由不变），workflow 不再相对导入 `state`（路由/state 来自 langgraph adapter）。
+- `test_agent_workflow_uses_split_experts_without_legacy_monolith` 的 `relative_imports` 断言同步更新为 `{"compressor", "component_expert", "shared"}` 并新增对 langgraph adapter 导入的断言（结构断言随职责迁移指向新所有者，统一 Gate 第 4 条）。
+- `orchestration/presentation/common.py`（`display_number`/`display_percent_fraction`）与 `component_results.py`（`overall_parameter_lines`/`overall_ranking_explanation_lines` + 参数标签常量）从 `component_expert.py` 原样下移；旧位置 re-export；component_expert 净减至 9374 行（累计 −723 行）。
+- 新增 `tests/unit/orchestration/test_presentation.py`（4 用例：展示原语/参数行/排序解释新旧一致、presentation 不调工具不读 state）。
+- 阶段中途全量对照：`pytest -q --ignore=tests/external` 实际 `18 failed, 1781 passed`——失败集合与 Phase 0 基线逐项一致（同一 18 个 node ID，通过数较 Phase 6 中途 +13）。`test_agent_routing` 162 passed 零回归；`test_workflow_runner`/`test_bootstrap`/`test_blade_domain`/`test_chat_turn_state`/`conversation_memory` 全部通过。`compileall`、`black`、`git diff --check` 通过。component_expert 剩余业务实现（报告/摘要/整机管线执行/跨部件执行）继续拆解；未启动商业求解器。
+
+## 2026-09-06：Phase 6B 跨部件与整机执行用例并完成 Phase 6
+
+- 新增 `orchestration/planning/solver_request.py`（5 个求解器/优化请求解析函数从 `component_expert.py` 原样下移）；`orchestration/planning/whole_engine.py` 扩展 `whole_engine_execution_options`（原样下移，5 组文本新旧输出一致；旧位置 re-export）。
+- 新增 `application/workflows/execute_cross_component_plan.py`（`ExecuteCrossComponentPlan`：full access 前置、顺序执行、逐阶段 workspace 写回、失败即停止，输出 dict 与旧 `_run_cross_component_workflow` 同形）与 `application/workflows/execute_whole_engine_plan.py`（`ExecuteWholeEnginePlan`：`build_plan` 产出与旧 pipeline dict 字段一致的投影 + 阶段调度委托）。`composition/services.py` 新增四个装配函数把 orchestration 计划编译注入应用用例——application 不导入 orchestration/agents（依赖规则：application 在 orchestration 之下）。
+- 修正一次架构回归：应用用例初版直接导入 orchestration 触发 `test_application_layer_does_not_import_implementations_or_frameworks` 新增失败，改为装配注入后复验通过（不跳过失败 Gate）。
+- 新增测试 9 个（`test_execute_cross_component_plan.py` 5 + `test_execute_whole_engine_plan.py` 4）：阶段顺序/事件/workspace、full access 前置、失败停止、空计划、pipeline 字段对照、条件阶段排除、依赖纯净断言。
+- 验证：`pytest -q tests/contract/test_agent_routing.py tests/unit/application tests/unit/test_agent_tool_execution.py tests/integration` 实际 `269 passed, 4 failed`（Phase 0 既有失败 #9–#12，原因未变化）；`pytest -q tests/unit -k "whole_engine or cross_component or component_workspace"` `27 passed`；架构合同 `14 passed + 2 项既有失败`。`compileall`、`black`（触及文件）、`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-06：阶段中途全量对照（Phase 0–6A 累计）
+
+- 在 Phase 6A 完成后运行一次全量非外部测试对照基线：`pytest -q --ignore=tests/external` 实际 `18 failed, 1768 passed, 1 warning`（97.76s）——失败集合与 Phase 0 基线**逐项完全一致**（同一 18 个 node ID，含 #1–#18 既有失败，原因均未变化），通过数由 1621 净增至 1768（+147 项为本轮新增测试，全部通过，零新增回归）。
+- 本轮累计完成 Phase 0/1/2/3/4/5A/5B/5C/5D/6A：core 合同层、应用端口与执行器、orchestration 解析/计划/投影/observer、三部件 stage executor、整机与跨部件计划编译；`component_expert.py` 净减约 560 行；生产调用路径的行为由节点级 characterization（`test_agent_routing.py` 162 项）与全量对照锁定不变。未启动商业求解器。
+
+## 2026-09-06：Phase 6A 跨部件与整机计划编译提取
+
+- 新增 `orchestration/planning/cross_component.py`：`cross_component_stage_plan` 从 `component_expert._cross_component_stage_plan` 原样下移（从句切分、`ordered_explicit_components` 组件归属、部件任务计划委托、simulate/structural/characteristic/visualize 否定过滤）；压气机/燃烧室/涡轮 planner 作为可注入依赖，迁移期继续绑定旧实现，不形成双份逻辑。新增 `orchestration/planning/whole_engine.py`：`WHOLE_ENGINE_STAGE_ORDER`/`WHOLE_ENGINE_STAGE_ACTIONS`/`filter_stage_order`（旧条件阶段过滤规则原样：结构/特性/弱耦合/优化开关）/`legacy_task_projection`（task_id 编号与旧 `_normalized_component_tasks`+`zip(stage_order, stage_task_ids)` 完全一致）/`whole_engine_plan_projection`（pipeline_version/stage_order/stage_task_ids/task_subtypes/target/solver_policy 字段与旧 pipeline dict 同形）。
+- 新增测试 9 个（`test_cross_component_planning.py` 5 + `test_whole_engine_planning.py` 7）：新旧 `_cross_component_stage_plan` 输出逐项一致 characterization（6 组样例）、条件过滤两档对照、编号规则、投影形状；另以 3 组选项验证 filter/projection 与旧实现等价。
+- 验证：`pytest -q tests/unit/orchestration/ tests/contract/test_agent_routing.py` 实际 `199 passed`；`tests/integration` `58 passed + 4 项 Phase 0 既有失败`（#9–#12，原因未变化）；`compileall`、`black`（触及文件）、`git diff --check` 通过。执行用例（跨部件/整机）的完整迁移后续继续；未启动商业求解器。
+
+## 2026-09-06：Phase 5D 涡轮独立动作阶段执行器并完成 Phase 5
+
+- 新增 `engineering/turbine/application/stage_executor.py`：`TurbineStageExecutor` 把涡轮 design/evaluate/optimize/visualize/simulate/characteristic/structural/status/stop 九个独立动作的 `StageSpec` 解析为工具 payload，统一经 `RequestToolExecution` 正式入口；`_STAGE_ID_BY_ACTION` 与既有 `_WHOLE_ENGINE_STAGE_ORDER` 命名一致（turbine.evaluation/pipeline 等）；七态真实状态保留；unsupported 动作显式 FAILED 不触发工具。方案选择、边界确认与 partial 公开语义留在既有节点边界（Phase 7 保持）。
+- 新增 `tests/unit/engineering/test_turbine_stage_executor.py`（19 用例）：九动作路由、七态无损保留、design payload 与旧形状逐字段对照（含 seed=42）、66D 评估 payload、unsupported 动作。
+- Phase 5 完成必测组合（不加 `-k`）：`pytest -q tests/contract/test_agent_routing.py tests/unit/application tests/unit/test_agent_tool_execution.py tests/unit/test_chat_turn_state.py tests/unit/test_chat_checkpoint_recovery_regressions.py tests/integration` 实际 `269 passed, 4 failed`——4 项为 Phase 0 登记的既有失败 #9–#12（优化测试桩缺 `register_design_task`/`current_state`，原因未变化）。`compileall`、`black`（触及文件）、`git diff --check` 通过。未启动 NUMECA、CFX 或结构求解器。
+
+## 2026-09-06：Phase 5C 燃烧室独立动作阶段执行器
+
+- 新增 `engineering/combustion/application/stage_executor.py`：`CombustionStageExecutor` 把燃烧室 design/visualize/simulate/status/stop 五个独立动作的 `StageSpec` 解析为对应工具 payload，统一经 `RequestToolExecution` 正式入口调用；七种 TaskStatus（含 RUNNING/PENDING/STOPPED）由 `StageOutcome.status` 无损保留，公开 phase 与继续/暂停由兼容策略决定；不支持的动作显式 FAILED 且不触发工具。多步确认与恢复语义留在既有节点边界。
+- 新增 `tests/unit/engineering/test_combustion_stage_executor.py`（15 用例）：五动作路由、七态保留不平铺、design payload 与旧 `{**target, candidate_count}` 对照、unsupported 动作不触发工具、状态查询经 planned/before_tool/after_tool 生命周期（RUNNING 状态查询正常结束、run ID 收集）。
+- 验证：`pytest -q tests/unit/engineering/` 实际 `22 passed`；`test_agent_routing` `162 passed`（零回归）；`compileall`、`black`（触及文件）、`git diff --check` 通过。只使用 fake registry，未启动 Fluent。
+
+## 2026-09-06：Phase 5B 总体可视化、弱耦合与汇总独立动作
+
+- `engineering/performance/application/stage_executor.py` 扩展三个独立总体动作：`execute_visualization`（`overall_visualization_tool`，payload 含六部件 artifact 引用，与旧独立 visualize 分支一致）、`execute_weak_coupling`（`overall_weak_coupling_tool`，payload 与旧整机管线内调用一致）、`execute_pipeline_summary`（`overall_pipeline_summary_tool`）；`execute` 协议入口按 `StageSpec.action` 经 `_TOOL_BY_ACTION` 分发。整机管线内部的弱耦合/装配/汇总调用留给 Phase 6 整机用例，不在执行器重复实现（未把单独总体动作变成整机任务）。
+- 测试追加 4 个用例（`tests/unit/engineering/test_performance_stage_executor.py`）：三个工具的路由与 payload 对照、协议入口按动作分发；复用 5A 的 `RequestToolExecution` 正式入口与 checkpoint 生命周期。
+- 验证：`pytest -q tests/unit/engineering/ tests/unit/application/` 实际 `32 passed`；`test_agent_routing` `162 passed`（零回归）；`compileall` 通过；`black --check` 本阶段触及文件通过（既有 performance 目录其余 8 个未触及文件留给 Phase 11A，不做无关格式化）；`git diff --check` 通过。未启动商业求解器。
+
+## 2026-09-06：Phase 5A 总体独立设计首条调用链的最小边界
+
+- 新增 `application/workspaces/`（`model.py` copy-on-write 快照/合并/阶段投影；`projector.py` 的 `WorkspaceProjector.apply` 原样提取旧 `_component_stage_workspace_update` 总体投影语义）与 `application/workflows/execute_component_plan.py`（`ExecuteComponentPlan`：resolver → 执行器 → 工作区投影 → observer；不接触 MultiAgentState/Web，由源码断言锁定）。
+- 新增 `orchestration/adapters/langgraph/state_mapper.py`（`LegacyStateMapper`：旧 state ↔ 显式执行 scope / 组件 state / 阶段结果写回，保留旧字段合同）、`orchestration/observers/progress.py`（`ProgressObserver`：thinking/task_result 事件 payload 与七态 phase 映射，与旧 `_component_task_result_phase` 一致）、`orchestration/observers/collaboration.py`（`CollaborationRecorder`：输出结构与 `log_collaboration` 相同）。
+- 新增 `engineering/performance/application/stage_executor.py`：`PerformanceStageExecutor` 把总体设计 StageSpec 解析为 `overall_design_tool` 正式 payload——与旧 `_tool_request` 分支逐字段一致（candidate_count/top_k/batch_size/sampling_steps/generation_sequence/seed=20260829+seq），rank=1 候选 active 标记、active_design/design_params/performance 派生；经 `RequestToolExecution` 正式入口调用（planned/before_tool/after_tool 与 run ID 收集走同一生命周期）。
+- 新增测试 28 个：`tests/unit/application/test_execute_component_plan.py`（事件顺序、投影 copy-on-write、mapper 双向与不改输入、失败汇总、phase 映射、用例不读 MultiAgentState/Web）、`tests/unit/engineering/test_performance_stage_executor.py`（payload 逐字段对照、协议入口、checkpoint 生命周期）。
+- 验证：`pytest -q tests/unit/application tests/unit/engineering` 实际 `28 passed`；`test_agent_routing`+`test_chat_turn_state` `166 passed`（旧链路节点级 characterization 零回归）；`test_agent_tool_execution`+`test_chat_checkpoint_recovery_regressions` `20 passed`（5A 必测复用）；架构合同 `14 passed + 2 项 Phase 0 既有失败`（原因未变化）。`compileall`、`black`（触及文件）、`git diff --check` 通过。生产 LangGraph 节点切换由 Phase 7 节点迁移完成，本阶段建立最小边界并经正式入口打通工具调用；未启动商业求解器。
+
+## 2026-09-06：Phase 4 提取总体设计首条调用链的解析与计划
+
+- 新建 `orchestration/` 解析与计划层（只移动纯函数，不改正则、默认值、匹配顺序或提示词）：`domain/intent.py`（显示名与部件意图关键词）、`domain/task_plan.py`（动作→任务实例合同与编号规则）、`parsing/common.py`（数字/单位/中文数字/方案引用排除/否定检测等共享原语）、`parsing/quantities.py`（总体五条件目标、候选数量、方案编号、验证错误、目标字段定位与隐式更新）、`planning/intent_router.py`（`resolve_component_intent`；`is_b2b_postprocess_request` 经参数注入避免 orchestration 静态依赖工程 postprocess）、`planning/performance.py`（`detect_overall_action`；跨部件/整机检测函数 Phase 6 再提取，现经参数注入）。
+- `agents/component_expert.py` 删除上述已下移的本地实现（约 660 行），改为从 orchestration re-import 同名符号并保留 `resolve_component_intent`/`_detect_overall_action` 两个委托包装（签名与行为不变），文件净减约 560 行；不形成双份实现，新模块不反向导入旧文件。
+- 新增 `tests/unit/orchestration/test_performance_planning.py`（28 用例）：候选数量/五条件目标与单位换算（km→m、kN→N）/方案编号/验证错误/动作检测/意图路由（含多部件→总体、省略承接、waiting 简答归属）/计划投影/任务实例 subtype/共享原语/orchestration 无 Web 与 Flask 依赖断言。
+- 验证：`pytest -q tests/contract/test_agent_routing.py` 实际 `162 passed`（既有总体/跨部件 characterization 零回归）；`tests/unit/orchestration/` `28 passed`；架构合同 `14 passed + 2 项 Phase 0 既有失败`（原因未变化）；`test_tool_layer_split`+`test_task_contracts` `10 passed`；`test_chat_turn_state`+`test_agent_tool_execution` `19 passed`；`test_whole_engine_geometry_preview` `6 passed`。`compileall`、`black`（触及文件）、`git diff --check` 通过。未修改工具 payload，未启动商业求解器。
+
+## 2026-09-06：Phase 3 提取工具调用生命周期与最小执行端口
+
+- 新增 `tooling/adapters/request_execution.py`：`RequestToolExecution` 原样提取 `agents/tool_execution.py` 中实际调用 registry 的职责——planned 只写一次、before_tool/after_tool 顺序、前置 checkpoint 失败禁止 handler 启动、handler 失败后仍写 after_tool（异常 note 附加不掩盖原始异常）、成功后 after_tool 失败传播、run ID 验证去重收集；正式入口返回 `TaskResult`。
+- `agents/tool_execution.py` 的 `invoke_registered_tool` 改为委托新入口后做 legacy payload 转换（签名、异常、payload 不变）；`AgentToolExecution` 惰性缓存单一 `RequestToolExecution`，新旧入口共用一次 handler 调用与同一套请求生命周期（planned 计数不重复，由新增断言锁定）。ContextVar 绑定、`invoke_component_operation`、`current_execution_settings` 位置与行为不变。
+- 新增应用端口 `application/ports/component_executor.py`（`ComponentExecutor`/`StageInputResolver`/`WorkflowObserver`/`ExecutionScope`/`StageExecutionContext`）与 `application/ports/execution_policy.py`（`ExecutionPolicy`/`StageDecision`/`FailureDecision`）；`compatibility/legacy_execution_policy.py` 从 `component_expert.py` 原语义提取 `_stage_status`/`_component_task_result_phase` 与 `LegacyExecutionPolicy`（RUNNING/PENDING 状态查询不自动等待、整机 skipped 按成功汇总）；`orchestration/component_catalog.py` 的 `ComponentCatalog.from_registry` 从 ToolRegistry.components 单一来源取 capabilities；`application/workflows/execute_plan.py` 通用顺序执行器（fake 验证：依赖策略、failure policy 覆盖、恢复不重放、身份校验）；`composition/services.py` 由装配注入兼容策略。
+- 新增测试 30 个：`tests/unit/tooling/test_registry_component_executor.py`（七态无损映射、data 不平铺、不调 `task_result_to_legacy_payload`、checkpoint 经正式入口、新旧入口共用生命周期）、`tests/unit/application/test_execute_plan.py`、`tests/unit/orchestration/test_component_catalog.py`（含 catalog 源码无组件分支断言）。
+- 验证：`pytest -q tests/unit/application tests/unit/orchestration tests/unit/tooling tests/unit/test_agent_tool_execution.py tests/unit/test_checkpoint_codec.py` 实际 `51 passed`（追加共用生命周期断言后 tooling 目录 11 passed，总计复核通过）；架构合同 `14 passed + 2 项 Phase 0 既有失败`（原因未变化）；装配/集成回归 `test_bootstrap`+`test_web_services`+`test_agent_registry_execution` `62 passed`，`test_tool_layer_split`+`test_compressor_registry` `13 passed`。`compileall`、`black`（触及文件）、`git diff --check` 通过。ToolSpec 名称与顺序不变；未启动商业求解器。
+
+## 2026-09-06：Phase 2 引入框架无关的工作流核心模型
+
+- 新建 `core/` 合同层（仅标准库）：`core/identifiers.py` 下移 `validate_run_id`/`validate_design_id`/`validate_context_id`/`validate_positive_index` 纯验证（错误消息与旧实现逐字一致）；`core/results.py` 原样下移 `TaskStatus`/`TaskResult`；`core/workflow/model.py` 定义 `ComponentId`/`Action`/`StageStatus`/`FailurePolicy`/`DependencyPolicy`/`StageSpec`/`StageOutcome`/`ExecutionPlan`/`WorkflowOutcome`（frozen+slots+MappingProxyType 只读投影；构造时验证 stage ID 唯一、依赖存在且无前向/自依赖、outcome 身份与计划一致；`StageOutcome.status` 不从 `data["error"]` 猜测）；`core/workflow/dependency.py` 纯依赖判定；`core/workflow/status_policy.py` 提供 `task_status_to_stage_status` 唯一无损映射（七态一一对应，`SKIPPED` 仅由执行过程显式产生）。
+- `tooling/contracts.py` 与 `platform/paths.py` 删除本地重复定义改为 re-export core 同一类型/函数（`TaskResult is engine_agent.core.results.TaskResult`、`validate_run_id is engine_agent.core.identifiers.validate_run_id` 由测试锁定）；不产生第二套实现，构造参数与 `to_dict()` 行为不变，`tooling/langchain.py` legacy payload 行为未动。
+- 新增 `tests/unit/core/`（`test_identifiers.py`、`test_workflow_model.py`、`test_status_policy.py` 共 27 用例）：覆盖空计划可表达、重复/未知/自/前向依赖拒绝、FailurePolicy 计划级默认与 stage 覆盖、逐 stage partial 依赖配置、输入 mapping 不可被外部修改、七种 TaskStatus 完整映射与显式 skipped、旧 TaskResult 导入同一性。
+- 验证：`pytest -q tests/unit/core tests/unit/test_task_contracts.py tests/contract/test_package_dependency_graph.py` 实际 `35 passed`；受影响旧入口回归（`test_runtime_paths`/`test_task_contracts`/`test_agent_tool_execution`/`test_storage_maintenance`/`test_compressor_registry`/`test_web_services`/`test_audit_wheel`）共 `114 passed`；`compileall`、`black --check`（本阶段触及文件）、`git diff --check` 通过。生产调用路径未变（合同定义位置移动 + re-export）；未启动商业求解器。
+
+## 2026-09-06：Phase 1 建立依赖规则与最小目录
+
+- 按 PLAN.md Phase 1 新建最小包骨架（仅文档化 `__init__.py`，无业务代码）：`core/`、`core/workflow/`、`application/`、`application/ports/`、`application/workflows/`、`orchestration/`、`orchestration/planning/`，每个包声明职责与依赖边界。
+- `tests/contract/test_architecture_boundaries.py` 新增 6 项只作用于新目录的规则断言：core 禁全部实现层与 Flask/LangGraph/LangChain/Pydantic/Torch；application 禁 orchestration/engineering/tooling/platform/web/viewer/agents/composition 与框架；orchestration/planning 禁 Flask/Web/Viewer；orchestration 中 LangGraph 仅限 `adapters/langgraph`；新层（compatibility 除外）禁导入 `agents.component_expert` 旧 facade；composition 全层导入例外固化且禁改 `sys.path`。目录不存在时检查自动跳过，旧代码不被要求提前满足最终规则。
+- `tests/contract/test_package_dependency_graph.py` 的 `forbidden_by_layer` 扩展 core/application/orchestration/compatibility/composition/engineering 的禁入集合，静态环检测覆盖全部新模块。
+- `docs/architecture/clean-architecture.md` 补齐：目标依赖图、允许/禁止依赖规则、可执行测试映射、渐进迁移策略、保留既有顶层命名的原因、不采用微服务的理由、行为兼容边界。
+- 验证：`pytest -q tests/contract/test_architecture_boundaries.py tests/contract/test_package_dependency_graph.py` 实际 `2 failed, 14 passed`（新增 6 项全部通过；2 项失败为 Phase 0 登记的既有架构失败，原因未变化）；`compileall` 通过；`black --check` 本阶段 9 个文件 unchanged；`git diff --check` 通过。未改变生产入口，未启动商业求解器。
+
+## 2026-09-06：Phase 0 基线固化与依赖盘点
+
+- 按 `docs/PLAN.md` v1.1 执行 Phase 0：确认基线 `main@cd9af52`（工作区仅用户未提交的 DevLog 计划修订条目，保留不动）；`turbo-agent`（Python 3.11.15）关键依赖实测 torch 2.5.1+cu124、numpy 2.4.6、langgraph 0.6.6、Flask 3.1.3、pymoo 0.6.1.6、pyvista 0.48.4。
+- 盘点 8 个目标目录/文件的 git 跟踪规模（agents 40、engineering 271、platform 13、tooling 5、web 42、viewer 16 文件）与最大热点（`agents/component_expert.py` 10097 行 / 167 函数）；AST 收集 987 条模块级依赖边与各包第三方依赖分布，`git grep` 登记旧入口符号引用面（`create_application_container` 30 文件、`invoke_component_operation` 21 文件、`invoke_registered_tool` 17 文件、`MultiAgentState` 18 文件等）。
+- 基线测试：`pytest -q --ignore=tests/external` 实际 `18 failed, 1621 passed, 1 warning`（101.45s）。18 项失败逐项归因（均在合并 `cd9af52`/其父提交 `600c352` 上存在）：架构边界 2（agents→engineering 导入）、`Backup/` 本机目录 1、restore 路由顺序改动 1、SSE/golden 未同步 4、优化测试桩缺 `register_design_task`/`current_state` 4、参数扫描与前端字符串断言未同步 2、收敛阈值默认调整 1、pymoo Windows Cython dtype 1、pyvista FutureWarning 1；关键项在合并前提交上复现验证。清单按 node ID 登记于 `docs/architecture/clean-architecture.md` 第 6 节。
+- 新增 `docs/architecture/clean-architecture.md`（Phase 0 初稿：执行基线、目录规模、依赖实测、合同位置、既有失败清单），更新 `docs/PLAN.md` 执行状态（Phase 0 勾选，当前阶段 Phase 1）。未修改任何生产代码；未启动商业求解器；未修改 `.env`、`var/assets` 与运行数据。
+
+## 2026-09-06：优化行为保持型重构计划至 v1.1
+
+- 将 `docs/PLAN.md` 的审阅起点更新为 `main@cd9af52`，执行基线留待 Phase 0 记录；保留本次审阅的定向测试证据，不将文档修订标记为已完成重构阶段。
+- 补齐六阶段 checkpoint、工具前后 hook、revision、run ID 与取消/上下文隔离合同，明确新旧入口共用工具调用生命周期。
+- 补全 PENDING/RUNNING 映射与阶段依赖/失败策略，分开真实工具状态和既有流程的兼容决策，避免结构重构改变公开行为。
+- 将首条总体设计调用链及最小状态投影作为 Phase 5A，拆分后续部件、跨部件及整机迁移；统一既有失败 Gate、结构断言同步迁移和前序未提交改动的处理方式。
+- 拆开 7 处 `-k` 补充命令与必测组合，复用现有 Web/恢复测试；移除文档中的直接执行提示词、回复模板和各阶段建议提交信息。
+- 文档结构与路径检查通过：17 个父阶段、全部子阶段状态、7 条独立 `-k` 命令及 30 个测试路径已核对，未来新增测试目录按计划声明处理。本次仅修订 Markdown，未重跑生产代码测试或启动商业求解器；`docs/PLAN.md` 仍受既有 `.gitignore` 规则忽略，未改变 Git 跟踪范围。
+
 ## 2026-09-05：合并 WYT-Engine 到 main
 
 - 将 WYT-Engine 的 5 个提交（整机多部件设计流程、100% 转速特性与总体弱耦合、仿真演示性能投影、整机多智能体工作流完善、Fluent 路径修复）合并到 main，共 375 个文件变更。
