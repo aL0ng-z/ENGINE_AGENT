@@ -1,5 +1,13 @@
 # 开发日志
 
+## 2026-09-08：新增 docs/CodeReview.md（全量代码审查与 PLAN.md 对照报告）
+
+- 变更（文档）：新增 `docs/CodeReview.md`——对 main @ 9000d82 全量 712 个 tracked 文件的代码审查与 `docs/PLAN.md` 对照报告。
+- 审查方法：10 个维度并行审查（core / 工具调用生命周期 / 应用工作流 / chat-turn 用例 / 编排 planning / LangGraph adapter / presentation+observers / 四个工程组件 / composition+web+platform / compatibility+facades），每个发现由 2 名独立复核员按「正确性」与「行为保持/合同」视角读码反驳；另按 14 项 PLAN.md 合同逐条核对源码，并由完整性批判补齐覆盖缺口。原始数据存于 `var/_review_summary.json`、`var/_review_details.txt`、`var/_review_conf.txt`（运行数据，不入 Git）。
+- 主要结论：①结构规则基本成立——14 项合同核对 10 确认 / 4 部分确认（core/application 纯净、LangGraph 限 adapter、四组件边界清晰、六阶段 checkpoint 与工具合同未变、Phase 11D 后续①②③ 确为未做）；②新建执行层（`Execute*Plan`/三个 `StageExecutor`/`ComponentCatalog`/`LegacyStateMapper`）生产零调用，生产节点仍走 `nodes.py → run_component_workflow → tool_request`（`execution.py`）旧分派，PLAN Definition of Done 第 3 条「共用 plan/outcome 模型与执行机制」未达成；③`execute_plan.py:99` 以 3 参调用 2 参端口（`# type: ignore[call-arg]` 压下），接真实执行器即 TypeError。
+- 共 30 项有效发现（4 项被驳回未收录，2 处合并后成文 28 条）：高危 3、中危 11、低危 14；另有 8 项覆盖缺口，其中 G1（`HandleChatTurn` 与旧 Web 事务逐字段 diff）、G2（`RequestToolExecution` 与旧 `tool_execution.py` 生命周期等价性）、G8（planning 正则/匹配优先级 parity）对应行为保持核心合同、最优先补查。
+- 未运行任何商业求解器；未修改 `.env`、`var/assets` 与运行数据；未 commit/push。
+
 ## 2026-09-08：修复 run_phases_headless.ps1 日志中文乱码并恢复历史日志
 
 - 问题：`var/phase-logs/*.log`（Phase 9–13 共 8 个）中文全部乱码。

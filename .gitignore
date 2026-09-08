@@ -8,9 +8,7 @@ Backup/
 *~
 
 # Local project documentation
-/docs/*
-!/docs/DevLog.md
-!/docs/BugLog.md
+
 
 # Secrets and local environment overrides
 .env
