@@ -11,7 +11,14 @@
 - 本机目录：`Backup` 导致根目录发布布局断言失败；保留用户目录，独立 wheel 审计通过。
 - 压气机：CFX 收敛阈值旧断言、现有 pymoo ISRES Windows dtype 冲突，本次未改数值算法或依赖版本。
 - Viewer：现有 pyvista extract_surface 默认算法 FutureWarning 被当作异常，本次未修改渲染算法。
-- 以上 4 项的完整 node ID、实际原因和后续动作见 `docs/architecture/clean-architecture.md` 的 Phase 22 记录；没有标记修复或跳过。外部验证和依赖公告风险另列，不能用非外部测试替代。
+- 旧架构验收文档已删除，4 项历史失败的定位保留在此；执行结果见 [DevLog.md](DevLog.md)。这些记录未标记修复或跳过。
+
+| 问题 | 测试 node ID |
+|---|---|
+| 本机 Backup 目录 | `tests/contract/test_release_boundaries.py::test_checkout_root_contains_no_cache_legacy_or_machine_local_assets` |
+| CFX 收敛阈值断言 | `tests/unit/test_cfx_adapters.py::test_main_solve_assesses_convergence_even_when_dashboard_is_disabled` |
+| pymoo ISRES dtype | `tests/unit/test_pymoo_optimization.py::test_each_pymoo_algorithm_runs_vectorized_and_keeps_initial_seed[isres]` |
+| PyVista 默认算法警告 | `tests/unit/test_viewer_layers.py::test_structural_facade_preserves_parsing_stats_defaults_and_rendering` |
 
 ## 2026-09-08：压气机规划与生产执行——入口缺口和测试替身漂移
 

@@ -109,31 +109,12 @@ ENGINE_AGENT_CFX_MAX_ITERATIONS=100
 
 ## 开发者架构导览
 
-仓库采用「模块化单体 + Clean Architecture + Ports and Adapters」。运行时入口为
-`engine_agent.composition.container.create_application_container()`（唯一全局装配）与
-`engine_agent.web.factory.create_app()`（WSGI 工厂，import 不创建容器）。分层与依赖方向：
+系统以模块化单体组织：`composition` 装配应用依赖，`application` 管理对话和计划执行，`orchestration` 组织智能体、规划与展示，`engineering` 实现总体、压气机、燃烧室和涡轮的工程能力，`tooling`/`platform` 连接工具、配置、进程和存储。
 
-```text
-core（标识/结果/工作流模型，仅标准库）
-  ↑
-application（端口 + 跨部件用例：turns / workflows / workspaces）
-  ↑
-orchestration（domain/parsing/planning/presentation/observers + adapters/langgraph）
-  + engineering/*/application（四大部件用例）
-  ↑
-tooling + platform + adapters（ToolRegistry、求解器/文件/存储适配器）
-  ↑
-web / viewer / cli（HTTP/SSE/三维/命令行，只调用应用用例）
-  ↑
-composition（最终装配）
-```
-
-- 四大部件 `engineering/{performance,compressor,combustion,turbine}` 各自具备
-  `domain` / `application` / `adapters` 边界，`component.py` 只负责组件内部装配。
-- `orchestration/adapters/langgraph` 是编排目录中唯一允许导入 LangGraph 的位置。
-- 兼容 facade（`engine_agent.bootstrap`、`engine_agent.agents.*`、旧工程导入路径）继续可用。
-- 架构图、依赖规则、chat turn / 整机 sequence、Component Catalog、Run/Artifact/Checkpoint
-  生命周期与「新增组件/工具标准步骤」见 `docs/architecture/clean-architecture.md`。
+- 应用装配入口：`composition/container.py`；Flask 工厂：`web/factory.py`。
+- 工作流和专家实现：`orchestration/adapters/langgraph/`。
+- 会话、SQLite 和多轮上下文的实际实现：`agents/session/`。
+- 完整系统图、模块职责、执行流程和数据关系见 [项目架构](docs/ARCHITECTURE.md)。
 
 ## 启动网页
 
@@ -160,4 +141,4 @@ conda run -n turbo-agent python -m pytest -q tests/contract/test_architecture_bo
 
 变更和真实验收记录见 `docs/DevLog.md`。
 
-Phase 14–22 的实际生产接线、测试失败逐项处置及环境风险见 [架构与验收记录](docs/architecture/clean-architecture.md)。CLI 显式取得运行目录 owner 后恢复，退出时关闭；WSGI 兼容入口惰性初始化，同一运行目录只能有一个恢复 owner。
+实施与验证结果见 [开发日志](docs/DevLog.md)，遗留缺陷见 [BugLog](docs/BugLog.md)。CLI 显式取得运行目录 owner 后恢复，退出时关闭；WSGI 兼容入口惰性初始化，同一运行目录只能有一个恢复 owner。

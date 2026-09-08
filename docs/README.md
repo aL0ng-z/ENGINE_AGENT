@@ -3,7 +3,7 @@
 | 文档 | 用途 |
 |---|---|
 | [PLAN.md](PLAN.md) | 重构计划及 Phase 14–22 完成状态；早期阶段保留为历史记录 |
-| [架构与验收记录](architecture/clean-architecture.md) | 当前生产调用链、环境约束、测试结果、历史遗留问题和外部验收边界 |
+| [项目架构](ARCHITECTURE.md) | 系统组成、模块职责、智能体与工程执行、会话存储、前端和 Viewer 的协作关系 |
 | [DevLog.md](DevLog.md) | 按日期记录代码、测试及文档变更 |
 | [BugLog.md](BugLog.md) | 唯一缺陷记录，按组件记录复现及处理结果 |
 
