@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from engine_agent.engineering.turbomachinery_postprocess import is_b2b_postprocess_request
+from engine_agent.orchestration.parsing.b2b import is_b2b_postprocess_request
 from engine_agent.orchestration.parsing.common import negates
 from engine_agent.orchestration.parsing.quantities import requested_turbine_scheme_index
 

@@ -107,27 +107,55 @@ ENGINE_AGENT_CFX_MIN_ITERATIONS=100
 ENGINE_AGENT_CFX_MAX_ITERATIONS=100
 ```
 
+## 开发者架构导览
+
+仓库采用「模块化单体 + Clean Architecture + Ports and Adapters」。运行时入口为
+`engine_agent.composition.container.create_application_container()`（唯一全局装配）与
+`engine_agent.web.factory.create_app()`（WSGI 工厂，import 不创建容器）。分层与依赖方向：
+
+```text
+core（标识/结果/工作流模型，仅标准库）
+  ↑
+application（端口 + 跨部件用例：turns / workflows / workspaces）
+  ↑
+orchestration（domain/parsing/planning/presentation/observers + adapters/langgraph）
+  + engineering/*/application（四大部件用例）
+  ↑
+tooling + platform + adapters（ToolRegistry、求解器/文件/存储适配器）
+  ↑
+web / viewer / cli（HTTP/SSE/三维/命令行，只调用应用用例）
+  ↑
+composition（最终装配）
+```
+
+- 四大部件 `engineering/{performance,compressor,combustion,turbine}` 各自具备
+  `domain` / `application` / `adapters` 边界，`component.py` 只负责组件内部装配。
+- `orchestration/adapters/langgraph` 是编排目录中唯一允许导入 LangGraph 的位置。
+- 兼容 facade（`engine_agent.bootstrap`、`engine_agent.agents.*`、旧工程导入路径）继续可用。
+- 架构图、依赖规则、chat turn / 整机 sequence、Component Catalog、Run/Artifact/Checkpoint
+  生命周期与「新增组件/工具标准步骤」见 `docs/architecture/clean-architecture.md`。
+
 ## 启动网页
 
 在 PowerShell 中执行：
 
 ```powershell
-cd E:\100_aeroengine\ENGINE_AGENT
+cd <仓库根目录>
 $env:PYTHONPATH = "$PWD\src"
-& "D:\Anaconda3\envs\langgraph_agent\python.exe" -c "from engine_agent.cli import web_main; raise SystemExit(web_main(['--host','127.0.0.1','--port','5002']))"
+conda run -n turbo-agent python -c "from engine_agent.cli import web_main; raise SystemExit(web_main(['--host','127.0.0.1','--port','5002']))"
 ```
 
 然后访问 `http://127.0.0.1:5002`。
 
 ## 开发验证
 
-普通自动化测试不会主动启动商业求解器：
+普通自动化测试不会主动启动商业求解器（真实求解器测试在 `tests/external`，默认排除）：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\src"
-& "D:\Anaconda3\envs\langgraph_agent\python.exe" -m pytest -q tests/unit
-& "D:\Anaconda3\envs\langgraph_agent\python.exe" -m pytest -q tests/contract
-& "D:\Anaconda3\envs\langgraph_agent\python.exe" -m pytest -q tests/integration
+conda run -n turbo-agent python -m pytest -q --ignore=tests/external
+conda run -n turbo-agent python -m pytest -q tests/contract/test_agent_routing.py
+conda run -n turbo-agent python -m pytest -q tests/contract/test_architecture_boundaries.py
 ```
 
 变更和真实验收记录见 `docs/DevLog.md`。

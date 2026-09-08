@@ -9,7 +9,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/coordinator.py",
         "function": "_emit_task_plan_normalized",
-        "line": 67
+        "line": 71
       },
       "source": {
         "payload_kind": "name"
@@ -23,7 +23,7 @@
         "callee": "task_result_callback",
         "file": "agents/compressor/coordinator.py",
         "function": "_dispatch_task_instance",
-        "line": 129
+        "line": 133
       },
       "source": {
         "payload_kind": "name"
@@ -251,18 +251,6 @@
       }
     },
     {
-      "producer_contract": "engine_agent.agents.state.push_agent_status",
-      "site": {
-        "callee": "callback",
-        "file": "agents/state.py",
-        "function": "push_agent_status",
-        "line": 482
-      },
-      "source": {
-        "payload_kind": "name"
-      }
-    },
-    {
       "dynamic_fields": [
         "analysis_type",
         "artifact_id",
@@ -353,7 +341,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1079
+        "line": 1078
       },
       "source": {
         "event_names": [
@@ -383,7 +371,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1111
+        "line": 1110
       },
       "source": {
         "event_names": [
@@ -405,7 +393,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1121
+        "line": 1120
       },
       "source": {
         "event_names": [
@@ -428,7 +416,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1568
+        "line": 1567
       },
       "source": {
         "event_names": [
@@ -488,7 +476,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "report_characteristic",
-        "line": 1600
+        "line": 1599
       },
       "source": {
         "dynamic_payload": true,
@@ -511,7 +499,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1631
+        "line": 1630
       },
       "source": {
         "fields": {
@@ -534,7 +522,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1816
+        "line": 1815
       },
       "source": {
         "event_names": [
@@ -773,116 +761,11 @@
         "callee": "report",
         "file": "engineering/compressor/visualization/service.py",
         "function": "_report",
-        "line": 79
+        "line": 85
       },
       "source": {
         "dynamic_payload": true,
         "fields": {}
-      }
-    },
-    {
-      "event_schemas": [
-        "progress"
-      ],
-      "site": {
-        "callee": "publish",
-        "file": "web/blueprints/chat.py",
-        "function": "chat",
-        "line": 577
-      },
-      "source": {
-        "event_types": [
-          "progress"
-        ],
-        "fields": {
-          "component_id": "dynamic",
-          "message": "string",
-          "progress": "integer",
-          "stage": "string",
-          "type": "string"
-        },
-        "stages": [
-          "init"
-        ]
-      }
-    },
-    {
-      "event_schemas": [
-        "complete"
-      ],
-      "site": {
-        "callee": "publish",
-        "file": "web/blueprints/chat.py",
-        "function": "chat",
-        "line": 741
-      },
-      "source": {
-        "event_types": [
-          "complete"
-        ],
-        "fields": {
-          "message": "dynamic",
-          "progress": "integer",
-          "stage": "string",
-          "type": "string"
-        },
-        "stages": [
-          "waiting_for_user"
-        ]
-      }
-    },
-    {
-      "event_schemas": [
-        "complete",
-        "error"
-      ],
-      "site": {
-        "callee": "publish",
-        "file": "web/blueprints/chat.py",
-        "function": "chat",
-        "line": 817
-      },
-      "source": {
-        "event_types": [
-          "complete",
-          "error"
-        ],
-        "fields": {
-          "message": "dynamic",
-          "progress": "integer",
-          "stage": "string",
-          "token_usage": "dynamic",
-          "type": "string"
-        },
-        "stages": [
-          "all_complete",
-          "error"
-        ]
-      }
-    },
-    {
-      "event_schemas": [
-        "error"
-      ],
-      "site": {
-        "callee": "publish",
-        "file": "web/blueprints/chat.py",
-        "function": "chat",
-        "line": 855
-      },
-      "source": {
-        "event_types": [
-          "error"
-        ],
-        "fields": {
-          "message": "string",
-          "progress": "integer",
-          "stage": "string",
-          "type": "string"
-        },
-        "stages": [
-          "error"
-        ]
       }
     }
   ],
@@ -941,7 +824,7 @@
         "callee": "publish",
         "file": "web/services/progress.py",
         "function": "forward_engineering_event",
-        "line": 363
+        "line": 366
       },
       "source": {
         "payload_kind": "name"

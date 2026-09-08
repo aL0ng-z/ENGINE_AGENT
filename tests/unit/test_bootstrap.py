@@ -256,9 +256,7 @@ def test_combustion_preview_remeshes_complete_surface_instead_of_dropping_faces(
         model=SimpleNamespace(
             add=lambda *_args: None,
             getBoundingBox=lambda *_args: (0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
-            occ=SimpleNamespace(
-                importShapes=lambda *_args: [(3, 1)], synchronize=lambda: None
-            ),
+            occ=SimpleNamespace(importShapes=lambda *_args: [(3, 1)], synchronize=lambda: None),
             mesh=SimpleNamespace(
                 generate=generate,
                 clear=clear,
@@ -437,9 +435,7 @@ def test_turbine_reference_characteristic_creates_live_simulation_card_event(tmp
     assert "characteristic_progress" in stages
     assert "simulation_complete" in stages
     assert stages.index("simulation_start") < stages.index("characteristic_progress")
-    completed = next(
-        event for event in sink.events if event.get("stage") == "simulation_complete"
-    )
+    completed = next(event for event in sink.events if event.get("stage") == "simulation_complete")
     assert completed["component_id"] == "turbine"
     assert completed["analysis_type"] == "characteristic"
     assert completed["image_path"].startswith("/api/artifacts/")
@@ -532,8 +528,7 @@ def test_combustion_performance_history_exports_efficiency(tmp_path):
     history = tmp_path / "performance_history.out"
     columns = " ".join(f'"{name}"' for name in PERFORMANCE_METRIC_KEYS)
     history.write_text(
-        f'"Iteration" {columns}\n'
-        "42 0.17 0.0032 -0.1732 18500 3000 424 1066 -1000 -500 133000\n",
+        f'"Iteration" {columns}\n' "42 0.17 0.0032 -0.1732 18500 3000 424 1066 -1000 -500 133000\n",
         encoding="utf-8",
     )
 
@@ -605,13 +600,9 @@ def test_combustion_run_case_requires_successful_zero_iteration_probe(tmp_path):
         if len(commands) == 1:
             for suffix in (".pdf", ".plt", ".cas.h5", ".dat.h5"):
                 (output_dir / f"case_01{suffix}").write_bytes(b"result")
-            (output_dir / "performance_report.out").write_text(
-                "legacy report", encoding="utf-8"
-            )
+            (output_dir / "performance_report.out").write_text("legacy report", encoding="utf-8")
         else:
-            (output_dir / "performance_history.out").write_text(
-                "probe result\n", encoding="utf-8"
-            )
+            (output_dir / "performance_history.out").write_text("probe result\n", encoding="utf-8")
         return FakeProcess(1000 + len(commands))
 
     result = run_case(
@@ -628,3 +619,82 @@ def test_combustion_run_case_requires_successful_zero_iteration_probe(tmp_path):
     assert "performance_probe.jou" in commands[1][-1]
     assert "-t2" in commands[1]
     assert result.status["performance_probe_status"] == "succeeded"
+
+
+def test_container_recovery_runs_once_per_build(tmp_path, monkeypatch):
+    from engine_agent.agents.session import SqliteSessionRepository
+    from engine_agent.platform.maintenance import StorageMaintenance
+
+    interrupted = []
+    reconciled = []
+    monkeypatch.setattr(
+        SqliteSessionRepository,
+        "mark_running_interrupted",
+        lambda self: interrupted.append(1),
+    )
+    monkeypatch.setattr(
+        StorageMaintenance,
+        "reconcile",
+        lambda self: reconciled.append(1),
+    )
+
+    settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
+    create_application_container(
+        settings,
+        viewer_launcher=lambda **_kwargs: True,
+        monitor_launcher=lambda *_args, **_kwargs: None,
+    )
+
+    assert interrupted == [1]
+    assert reconciled == [1]
+
+
+def test_web_factory_import_does_not_build_a_container():
+    from engine_agent.web import factory
+
+    # Phase 10：import web.factory 只定义 create_app，不在模块级创建容器或全局 app。
+    assert callable(factory.create_app)
+    assert not hasattr(factory, "app")
+
+
+def test_web_main_builds_exactly_one_container(monkeypatch):
+    from engine_agent import cli
+    from engine_agent.composition import container as container_module
+    from engine_agent.web import factory as factory_module
+
+    built = []
+    fake_settings = SimpleNamespace(
+        web_host="127.0.0.1",
+        web_port=5000,
+        web_debug=False,
+    )
+
+    class FakeApp:
+        def __init__(self) -> None:
+            self.run_kwargs = None
+
+        def run(self, **kwargs) -> None:
+            self.run_kwargs = kwargs
+
+    fake_app = FakeApp()
+
+    def fake_create_container(*, recover_runtime=True, **kwargs):
+        built.append(recover_runtime)
+        return SimpleNamespace(settings=fake_settings)
+
+    monkeypatch.setattr(
+        container_module,
+        "create_application_container",
+        fake_create_container,
+    )
+    monkeypatch.setattr(factory_module, "create_app", lambda **kwargs: fake_app)
+
+    assert cli.web_main(["--host", "127.0.0.1", "--port", "5001"]) == 0
+
+    assert built == [True]
+    assert fake_app.run_kwargs is not None
+    assert fake_app.run_kwargs["host"] == "127.0.0.1"
+    assert fake_app.run_kwargs["port"] == 5001
+    assert fake_app.run_kwargs["debug"] is False
+    assert fake_app.run_kwargs["use_reloader"] is False
+    assert fake_app.run_kwargs["threaded"] is True

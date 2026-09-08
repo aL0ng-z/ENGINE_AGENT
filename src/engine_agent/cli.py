@@ -20,7 +20,7 @@ def _settings():
 def _application_container(*, recover_runtime: bool = True):
     """Assemble CLI dependencies through the sole application composition root."""
 
-    from .bootstrap import create_application_container
+    from .composition.container import create_application_container
 
     return create_application_container(recover_runtime=recover_runtime)
 
@@ -62,10 +62,9 @@ def web_main(argv: Sequence[str] | None = None) -> int:
     # Keeping a process-wide activation open around ``application.run`` would
     # retain its RLock on the server thread, so worker threads could not enter
     # a chat/workflow scope.
-    module = importlib.import_module("engine_agent.web.app")
-    application = (
-        module.create_app(container=container) if hasattr(module, "create_app") else module.app
-    )
+    from engine_agent.web.factory import create_app
+
+    application = create_app(container=container)
     application.run(
         host=host,
         port=port,

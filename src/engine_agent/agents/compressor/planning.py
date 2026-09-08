@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from engine_agent.engineering.turbomachinery_postprocess import (
+from engine_agent.orchestration.parsing.b2b import (
     is_b2b_postprocess_request,
 )
 

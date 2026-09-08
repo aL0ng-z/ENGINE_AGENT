@@ -702,7 +702,7 @@ def test_turbine_table_query_reads_saved_candidates_without_redesign(monkeypatch
 
 
 def test_turbine_geometry_handler_allocates_run_for_requested_scheme():
-    source = Path("src/engine_agent/engineering/turbine/component.py").read_text(
+    source = Path("src/engine_agent/engineering/turbine/application/geometry.py").read_text(
         encoding="utf-8"
     )
 

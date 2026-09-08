@@ -1012,8 +1012,8 @@ def test_ast_census_requires_a_contract_or_transport_exemption_for_every_event_e
     expected_entries = [*producer_entries, *exemption_entries]
     expected = {_site_key(value["site"]): value["source"] for value in expected_entries}
 
-    assert len(actual) == 41
-    assert len(producer_entries) == 36
+    assert len(actual) == 36
+    assert len(producer_entries) == 31
     assert len(exemption_entries) == 5
     assert len(expected) == len(expected_entries)
     assert set(actual) == set(expected)

@@ -1,7 +1,7 @@
-"""Composition Root：全局装配（PLAN.md Phase 10 完整落位前的过渡）。
+"""Composition Root：全局装配与启动恢复（PLAN.md Phase 10）。
 
-Phase 3 仅放服务装配占位（``services.py``）；容器/组件/启动拆分随调用链
-迁移到 Phase 10。允许导入全部层。
+``container.py`` 持有 ApplicationContainer 与纯对象装配，``startup.py`` 持有
+冷启动恢复副作用，``services.py`` 持有服务装配占位（Phase 3/6）。允许导入全部层。
 """
 
 from __future__ import annotations

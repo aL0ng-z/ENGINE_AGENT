@@ -1,0 +1,309 @@
+"""总体方案生成用例（PLAN.md Phase 11A）。
+
+``_design_handler`` 及其候选投影辅助（``_read_ranked``/``_public_candidate``
+等）从 ``component.py`` 原样下移；调用模型生成/设计点/排序，经
+component_runtime 发布产物。
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+from pathlib import Path
+import shutil
+from typing import Any, Mapping
+
+from engine_agent.engineering.component_runtime import (
+    artifact_payload,
+    artifact_url_for_name,
+    begin_component_run,
+    fail_component_run,
+    publish_component_run,
+)
+from engine_agent.engineering.performance.adapters.inbound.tool_specs import (
+    OverallDesignInput,
+)
+from engine_agent.engineering.performance.calculate_design_points import (
+    calculate_design_points,
+)
+from engine_agent.engineering.performance.domain.target import (
+    COMPONENT_ID,
+    _FUEL_LOWER_HEATING_VALUE_KJ_KG,
+)
+from engine_agent.engineering.performance.generate_schemes import generate_schemes
+from engine_agent.engineering.performance.model_adapter import (
+    CONDITION_NAMES,
+    DESIGN_NAMES,
+    PERFORMANCE_NAMES,
+)
+from engine_agent.engineering.performance.runtime import PerformanceRuntime
+from engine_agent.engineering.performance.sort_schemes import sort_schemes
+from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
+
+
+def _read_ranked(path: Path) -> list[dict[str, str]]:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _public_station(value: Any) -> dict[str, float]:
+    if not isinstance(value, Mapping):
+        return {}
+    projected: dict[str, float] = {}
+    for source, target in (
+        ("mfr", "mass_flow_kg_s"),
+        ("mfr_cor", "corrected_mass_flow_kg_s"),
+        ("tt", "total_temperature_k"),
+        ("pt", "total_pressure_pa"),
+        ("ts", "static_temperature_k"),
+        ("ps", "static_pressure_pa"),
+        ("ma", "mach"),
+    ):
+        raw = value.get(source)
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number):
+            projected[target] = number
+    return projected
+
+
+def _component_interfaces(result: Any) -> dict[str, Any]:
+    if not isinstance(result, Mapping):
+        return {}
+    ports = result.get("port_and_bleed")
+    performance = result.get("component_perf")
+    if not isinstance(ports, Mapping):
+        return {}
+    performance = performance if isinstance(performance, Mapping) else {}
+    interfaces: dict[str, Any] = {}
+    definitions = {
+        "compressor": ("port_ex_intake", "port_ex_comp", "Compressor"),
+        "combustion": ("port_ex_comp", "port_ex_burner", None),
+        "turbine": ("port_ex_burner", "port_ex_turbine", "Turbine"),
+    }
+    for component, (inlet_key, outlet_key, speed_key) in definitions.items():
+        inlet = _public_station(ports.get(inlet_key))
+        outlet = _public_station(ports.get(outlet_key))
+        if not inlet and not outlet:
+            continue
+        item: dict[str, Any] = {
+            "source": "overall_thermodynamic_design_point",
+            "inlet": inlet,
+            "outlet": outlet,
+        }
+        speed_data = performance.get(speed_key) if speed_key else None
+        if isinstance(speed_data, Mapping):
+            try:
+                speed = float(speed_data.get("rs_phy"))
+            except (TypeError, ValueError):
+                speed = math.nan
+            if math.isfinite(speed):
+                item["rotation_speed_rpm"] = speed
+        interfaces[component] = item
+    return interfaces
+
+
+def _candidate_interfaces(run_dir: Path, row: Mapping[str, str]) -> dict[str, Any]:
+    relative = str(row.get("design_detail_path") or "").strip()
+    if not relative:
+        return {}
+    root = run_dir.resolve()
+    detail_path = (root / relative).resolve()
+    if root != detail_path and root not in detail_path.parents:
+        return {}
+    try:
+        detail = json.loads(detail_path.read_text(encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return {}
+    return _component_interfaces(detail.get("result"))
+
+
+def _public_candidate(row: Mapping[str, str], *, run_dir: Path | None = None) -> dict[str, Any]:
+    design = {name: float(row[name]) for name in DESIGN_NAMES}
+    performance = {
+        name: float(row[name]) for name in PERFORMANCE_NAMES if row.get(name) not in (None, "")
+    }
+    target = {name: float(row[name]) for name in CONDITION_NAMES}
+    target["fuel_type"] = "RP3"
+    candidate = {
+        "candidate_id": int(row["candidate_id"]),
+        "rank": int(row["rank"]) if row.get("rank") else None,
+        "selected": row.get("selected_for_offdesign") == "true",
+        "design_status": row.get("design_status"),
+        "design_converged": row.get("design_converged") == "true",
+        "target": target,
+        "design_params": design,
+        "performance": performance,
+        "thrust_error_relative": (
+            float(row["thrust_error_relative"]) if row.get("thrust_error_relative") else None
+        ),
+        "compressor_inlet_actual_mass_flow_kg_s": (
+            float(row["calculated_Compressor_mfr_in"])
+            if row.get("calculated_Compressor_mfr_in")
+            else None
+        ),
+        "compressor_mass_flow_error_relative": (
+            float(row["compressor_mfr_in_error_relative"])
+            if row.get("compressor_mfr_in_error_relative")
+            else None
+        ),
+        "burner_exit_total_temperature_generated_k": design["Burner_tt_ex"],
+        "burner_temperature_within_training_bounds": (
+            row.get("burner_tt_ex_within_training_bounds") == "true"
+        ),
+        "two_target_relative_error_sum": (
+            float(row["two_target_relative_error_sum"])
+            if row.get("two_target_relative_error_sum")
+            else None
+        ),
+        "ranking_score": float(row["ranking_score"]) if row.get("ranking_score") else None,
+    }
+    if run_dir is not None:
+        interfaces = _candidate_interfaces(run_dir, row)
+        if interfaces:
+            candidate["component_interfaces"] = interfaces
+    return candidate
+
+
+def _design_handler(
+    payload: OverallDesignInput,
+    context: ExecutionContext,
+    runtime: PerformanceRuntime,
+) -> TaskResult:
+    run = begin_component_run(
+        context,
+        component_id=COMPONENT_ID,
+        kind="design",
+        metadata={"target_type": "overall_engine"},
+    )
+    fuel_lower_heating_value_kj_kg = _FUEL_LOWER_HEATING_VALUE_KJ_KG[payload.fuel_type]
+    target = [
+        payload.altitude_m,
+        payload.mach,
+        fuel_lower_heating_value_kj_kg,
+        payload.target_thrust_n,
+        payload.compressor_inlet_actual_mass_flow_kg_s,
+    ]
+    try:
+        context.report(
+            type="progress",
+            stage="overall_generation",
+            progress=10,
+            message="正在生成总体候选方案",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+        )
+        generated_candidate_count = max(payload.batch_size, payload.candidate_count)
+        generate_schemes(
+            target,
+            n_schemes=generated_candidate_count,
+            run_dir=run.bundle_dir,
+            seed=payload.seed,
+            device=payload.device,
+            steps=payload.sampling_steps,
+            checkpoint_path=runtime.settings.overall_model_path,
+        )
+        context.report(
+            type="progress",
+            stage="overall_evaluation",
+            progress=45,
+            message="正在计算总体设计点",
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+        )
+        calculate_design_points(run.bundle_dir)
+        sort_schemes(run.bundle_dir, top_k=min(payload.top_k, payload.candidate_count))
+        ranked_all = [
+            _public_candidate(row, run_dir=run.bundle_dir)
+            for row in _read_ranked(run.bundle_dir / "ranked_schemes.csv")
+        ]
+        ranked = ranked_all[: payload.candidate_count]
+        valid = [item for item in ranked if item["rank"] is not None]
+
+        shutil.copy2(runtime.image_path, run.bundle_dir / "engine_cutaway.png")
+        records = publish_component_run(
+            run,
+            result_name="overall_design",
+            domain_status="success" if valid else "partial",
+            explicit_files={
+                "generated_schemes.csv": "overall_candidates",
+                "design_summary.csv": "overall_design_summary",
+                "ranked_schemes.csv": "overall_ranked_schemes",
+                "pareto_front.png": "overall_pareto_plot",
+                "engine_cutaway.png": "overall_engine_image",
+            },
+            logical_directories={"design_details": "overall_design_details"},
+        )
+        image_url = artifact_url_for_name(records, "engine_cutaway.png")
+        plot_url = artifact_url_for_name(records, "pareto_front.png")
+        status = TaskStatus.SUCCESS if valid else TaskStatus.PARTIAL
+        message = (
+            f"总体方案设计完成，共获得 {len(valid)} 个有效设计点。"
+            if valid
+            else "总体候选方案已生成，但本批设计点未形成收敛解；结果已保留供检查。"
+        )
+        context.report(
+            type="progress",
+            stage="overall_complete",
+            progress=100,
+            message=message,
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            image_path=image_url,
+        )
+        best = valid[0] if valid else (ranked[0] if ranked else None)
+        return TaskResult(
+            status,
+            message=message,
+            data={
+                "component_id": COMPONENT_ID,
+                "run_id": run.run_id,
+                "target": {
+                    "altitude_m": payload.altitude_m,
+                    "mach": payload.mach,
+                    "fuel_type": payload.fuel_type,
+                    "fuel_lower_heating_value_kj_kg": fuel_lower_heating_value_kj_kg,
+                    "target_thrust_n": payload.target_thrust_n,
+                    "compressor_inlet_actual_mass_flow_kg_s": (
+                        payload.compressor_inlet_actual_mass_flow_kg_s
+                    ),
+                },
+                "candidates": ranked,
+                "candidate_count": len(ranked),
+                "generated_candidate_count": generated_candidate_count,
+                "valid_candidate_count": len(valid),
+                "selected_candidate_count": sum(
+                    1 for item in ranked if item.get("selected") is True
+                ),
+                "best_design": best,
+                "design_params": best["design_params"] if best else None,
+                "visualization_path": image_url,
+                "pareto_plot_path": plot_url,
+                "artifacts": artifact_payload(records),
+                "publish_partial": not bool(valid),
+                "_config": {
+                    "candidate_count": payload.candidate_count,
+                    "batch_size": generated_candidate_count,
+                    "sampling_steps": payload.sampling_steps,
+                    "top_k": min(payload.top_k, payload.candidate_count),
+                },
+            },
+            artifacts={
+                key: value
+                for key, value in {
+                    "engine_image": image_url,
+                    "pareto_plot": plot_url,
+                }.items()
+                if value is not None
+            },
+        )
+    except Exception as exc:
+        fail_component_run(run, exc)
+        return TaskResult(
+            TaskStatus.ERROR,
+            message=f"总体方案设计失败：{exc}",
+            data={"component_id": COMPONENT_ID, "run_id": run.run_id, "error": str(exc)},
+        )

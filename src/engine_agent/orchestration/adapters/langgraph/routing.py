@@ -14,7 +14,7 @@ from typing import Any, Mapping
 
 from langgraph.graph import END
 
-from engine_agent.engineering.turbomachinery_postprocess import is_b2b_postprocess_request
+from engine_agent.orchestration.parsing.b2b import is_b2b_postprocess_request
 from engine_agent.orchestration.adapters.langgraph.execution import (
     combustion_field_image_request,
 )

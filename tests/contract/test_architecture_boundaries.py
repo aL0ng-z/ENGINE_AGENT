@@ -1,5 +1,4 @@
 import ast
-from collections import Counter
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -154,35 +153,66 @@ def test_expert_tool_calls_are_routed_through_the_application_registry():
                     direct_invocations.append((source.name, node.lineno))
 
     assert direct_invocations == []
-    assert len(registered_calls) == 11
-    assert Counter(name for _, name in registered_calls) == {
-        "blade_design_tool": 1,
-        "blade_performance_evaluation_tool": 4,
-        "blade_optimization_tool": 1,
-        "blade_visualization_tool": 1,
-        "cfd_status_check_tool": 1,
-        "cfd_simulation_tool": 1,
-        "characteristic_line_tool": 1,
-        "structural_simulation_tool": 1,
+    # Phase 11D：以「工具序列 + 唯一正式执行入口」覆盖原「11 次 invoke_registered_tool」
+    # 计数断言——压气机专家经 invoke_registered_tool 调用压气机注册工具，工具集合不变；
+    # 不再硬编码各工具的调用次数（新增/减少同一工具的调用不应破坏合同）。
+    assert {name for _, name in registered_calls} == {
+        "blade_design_tool",
+        "blade_performance_evaluation_tool",
+        "blade_optimization_tool",
+        "blade_visualization_tool",
+        "cfd_status_check_tool",
+        "cfd_simulation_tool",
+        "characteristic_line_tool",
+        "structural_simulation_tool",
     }
 
 
 def test_bootstrap_owns_agent_execution_context_composition():
     bridge = (PACKAGE_ROOT / "agents" / "tool_execution.py").read_text(encoding="utf-8")
     bootstrap = (PACKAGE_ROOT / "bootstrap.py").read_text(encoding="utf-8")
-    chat = (PACKAGE_ROOT / "web" / "blueprints" / "chat.py").read_text(encoding="utf-8")
+    container = (PACKAGE_ROOT / "composition" / "container.py").read_text(encoding="utf-8")
+    # Phase 9：chat turn 生命周期移出 blueprint；Web 适配器是唯一调用装配根
+    # execution scope 的 Web 侧位置，应用用例经端口绑定、不直接构造执行上下文。
+    chat_adapter = (PACKAGE_ROOT / "web" / "services" / "chat_turn.py").read_text(encoding="utf-8")
+    turn_use_case = (PACKAGE_ROOT / "application" / "turns" / "handle_chat_turn.py").read_text(
+        encoding="utf-8"
+    )
 
     bridge_imports = {
         node.module for node in ast.parse(bridge).body if isinstance(node, ast.ImportFrom)
     }
     assert "engine_agent.bootstrap" not in bridge_imports
+    assert "engine_agent.composition" not in bridge_imports
     assert "ApplicationContainer" not in bridge
-    assert "def agent_execution_scope" in bootstrap
-    assert "use_session_registry(self.session_registry)" in bootstrap
-    assert "bind_tool_execution(self.tool_registry, context)" in bootstrap
-    assert "services.container.agent_execution_scope" in chat
-    assert "bind_tool_execution" not in chat
-    assert "ExecutionContext" not in chat
+    # Phase 10：装配根迁至 composition/container.py；bootstrap 仅保留 facade re-export。
+    assert "def agent_execution_scope" in container
+    assert "use_session_registry(self.session_registry)" in container
+    assert "bind_tool_execution(self.tool_registry, context)" in container
+    assert "from engine_agent.composition.container import" in bootstrap
+    assert "def agent_execution_scope" not in bootstrap
+    assert "agent_execution_scope" in chat_adapter
+    assert "bind_tool_execution" not in chat_adapter
+    assert "ExecutionContext" not in chat_adapter
+    assert "agent_execution_scope" not in turn_use_case
+    assert "bind_tool_execution" not in turn_use_case
+    assert "ExecutionContext" not in turn_use_case
+
+
+def test_cli_obtains_web_factory_without_global_app_module():
+    cli = (PACKAGE_ROOT / "cli.py").read_text(encoding="utf-8")
+    app = (PACKAGE_ROOT / "web" / "app.py").read_text(encoding="utf-8")
+    factory = (PACKAGE_ROOT / "web" / "factory.py").read_text(encoding="utf-8")
+
+    # Phase 10：CLI 直接 import web.factory，不再 import 带全局 app 副作用的 web.app。
+    assert "engine_agent.web.factory" in cli
+    assert "engine_agent.web.app" not in cli
+    # web/app.py 保留 WSGI 合同：re-export + 模块级 app。
+    assert "from .factory import create_app" in app
+    assert "app = create_app" in app
+    # factory 只定义 create_app，无模块级 app（import 不创建容器）。
+    assert "def create_app" in factory
+    assert "app = create_app" not in factory
 
 
 def test_business_layers_do_not_resolve_deprecated_openai_aliases_themselves():
@@ -333,3 +363,69 @@ def test_composition_may_import_all_layers():
         text = source.read_text(encoding="utf-8")
         assert "sys.path.insert" not in text
         assert "sys.path.append" not in text
+
+
+def test_component_domains_stay_free_of_tooling_platform_and_frameworks():
+    # Phase 12：domain 只能依赖 core、标准库与数值领域必需的 NumPy/SciPy；
+    # 不得依赖 ToolRegistry（tooling）、平台实现、Agent/Web/Viewer 或框架。
+    forbidden = (
+        "engine_agent.tooling",
+        "engine_agent.platform",
+        "engine_agent.agents",
+        "engine_agent.web",
+        "engine_agent.viewer",
+        "flask",
+        "langgraph",
+        "langchain",
+        "torch",
+    )
+    offenders = []
+    for component in ("performance", "compressor", "combustion", "turbine"):
+        domain_root = PACKAGE_ROOT / "engineering" / component / "domain"
+        if not domain_root.is_dir():
+            continue
+        for source in _python_sources(domain_root):
+            for imported in _absolute_imports(source):
+                if any(imported == item or imported.startswith(f"{item}.") for item in forbidden):
+                    offenders.append((source.relative_to(PROJECT_ROOT).as_posix(), imported))
+    assert offenders == []
+
+
+def test_new_layers_do_not_use_component_operations_string_locator():
+    # Phase 12：Phase 11D 以类型化端口替代 ``metadata["component_operations"][name]``
+    # 字符串服务定位器；新应用/编排/工程 domain+application 代码不得继续新增该定位器。
+    roots = []
+    for layer in ("application", "orchestration"):
+        root = PACKAGE_ROOT / layer
+        if root.is_dir():
+            roots.append(root)
+    for component in ("performance", "compressor", "combustion", "turbine"):
+        for sub in ("domain", "application"):
+            root = PACKAGE_ROOT / "engineering" / component / sub
+            if root.is_dir():
+                roots.append(root)
+
+    offenders = []
+    for root in roots:
+        for source in sorted(root.rglob("*.py")):
+            tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Subscript):
+                    key = node.slice
+                    if isinstance(key, ast.Constant) and key.value == "component_operations":
+                        offenders.append((source.relative_to(PROJECT_ROOT).as_posix(), node.lineno))
+                elif isinstance(node, ast.Call):
+                    if (
+                        isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "get"
+                        and node.args
+                    ):
+                        first = node.args[0]
+                        if (
+                            isinstance(first, ast.Constant)
+                            and first.value == "component_operations"
+                        ):
+                            offenders.append(
+                                (source.relative_to(PROJECT_ROOT).as_posix(), node.lineno)
+                            )
+    assert offenders == []

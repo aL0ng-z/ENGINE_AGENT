@@ -20,7 +20,7 @@ from typing import Any
 from engine_agent.engineering.compressor.contracts.blade import (
     BLADE_22D_PARAM_NAMES as BLADE_22D_PARAMS_ORDER,
 )
-from engine_agent.engineering.turbomachinery_postprocess import (
+from engine_agent.orchestration.parsing.b2b import (
     UnsupportedB2BVariableError,
     parse_b2b_request,
 )

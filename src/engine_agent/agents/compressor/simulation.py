@@ -41,7 +41,7 @@ from ..tool_execution import (
 )
 from engine_agent.platform.paths import validate_run_id
 from engine_agent.platform.settings import Settings
-from engine_agent.engineering.turbomachinery_postprocess import (
+from engine_agent.orchestration.parsing.b2b import (
     UnsupportedB2BVariableError,
     is_b2b_postprocess_request,
     parse_b2b_request,

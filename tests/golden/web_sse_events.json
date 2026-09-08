@@ -814,12 +814,13 @@
       ],
       "invocation_files": [
         "agents/compressor/visualization.py",
+        "engineering/compressor/application/services.py",
         "engineering/compressor/cfd/step_post.py",
-        "engineering/compressor/component.py",
         "engineering/compressor/geometry/plot.py",
         "engineering/compressor/structural/step.py",
         "engineering/compressor/visualization/service.py",
-        "engineering/performance/component.py",
+        "engineering/performance/application/visualize_overall.py",
+        "engineering/turbine/application/geometry.py",
         "engineering/turbine/component.py"
       ],
       "schema": "progress",
@@ -840,6 +841,7 @@
         "component_id",
         "image_path",
         "json_path",
+        "label",
         "monitor_id",
         "performance",
         "run_id",
@@ -861,17 +863,19 @@
         "stage"
       ],
       "invocation_files": [
-        "engineering/compressor/characteristic/service.py",
+        "engineering/combustion/application/simulate.py",
+        "engineering/compressor/application/services.py",
         "engineering/compressor/cfd/stage.py",
         "engineering/compressor/cfd/step_geometry.py",
         "engineering/compressor/cfd/step_mesh.py",
         "engineering/compressor/cfd/step_post.py",
         "engineering/compressor/cfd/step_solve.py",
-        "engineering/compressor/component.py",
+        "engineering/compressor/characteristic/service.py",
         "engineering/compressor/structural/stage.py",
         "engineering/compressor/structural/step.py",
-        "engineering/turbine/component.py",
-        "engineering/combustion/component.py"
+        "engineering/turbine/application/simulate.py",
+        "engineering/turbine/application/structural.py",
+        "engineering/turbine/component.py"
       ],
       "schema": "progress",
       "stage_parameter": "stage",

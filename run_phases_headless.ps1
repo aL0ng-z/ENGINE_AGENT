@@ -30,6 +30,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# 强制 UTF-8：claude -p 输出 UTF-8，避免 PowerShell 5.1 用本地 GBK 误解码产生乱码
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
 # 提示词模板：单引号 here-string，原样保留，仅替换 <Phase X>
 $PromptTemplate = @'
 你是 EngineAgent Clean Architecture 行为保持型重构的执行代理。本会话只完成 <Phase X>，通过该阶段 Gate 后更新文档、输出交接报告并停止；不进入后续阶段。
@@ -104,7 +109,8 @@ foreach ($phase in $Phases) {
         continue
     }
 
-    claude -p $prompt @modelArgs --effort $Effort --permission-mode bypassPermissions --permission-prompts none | Tee-Object -FilePath $logFile
+    claude -p $prompt @modelArgs --effort $Effort --permission-mode bypassPermissions --permission-prompts none |
+        ForEach-Object { [System.IO.File]::AppendAllText($logFile, $_.ToString() + [Environment]::NewLine, $utf8NoBom); $_ }
     $code = $LASTEXITCODE
 
     if ($code -ne 0) {

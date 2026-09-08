@@ -138,13 +138,16 @@ def test_atomic_modules_exclude_batch_cli_and_multi_solver_orchestration() -> No
 
 
 def test_bootstrap_wires_domain_owned_side_effect_ports() -> None:
+    # Phase 10：装配根迁至 composition/container.py；bootstrap 仅保留 facade re-export。
+    container = (PACKAGE_ROOT / "composition" / "container.py").read_text(encoding="utf-8")
     bootstrap = (PACKAGE_ROOT / "bootstrap.py").read_text(encoding="utf-8")
     component = (COMPRESSOR_ROOT / "component.py").read_text(encoding="utf-8")
-    assert "build_compressor_component" in bootstrap
-    assert "component_runtimes" in bootstrap
-    assert "component_operations" in bootstrap
-    assert "configure_" not in bootstrap
-    assert "_configuration_lock" not in bootstrap
+    assert "build_compressor_component" in container
+    assert "component_runtimes" in container
+    assert "component_operations" in container
+    assert "configure_" not in container
+    assert "_configuration_lock" not in container
+    assert "from engine_agent.composition.container import" in bootstrap
     assert "CompressorRuntime(" in component
     assert "FilesystemModelAssetLoader" in component
     assert "ConfiguredChatModelFactory" in component

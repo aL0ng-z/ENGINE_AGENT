@@ -32,10 +32,11 @@ from engine_agent.agents.pending_actions import classify_pending_reply
 from engine_agent.agents.shared.callbacks import _send_task_result, get_task_result_callback
 from engine_agent.agents.tool_execution import invoke_component_operation
 from engine_agent.engineering.combustion.common import COMBUSTION_SECTOR_COUNT
-from engine_agent.engineering.turbomachinery_postprocess import is_b2b_postprocess_request
+from engine_agent.orchestration.parsing.b2b import is_b2b_postprocess_request
 from engine_agent.orchestration.adapters.langgraph.execution import (
     combustion_field_image_request as _combustion_field_image_request,
     combustion_requested_candidates as _combustion_requested_candidates,
+    combustion_simulation_conditions as _combustion_simulation_conditions,
     component_agent_for_action,
     component_agent_label,
     select_turbine_scheme as _select_turbine_scheme,
@@ -43,6 +44,7 @@ from engine_agent.orchestration.adapters.langgraph.execution import (
 )
 from engine_agent.orchestration.adapters.langgraph.routing import (
     detect_overall_action,
+    is_component_requirement_query as _is_component_requirement_query,
     is_explicit_whole_engine_workflow as _is_explicit_whole_engine_workflow,
     is_unified_chat_query,
     resolve_component_intent,
@@ -287,41 +289,6 @@ def component_entry_node(
     }
 
 
-def _is_component_requirement_query(text: str, component_state: Mapping[str, Any] | None) -> bool:
-    if not isinstance(component_state, Mapping) or not (
-        component_state.get("overall_design_requirements")
-        or component_state.get("overall_interface_conditions")
-        or component_state.get("overall_simulation_boundaries")
-    ):
-        return False
-    normalized = text.casefold()
-    if re.search(r"仿真|求解|开始|执行|运行|cfd|fluent|numeca|cfx", normalized) and not negates(
-        normalized, r"仿真|求解|开始|执行|运行|cfd|fluent|numeca|cfx"
-    ):
-        return False
-    if re.search(
-        r"哪个设计|哪(?:个|一).*方案|最接近|设计参数|22\s*维|预测性能|"
-        r"代理.*性能|实际性能|最终性能|性能结果|设计点结果|"
-        r"误差|偏差|相比|比较|对比|排名|排序|表格|"
-        r"actual performance|final performance|performance results?|errors?|deviation|compare",
-        normalized,
-    ):
-        return False
-    return bool(
-        re.search(
-            r"设计需求|设计目标|部件目标|进出口|入口条件|出口条件|"
-            r"接口条件|边界条件|仿真边界|固定.{0,6}边界|overall requirements?|component targets?|"
-            r"inlet|outlet|interface|boundary conditions?",
-            normalized,
-        )
-        and re.search(
-            r"什么|多少|如何|怎样|查看|显示|列出|告诉|给我|读取|呢|[？?]|"
-            r"what|show|list|tell|read",
-            normalized,
-        )
-    )
-
-
 def _deep_component_task_plan(
     component: str,
     text: str,
@@ -490,41 +457,6 @@ def _turbine_boundary_confirmation_message(
         "请回复“确认”开始；如需修改，请按 K、Pa、rpm 给出，例如："
         "“入口总温改为1130 K，出口静压改为73500 Pa”。回复“取消”则不启动仿真。"
     )
-
-
-_COMBUSTION_FIXED_CONDITION_DEFAULTS = {
-    "air_mass_flow_kg_s": 0.17,
-    "fuel_mass_flow_kg_s": 0.0032,
-    "operating_pressure_pa": 183559.0,
-    "fuel_temperature_k": 700.0,
-    "air_temperature_k": 424.0,
-    "fuel_lower_heating_value_j_kg": 43_200_000.0,
-}
-
-
-def _combustion_simulation_conditions(
-    component_state: Mapping[str, Any], text: str
-) -> dict[str, Any]:
-    inherited = component_state.get("overall_fixed_cfd")
-    conditions = dict(inherited) if isinstance(inherited, Mapping) else {}
-    for key, value in _COMBUSTION_FIXED_CONDITION_DEFAULTS.items():
-        conditions.setdefault(key, value)
-    confirmed = component_state.get("confirmed_simulation_boundaries")
-    if isinstance(confirmed, Mapping):
-        for key in _COMBUSTION_FIXED_CONDITION_DEFAULTS:
-            if confirmed.get(key) is not None:
-                conditions[key] = float(confirmed[key])
-    default_iterations = int(conditions.get("iterations") or 10)
-    default_cores = int(conditions.get("cores") or 24)
-    confirmed_controls = component_state.get("confirmed_simulation_controls")
-    controls = confirmed_controls if isinstance(confirmed_controls, Mapping) else {}
-    conditions["iterations"] = int(
-        controls.get("iterations") or requested_solver_iterations(text, default=default_iterations)
-    )
-    conditions["cores"] = int(
-        controls.get("cores") or requested_solver_cores(text, default=default_cores)
-    )
-    return conditions
 
 
 def _combustion_boundary_confirmation_message(
