@@ -1,58 +1,970 @@
 # 缺陷记录
 
-## 2026-09-08：整机摘要——代理回退误借 CFD 身份
+> 按部件分组记录。最新条目置顶；同一次测试的条目按「部件 → 严重度」排序。
+> 2026-09-08 之前的 9 条历史记录已按要求清空，如需回溯见 Git 历史。
 
-- 用户场景：整机 CFD 没有可用性能，汇总回退到已保存代理结果。原代码仍统一从 CFD 阶段复制 source_kind/solver_executed/eligible_for_acceptance，聊天标题也固定写 CFD。
-- 修复：按所选性能的同一结果投影来源，保存 accepted 和独立 demo_performance；历史无来源显示未知，真实 CFD accepted=False 明示未通过验收。
-- 通过真实 HTTP/LangGraph、正式工具 schema、checkpoint 和 fake handler 验证两个分支：CFD 0.7 与演示 0.88 并存且验收失败；CFD 性能缺失时采用代理 0.88，来源为 surrogate 且不可用于 CFD 验收。中英文历史来源展示回归通过。
+## 2026-09-08：全面测试（8 路并行探测 + 独立复核）
 
-## 2026-09-08：最终验收保留的历史问题
+- **测试方式**：8 路并行探测（意图路由规划 / Web API / 会话持久化 / Run-Artifact 产物 / 工程数值边界 / 前端 JS 模板 / 既有测试基线 / 可视化视觉审查），每条发现再由独立复核员自己重跑复现、尝试证伪。
+- **结果**：原始发现 41 条 → 去重 35 条 → 复核后保留 35 条；其中 0 条被证伪，33 条 CONFIRMED，2 条 PARTIAL（已收窄表述）。
+- **环境**：`PYTHONPATH=src` + conda 环境 `turbo-agent`（Python 3.11）；未启动任何商业求解器，未改动仓库源码，临时脚本仅写系统临时目录。
+- **复核约定**：CONFIRMED = 复核员独立复现一致；PARTIAL = 缺陷真实但原描述有偏差，条目内已注明收窄后的结论。
 
-- 本机目录：`Backup` 导致根目录发布布局断言失败；保留用户目录，独立 wheel 审计通过。
-- 压气机：CFX 收敛阈值旧断言、现有 pymoo ISRES Windows dtype 冲突，本次未改数值算法或依赖版本。
-- Viewer：现有 pyvista extract_surface 默认算法 FutureWarning 被当作异常，本次未修改渲染算法。
-- 旧架构验收文档已删除，4 项历史失败的定位保留在此；执行结果见 [DevLog.md](DevLog.md)。这些记录未标记修复或跳过。
+## 2026-09-08：路由｜/api/chat 不校验会话状态，可向回收站/已归档会话继续写入，数据最终被清除
 
-| 问题 | 测试 node ID |
-|---|---|
-| 本机 Backup 目录 | `tests/contract/test_release_boundaries.py::test_checkout_root_contains_no_cache_legacy_or_machine_local_assets` |
-| CFX 收敛阈值断言 | `tests/unit/test_cfx_adapters.py::test_main_solve_assesses_convergence_even_when_dashboard_is_disabled` |
-| pymoo ISRES dtype | `tests/unit/test_pymoo_optimization.py::test_each_pymoo_algorithm_runs_vectorized_and_keeps_initial_seed[isres]` |
-| PyVista 默认算法警告 | `tests/unit/test_viewer_layers.py::test_structural_facade_preserves_parsing_stats_defaults_and_rendering` |
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：对已移入回收站（trashed）或已归档（archived）的会话继续发消息，turn 正常执行并写入 memory/turn/checkpoint，但 save_memory 会保留原 status（trashed/archived），该会话不出现在默认会话列表；清空回收站后这些新写入的对话与记录被级联删除。
+- **根因**：src/engine_agent/web/controllers/chat.py:29-83 未在构建 ChatTurnCommand 前检查会话 status；src/engine_agent/agents/session/repository.py:939-953 的 UPDATE 用 `status or row["status"]` 无条件保留既有状态；restore 路由（web/blueprints/sessions.py:705）只拒绝 trashed，archive 后可继续写。
+- **涉及位置**：src/engine_agent/web/controllers/chat.py:29-83; src/engine_agent/agents/session/repository.py:939-953
+- **影响**：多标签页或 API 客户端对已回收/已归档会话继续提问时，助手有正常回复，但对话在会话列表中不可见，且清空回收站后连同新内容被永久删除——静默数据丢失。
+- **证据**：
 
-## 2026-09-08：压气机规划与生产执行——入口缺口和测试替身漂移
+```text
+代码：web/controllers/chat.py 与 application/turns/handle_chat_turn.py 全程无 get_session_status/get_session_metadata 校验（全仓仅 sessions.py:702 restore 与 monitor_activation.py:100 校验）；repository.py:942-948 UPDATE `status = ?` 传入 `status or row["status"]`，status=None 时保留 trashed。
+实测（t16_trashed_write.py）:
+  trash: True status: trashed
+  status after write: trashed
+  turn persisted: True
+  checkpoint stage: terminal
+  default list (active) contains session: False
+  conversation_count now: 2
+  purge: True -> data gone: True True
+```
 
-- 真实快速模式输入“设计压气机1个方案，流量0.88、压比4.68、效率0.75”落入知识问答，零工具调用。纯快速规划补齐明确设计动词后，真实图只调用一次 blade_design_tool，方案与阶段结果写入 terminal checkpoint。
-- 四个优化历史失败来自 fake Memory 缺少注册接口；补齐真实注册能力后，原 PSO、七任务计划、写入失败继续和写入后登记失败停止的断言通过。自管版本替身不声明制品恢复扫描能力，避免虚构无限版本。
-- 旧参数扫描结果断言遗漏 component_id/workspace_update；测试改用真实模块和工作区断言，保留表格、回调顺序和队列跳过行为。
-- 统一用例恢复参数原未穿透跨部件/整机外层接口，已贯通；正式图测试证明阶段身份错误先失败，已完成阶段不重放。
+- **复现**：
 
-## 2026-09-08：应用执行——签名、滚动状态、checkpoint 与嵌套隔离
+C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/t16_trashed_write.py（先 trash_session，再模拟一轮 chat 的 save_memory+begin_turn+save_checkpoint，最后 purge）。
 
-- 原 ExecutePlan 只兼容三参 fake，真实执行器两参；新入口统一三参，resolver 结果进入真实 ToolRegistry handler，自定义阶段身份不被硬编码覆盖。
-- 原下一阶段 context.completed 不更新、工作区只算不返回；现每阶段更新，真实 HTTP/SQLite 验证第二个 before_tool 看到第一阶段结果，终态保存第二阶段工作区。
-- 新 adapter 使用绑定 state 的正式入口；before checkpoint 失败不启动工具，after checkpoint 失败不掩盖原工具异常。
-- 原 frozen 模型的嵌套 dict/list 可从外部污染；现递归隔离、显式 JSON thaw，并拒绝 runtime 对象。WAITING 恢复不执行下游，不同参数的 typed 旧 plan 不复用。
-- 核心/工具/组件、真实入口和路由等分组验证通过，结果见 DevLog Phase 19；生产迁移留 Phase 21 按路径接入。
 
-## 2026-09-08：长任务与进度——Fluent 无界等待、SSE 顺序和断线恢复
+## 2026-09-08：路由｜/api/chat 对 falsy 非字符串 planning_mode 静默降级为 deep
 
-- Fluent 静默及 stdout 结束但进程不退出，现可按主求解/probe 独立 deadline 或取消终止；进程启动/登记与停止协调，阶段间停止不会启动 probe，诊断保留。相关组合 262 passed，生命周期补测 9 passed。
-- Event 强制的双发布交错复现 backlog 与 live queue 顺序相反；统一临界区后有序，慢队列显式 resync，终态可恢复。
-- 浏览器短暂断线原本永久关闭 SSE；现退避续传并去重，超过 backlog 则只读恢复；HTTP 响应断线不自动重提 chat。真实 JavaScript 替身测试证明整个恢复过程只有一次 POST。
-- 相关 Web/SSE 合同复查 119 passed，最后动态字段归属校正后对应 2 项通过。未启动真实求解器或网络/LLM 调用。
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：planning_mode 传 0、false、[]、{}、"" 等 falsy 非字符串时，接口返回 200 且把会话 planning_mode 置为 "deep"，而不是按“非法 planning_mode”返回 400；只有非空非法字符串（如 "turbo"）才会 400。
+- **根因**：src/engine_agent/orchestration/adapters/langgraph/state.py:24 `normalized = str(value or DEFAULT_PLANNING_MODE)` 把任何 falsy 值折叠成默认 "deep"；src/engine_agent/web/controllers/chat.py:47 只排除 None，于是 falsy 非字符串绕过了类型校验。
+- **涉及位置**：src/engine_agent/orchestration/adapters/langgraph/state.py:24
+- **影响**：客户端类型写错不会被发现，任务被静默按 deep 模式执行，结果与预期策略不符且无任何告警。
+- **证据**：
 
-## 2026-09-08：工程结果——演示值覆盖 CFD 与参考图来源误标
+```text
+实测：
+planning_mode=0     -> 200 planning_mode='deep'
+planning_mode=False -> 200 planning_mode='deep'
+planning_mode=[]    -> 200 planning_mode='deep'
+planning_mode={}    -> 200 planning_mode='deep'
+planning_mode=''    -> 200 planning_mode='deep'
+planning_mode='turbo' -> 400 {"error":"planning_mode must be deep or fast"}
+```
 
-- 正式涡轮工具入口注入失败 CFD 结果，演示开启后原实现覆盖性能并重新计算 accepted；压气机同样覆盖主性能字段。修复后演示独立展示，真实失败保持失败，产物 JSON 与会话结果一致。
-- WP100 参考图原本隐藏地图名称、报告为特性计算结果。现在公开 reference_map、地图名称/既有 SHA、速度定义、solver_executed=False、eligible_for_acceptance=False，并标注图标题、消息及报告。
-- 参考数据整理仍可用于明确标注来源的 0D 匹配，不代表当前几何通过 CFD 验收；历史来源缺失为 unknown。
-- 相关组合初测 207 passed / 1 项误导性旧断言失败；修正后来源、发布 JSON、恢复和整机入口补测 13 passed。全部使用临时数据/fake pipeline，无真实 CFD 或模型调用。
+- **复现**：
 
-## 2026-09-08：Web 与会话——拒绝恢复仍替换内存及导入期恢复
+python -c "import sys; sys.path.insert(0,r'C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit'); from harness import build_app; app,_,_,_=build_app(); c=app.test_client(); r=c.post('/api/chat', json={'message':'hi','session_id':'pm','planning_mode':0}); print(r.status_code, r.get_json()['planning_mode'])"
 
-- 用户场景：聊天正在执行时恢复同一会话。原代码返回 busy 前已把 SessionRegistry 替换为旧快照；Event 控制的真实 HTTP 并发测试已复现。
-- 修复：恢复全流程先取得同一执行锁；默认容器/模块导入不恢复，显式启动必须持有运行目录的进程级 owner。
-- 输入场景：language 为数组/对象，保存/删除会话接收非对象 JSON；原实现产生 500 或错误地写入默认会话，现统一 400。
-- Viewer 场景：启动器抛出包含内部路径/URL/占位密钥的异常；公开结果使用 viewer_launch_failed 和固定可重试消息，不传播原异常。
-- 验证：相关合同共 172 passed（20.25s），包含 Windows 跨进程 owner 互斥及子进程退出释放。所有持久化数据位于临时目录。
+
+## 2026-09-08：路由｜静态路由 /api/sessions/trashed 遮蔽 DELETE /api/sessions/<session_id>，名为 trashed 的会话无法删除
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：创建 session_id 恰为 "trashed" 的会话后，DELETE /api/sessions/trashed 命中的是“清空回收站”接口（要求 confirm=purge_all_trashed_sessions），返回 400 confirmation_required，会话仍留在列表中且无法通过公开接口删除。
+- **根因**：src/engine_agent/web/blueprints/sessions.py:602 注册了静态 DELETE 规则 /api/sessions/trashed，与 sessions.py:862 的 /api/sessions/<session_id> DELETE 规则在方法与路径前缀上冲突，Flask 优先匹配静态规则，导致该 session_id 永远命中清空回收站而非删除会话。
+- **涉及位置**：src/engine_agent/web/blueprints/sessions.py:602,862
+- **影响**：客户端可自行指定 session_id（如 /api/sessions/save、/api/chat 的 session_id 字段），一旦取到 "trashed" 该会话即无法删除，长期占用磁盘且无法从 UI/API 清理。
+- **证据**：
+
+```text
+实测：
+POST /api/sessions/save {"session_id":"trashed"} -> 200
+GET  /api/sessions -> sessions=["trashed"]
+DELETE /api/sessions/trashed {"confirm":"trashed"} -> 400 {"confirm":"purge_all_trashed_sessions","message":"请输入确认短语后再永久清空回收站","status":"confirmation_required"}
+GET  /api/sessions -> sessions=["trashed", ...]（仍存在）
+```
+
+- **复现**：
+
+python -c "import sys; sys.path.insert(0,r'C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit'); from harness import build_app; app,_,_,_=build_app(); c=app.test_client(); c.post('/api/sessions/save', json={'session_id':'trashed'}); r=c.delete('/api/sessions/trashed', json={'confirm':'trashed'}); print(r.status_code, r.get_data(as_text=True))"
+
+
+## 2026-09-08：Web｜/api/progress 的 after 参数非法时返回原始 Python 异常文本
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：SSE 进度接口的 after 传入非整数值时返回 400，但 error 字段是 "invalid literal for int() with base 10: 'abc'" 这类原始 Python 异常，与其它接口的中文/脱敏错误文案不一致。
+- **根因**：src/engine_agent/web/blueprints/progress.py:25 `after = int(raw_after)` 抛出的 ValueError 与第 27 行主动 raise 的 ValueError 被同一个 except 捕获后统一 `sanitize_public_text(str(exc))` 返回，未对 int 解析失败给出契约化文案。
+- **涉及位置**：src/engine_agent/web/blueprints/progress.py:24-28
+- **影响**：客户端拿到不可本地化、暴露实现细节的错误文案；断线恢复时若 after 被写坏，无法从提示判断是参数格式问题。
+- **证据**：
+
+```text
+实测：
+GET /api/progress/golden?after=abc   -> 400 {"error":"invalid literal for int() with base 10: 'abc'"}
+GET /api/progress/golden?after=1.5   -> 400 {"error":"invalid literal for int() with base 10: '1.5'"}
+GET /api/progress/golden?after=      -> 400 {"error":"invalid literal for int() with base 10: ''"}
+对照 after=-1 -> 400 {"error":"after 必须是非负事件序号"}（同一分支，文案正常）。
+```
+
+- **复现**：
+
+python -c "import sys; sys.path.insert(0,r'C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit'); from harness import build_app; app,_,_,_=build_app(); r=app.test_client().get('/api/progress/golden?after=abc'); print(r.status_code, r.get_data(as_text=True))"
+
+
+## 2026-09-08：Web｜无全局请求体大小上限，任意大 JSON 与超长 label 被接受并持久化
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：服务端未设置 MAX_CONTENT_LENGTH，任意大的 JSON 请求体会被完整解析；/api/visualization/add 的 label 无长度校验，实测 500KB label 被写入会话存储（会话文件膨胀到 501,648 字节），5MB 无关字段请求体也被 /api/sessions/save 接受返回 200。
+- **根因**：src/engine_agent/web/factory.py 的 create_app 未设置 application.config['MAX_CONTENT_LENGTH']（Flask 默认无限制）；src/engine_agent/web/blueprints/artifacts.py:267 `label=data.get("label")` 未做长度/类型校验，随后 session_registry.save 将其持久化。相对地，chat 控制器对 message 有 max_user_message_chars 限制，其余接口没有。
+- **涉及位置**：src/engine_agent/web/factory.py（create_app）；src/engine_agent/web/blueprints/artifacts.py:267
+- **影响**：单个请求即可占用大量内存并放大会话文件，拖慢/阻塞会话恢复与列表加载；异常或恶意客户端可低成本撑爆运行时目录。
+- **证据**：
+
+```text
+实测：
+POST /api/sessions/save  {"session_id":"big","junk":"x"*5MB} -> 200
+POST /api/visualization/add  {..., "label":"L"*5MB} -> 200
+持久化校验：label 500000 字符请求后 container.session_repository.load('lab2') 序列化长度 = 501648 字节，且 label 内容存在（'L'*100 in 序列化结果 = True）
+```
+
+- **复现**：
+
+python -c "import sys; sys.path.insert(0,r'C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit'); from harness import build_app; app,container,_,_=build_app(); c=app.test_client(); print(c.post('/api/sessions/save', json={'session_id':'big','junk':'x'*(5*1024*1024)}).status_code)"
+
+
+## 2026-09-08：会话｜DELETE /api/sessions/trashed 收到非对象 JSON 时返回 500 并泄露内部异常文本
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：用 JSON 数组/字符串/数字作为请求体调用“清空回收站”接口时，服务端返回 HTTP 500 而不是 400，响应体里直接带出 Python 内部异常文本（如 "'list' object has no attribute 'get'"）。
+- **根因**：src/engine_agent/web/blueprints/sessions.py:608 用 `data = request.get_json(silent=True) or {}` 兜底，但缺少 `isinstance(data, dict)` 校验；当 body 是 truthy 的非对象 JSON 时 data 保持 list/str/int，第 609 行 `data.get("confirm")` 抛 AttributeError，被第 668 行的 `except Exception` 兜底成 500。对比同文件 remove_session 的 sessions.py:865-869 有正确校验。
+- **涉及位置**：src/engine_agent/web/blueprints/sessions.py:608
+- **影响**：调用方把“请求体类型错误”误判为服务端故障；错误信息暴露内部实现细节且无法本地化；重试/告警逻辑会被 500 误导。
+- **证据**：
+
+```text
+实测（Flask test client，隔离临时 runtime，脚本 C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/final_evidence.py）：
+DELETE /api/sessions/trashed  body=[1,2]  -> 500 application/json  {"message":"'list' object has no attribute 'get'","status":"error"}
+DELETE /api/sessions/trashed  body="x"    -> 500 {"message":"'str' object has no attribute 'get'","status":"error"}
+DELETE /api/sessions/trashed  body=123    -> 500 {"message":"'int' object has no attribute 'get'","status":"error"}
+对比同一蓝图的 DELETE /api/sessions/<session_id> 收到数组体时正确返回 400 {"message":"请求体必须是 JSON 对象","status":"error"}。
+```
+
+- **复现**：
+
+```text
+python -c "import sys; sys.path.insert(0,r'C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit'); from harness import build_app; app,_,_,_=build_app(); r=app.test_client().delete('/api/sessions/trashed', json=[1,2]); print(r.status_code, r.get_data(as_text=True))"
+实际输出：500 {"message":"'list' object has no attribute 'get'","status":"error"}
+```
+
+
+## 2026-09-08：会话｜sessions.created_at 在表内混用本地 naive 与 UTC，跨字段排序/会话年龄会算错
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：同一张 sessions 表里 created_at 有两种语义：Web 正常流程（先 save_memory）写入的是本地时间（无时区），而由 begin_turn/save_run/save_artifact 首次建库（_ensure_session）写入的是 UTC（+00:00）。其它表（turns/runs/artifacts/checkpoints）全部是 UTC。按 created_at 排序会与真实创建顺序相反；把 created_at 当 UTC 算会话年龄会差 8 小时（东八区）。列表接口返回的 session_start_time（本地 naive）与 save_time（UTC）对同一时刻也相差 8 小时。
+- **根因**：src/engine_agent/agents/session/repository.py:913 `created_at = str(document.get("session_start_time") or now)`，其中 session_start_time 来自 src/engine_agent/agents/session/model.py:105 `self.session_start_time = datetime.now()`（本地 naive），经 model.py:1339 `.isoformat()` 无时区输出；而 repository.py:184 `_utc_now()`、:867 `_ensure_session` 的 `now = _utc_now()` 使用 UTC。两条建会话路径（save_memory vs _ensure_session）写入同一列的不同语义。
+- **涉及位置**：src/engine_agent/agents/session/repository.py:184,867,913; src/engine_agent/agents/session/model.py:105,1339
+- **影响**：任何按 created_at 排序/比较会话、或按 session_start_time 与 save_time 计算会话年龄/活跃时长的客户端（含后续 UI 与运维脚本）会得到错序或偏差 8 小时的结果；同一表内数据不可比较。
+- **证据**：
+
+```text
+实测（临时 runtime，t2_time.py / t10_mixed.py / t11_order.py）：
+同一时刻创建两个会话，输出:
+  {'session_id': 's_cli', 'created_at': '2026-09-08T15:30:51.182583+00:00'}
+  {'session_id': 's_web', 'created_at': '2026-09-08T23:30:51.171578'}
+ORDER BY created_at 与真实顺序相反（s_old 先建、s_new 后建 50ms）:
+  ORDER BY created_at ASC -> s_new 2026-09-08T15:31:00.805166+00:00 ; s_old 2026-09-08T23:31:00.744507
+  ORDER BY updated_at ASC -> s_old 2026-09-08T15:31:00.746151+00:00 ; s_new 2026-09-08T15:31:00.805166+00:00
+同一条 API 记录内跨字段（repo.list()）:
+  s_cli session_start_time= 2026-09-08T23:30:51.182583  save_time= 2026-09-08T15:30:51.182583+00:00
+生产库旁证（只读拷贝 var/runtime/state/engine_agent.sqlite3）:
+  sessions.created_at : 2026-09-08T23:06:43.542697
+  turns.created_at    : 2026-09-08T15:07:25.244008+00:00
+  checkpoints.updated : 2026-09-08T15:11:30.444487+00:00
+  sessions.updated_at : 2026-09-08T15:11:30.440488+00:00
+（sessions.created_at 与同库其它时间字段相差整整 8 小时）
+```
+
+- **复现**：
+
+C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/t10_mixed.py（混合两条建会话路径）与 t11_order.py（ORDER BY created_at 反转）；生产库旁证用 sqlite3 只读查询 sessions/turns/checkpoints。
+
+
+## 2026-09-08：会话｜task_count/design_count 只统计 compressor 流程，总体设计与涡轮/燃烧室恒为 0
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：所有 task_executions/design_tasks 写入入口（record_design_task、record_evaluation_task、record_optimization_task、record_visualization_task、record_simulation_task、record_characteristic_task、register_design_task）只被 orchestration/adapters/langgraph/compressor/* 调用。总体设计（performance_design）以及 turbine/combustion 流程不写这些记录，导致 sessions.task_count/design_count 恒为 0，会话列表不显示“设计: N”，恢复接口返回的 task_count/design_count 也为 0。
+- **根因**：src/engine_agent/agents/session/repository.py:892-899 save_memory 仅按 memory.conversation_history/task_executions/design_tasks 计算计数，而 record_* 系列（src/engine_agent/agents/session/model.py:252-426、versioning.py:804,894）只在 compressor 节点被调用（见上调用点），总体/涡轮/燃烧室流程无对应写入。
+- **涉及位置**：src/engine_agent/agents/session/repository.py:892-899; src/engine_agent/agents/session/model.py:252-426; src/engine_agent/agents/session/versioning.py:804,894
+- **影响**：用户跑完整总体设计或涡轮/燃烧室任务后，会话历史仍显示无设计记录（design_count=0），无法从会话列表判断已完成的工程量，统计与真实执行不一致。
+- **证据**：
+
+```text
+生产库旁证：turns.intent='design' 的轮次成功执行 runs.kind='performance_design' status='succeeded'，但
+  db task_count: 0 design_count: 0 conversation_count: 32
+  memory task_executions len: 0
+  memory design_tasks: []
+代码调用点（grep）:
+  record_design_task -> compressor/design.py:1223, compressor/design_state.py:91
+  record_evaluation_task -> compressor/evaluation.py:64
+  record_optimization_task -> compressor/optimization.py:2094
+  record_visualization_task -> compressor/visualization.py:441,654
+  record_simulation_task -> compressor/simulation.py:3347
+  record_characteristic_task -> compressor/simulation.py:3326
+  register_design_task -> compressor/optimization.py:1212
+实测（t7_counters.py）:
+  A compressor record_design_task -> task_count=1 design_count=1
+  B overall design (no record_*) -> task_count=0 design_count=0 conv=2
+  C eval+opt+viz -> task_count=3 design_count=0
+```
+
+- **复现**：
+
+C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/t7_counters.py；并只读查询生产库 sessions(task_count,design_count) 与 memory_json 的 task_executions/design_tasks。
+
+
+## 2026-09-08：会话｜conversation_count 把不直接展示的 agent_update 系统事件计入，列表消息数远超真实对话
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：会话列表显示的“条消息”数 = len(conversation_history)，其中包含大量 role=system、event_type=agent_update 的内部进度事件；真实用户/助手对话数远小于该值，与恢复出的聊天内容不一致。
+- **根因**：src/engine_agent/agents/session/repository.py:892-899 counts 用 `len(history)` 统计整个 conversation_history（含 add_agent_update 写入的 system 事件，model.py:226-247）；UI 把该值当作用户可见消息数展示。
+- **涉及位置**：src/engine_agent/agents/session/repository.py:892-899; src/engine_agent/agents/session/model.py:226-247; src/engine_agent/web/static/js/app/sessions.js:544
+- **影响**：会话历史列表的消息数与用户实际看到的对话轮次严重不符（5 轮对话显示 32 条消息），误导用户判断会话规模/活跃度。
+- **证据**：
+
+```text
+生产库旁证:
+  total: 32
+  roles: Counter({'system': 22, 'user': 5, 'assistant': 5})
+  event_types: Counter({'agent_update': 22})
+前端显示 src/engine_agent/web/static/js/app/sessions.js:544 `${Number(s.conversation_count) || 0} 条消息`；而 restoreConversationMessages（sessions.js:149-169）只恢复 5 条 user + 5 条 assistant，外加每轮合并为 1 条的 agent_update。
+```
+
+- **复现**：
+
+C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/t22_roles.py（统计生产会话 conversation_history 的 role/event_type）。
+
+
+## 2026-09-08：产物｜目录 artifact 与其子文件、逻辑目录重叠注册，storage inspect 的 retention_bytes 虚高约 2.77 倍
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：对真实用户 run r_fe30ad2c18961e03 执行 engine-agent storage inspect，报告 successful_result 占用 9331662 字节；而该 run 的 result/overall_design 实际磁盘占用只有 3372383 字节（同一批字节被计入 2~3 个 artifact 行）。
+- **根因**：publish_from_work 用 destination.rglob('*') 扫描 key 后缀文件并逐个 describe_artifact，去重集合 recorded_files 只包含 explicit_files，不排除已包含在结果目录 artifact 或 logical_directories 内的文件；而目录 artifact 的 size_bytes 本身是其子文件递归和。结果同一字节在顶层目录行、logical 目录行、单文件行中重复出现。inspect 的 retention_bytes 把 artifacts 表所有行的 size_bytes 直接相加，于是把重叠计入重复累加。
+- **涉及位置**：src/engine_agent/platform/run_manager.py:983-1050（先 describe 结果目录、logical_directories，再 rglob 逐个登记 key 文件）；src/engine_agent/platform/maintenance.py:124-149（inspect 直接对每行 size_bytes 求和）
+- **影响**：运维用 storage inspect 判断磁盘占用/保留策略时会得到约 2.8 倍的虚高值，误导清理与容量决策；artifacts 表与 completion 清单存在大量冗余行。
+- **证据**：
+
+```text
+对 var/runtime 只读副本执行 storage inspect：
+  retention_bytes {"successful_result": 9331662}
+  declared {"successful_result": 9331662}
+磁盘实测：
+  $ find var/runtime/runs/r_fe30ad2c18961e03/result -type f -printf '%s\n' | awk '{s+=$1} END{print s}'
+  3372383
+DB 聚合（只读副本）：
+  select sum(size_bytes) from artifacts where run_id='r_fe30ad2c18961e03' -> 9331662
+  kind=performance_design（目录）1 行 size=3372383
+  kind=overall_design_details（目录）1 行 size=2586896
+  kind=performance_design_file 200 行 size 合计=2586896
+  5 个 explicit 文件合计=785487
+即 2586896（design_details 目录）+ 2586896（200 个候选 json 各自单列）+ 3372383（顶层目录）+ 785487（5 个显式文件）= 9331662。
+```
+
+- **复现**：
+
+```text
+1) 复制 DB 到临时目录：cp var/runtime/state/engine_agent.sqlite3 /c/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/db_copy.sqlite3；
+2) python -c "import sqlite3;c=sqlite3.connect('.../db_copy.sqlite3');print(c.execute(\"select sum(size_bytes) from artifacts where run_id='r_fe30ad2c18961e03'\").fetchone())" -> (9331662,)
+3) 统计磁盘：find var/runtime/runs/r_fe30ad2c18961e03/result -type f -printf '%s\n' | awk '{s+=$1} END{print s}' -> 3372383
+4) 对 runtime 副本运行：ENGINE_AGENT_DATA_DIR=<副本> PYTHONPATH=src python -c "from engine_agent.cli import storage_main; storage_main(['inspect'])" 观察 retention_bytes。
+同样问题在 recover-visualizations 的恢复 run 上复现：reconcile_test.py 中恢复 run 有 4 条 artifact（父目录 3 + 逻辑目录 cfd 3 + a_flow.csv 1 + plot.plt 1，sum=8），实际磁盘仅 3 字节。
+```
+
+
+## 2026-09-08：产物｜结果已原子移动到 result/ 但写 .completion.json 前失败，run 卡死且结果成为无法恢复的孤儿
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：发布流程在 os.replace 把结果目录从 work/ 移到 result/ 之后、写 .completion.json 之前抛出异常或断电时：run 停留在 running（生产链路里随后被置为 failed），result/ 中已有完整结果目录，但 artifacts 表 0 行、无 .completion.json，.publishing.lock 残留；reconcile 无法恢复该 run，7 天后 prune 按失败 run 把整个 run 目录（含这份结果）整体删除。
+- **根因**：publish_from_work 的顺序是「先原子移动结果目录 → 再计算/登记 artifacts → 再写 completion marker → 再提交 DB」。在移动完成、marker 落盘之前没有补偿或回滚；finally 分支只在 moved 且未 committed 时保留 .publishing.lock（本意应是留给恢复使用），但 reconcile 的 _recover_published_run 以 .completion.json 为唯一入口，marker 不存在就直接返回 None，也没有任何代码消费该锁或依据 result/ 内容重建清单。
+- **涉及位置**：src/engine_agent/platform/run_manager.py:974-1078（先 _replace_publication_source 再 _write_completion_marker）；src/engine_agent/platform/run_manager.py:1112-1116（moved && !committed 时保留锁）；src/engine_agent/platform/maintenance.py:1087-1089（无 marker 直接 return None）、1341-1344（只有成功恢复才 clear_publication_lock）
+- **影响**：已经完整计算并落盘的结果会在 7 天后被静默删除，用户只看到失败/中断的 run 且无法取回结果；锁文件长期残留；inspect 也报不出异常（run 目录已注册，无 artifact 行可报 missing）。
+- **证据**：
+
+```text
+复现脚本输出（C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/publish_exception_test.py）：
+  publish raised: OSError simulated transient failure while hashing the result bundle
+  run status: running
+  work source still exists: False
+  result content: ['overall_design']
+  completion marker exists: False
+  publication lock exists: True
+  artifact rows: 0
+  retry: RunStateError only unsuccessful terminal runs may be retried: 'running'
+  reconcile: {"operation":"reconcile","marked_missing":[],"registered_artifacts":[],"recovered_runs":[],"changed":0}
+  status after reconcile: interrupted
+  lock after reconcile: True
+另外对崩溃场景 crash_window_test.py 同样得到：reconcile 后 run 仍 interrupted、0 artifact、lock 仍在；把 run 置为 8 天前后 prune dry-run 出现 {'category':'terminal_run','path':'runs/r_7b2cf73439d4d537',...}，apply 后 bundle 被删除（bundle exists after prune: False）。
+```
+
+- **复现**：
+
+在隔离 runtime 中：1) rm.start(...) 建 run；2) 在 work/bundle 写一个文件；3) 用 monkeypatch 让 RunManager.describe_artifact 在第一次调用时抛 OSError（或直接手动把 bundle 放进 result/ 并调用 rm._acquire_publication_lock(run_id) 模拟断电）；4) 调 rm.publish_from_work(...)；5) 观察 run 状态 / .completion.json / .publishing.lock / artifacts 行数；6) repo.mark_running_interrupted() 后 maint.reconcile() 再观察；7) 把 finished_at 与 mtime 回拨 8 天后 maint.prune(apply=True)。脚本见 C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/publish_exception_test.py 与 crash_window_test.py。
+
+
+## 2026-09-08：产物｜reconcile 忽略 .completion.json 的 include_key_files=false，会补登记发布时刻意未登记的文件
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：completion marker 明确写 include_key_files=false、include_all_files=false 时，reconcile 仍会把结果目录内 key 后缀文件补登记为独立 artifact，与发布时的清单不一致。
+- **根因**：reconcile 的 _recover_published_run 校验并接受 include_key_files 字段（marker 必填且必须是 bool），但在重放 key 文件时完全没有读取它，只读 include_all_files；发布路径则用 (include_key_files or include_all_files) 作为开关。
+- **涉及位置**：src/engine_agent/platform/maintenance.py:1270-1284（恢复循环只判断 marker['include_all_files'] or suffix in _KEY_RESULT_SUFFIXES）；对照 src/engine_agent/platform/run_manager.py:1029-1035（发布时同时受 include_key_files 与 include_all_files 控制）
+- **影响**：恢复后的 manifest 与发布时 manifest 不一致，flag 语义失效。当前生产调用方对目录型结果均传 include_key_files=true（component_runtime.publish_component_run、maintenance 的 recover-visualizations），因此目前属于契约级不一致而非已触发的线上故障。
+- **证据**：
+
+```text
+marker_flag_test.py 输出：
+  marker include_key_files = False
+  reconcile registered_artifacts: ['a_0abd73693d8b43b8', 'a_27a81a9201a64ce2']
+  artifact kinds after reconcile: [('performance_design','bundle'), ('performance_design_file','a.csv')]
+  EXPECTED if flag honored: only the directory artifact (bundle)
+```
+
+- **复现**：
+
+合成一个 marker：结果目录含 a.csv（key 后缀）与 notes.txt，marker.include_key_files=false、include_all_files=false、logical_directories/explicit_files 为空；写 marker 后调用 StorageMaintenance.reconcile()，再查 list_artifacts(run_id) 会多出 kind=performance_design_file 的 a.csv 行。脚本见 C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/marker_flag_test.py。
+
+
+## 2026-09-08：前端｜英文推荐语跨层不一致：总体/燃烧室英文提示被判 chat，压气机英文评估多出 design
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：core.js 的英文推荐语与中文行为不一致：总体 visualize 英文 → chat；燃烧室 design/evaluate 英文 → chat；压气机 evaluate 英文 → ['evaluate','design'] 多出一次设计。
+- **根因**：performance.py:66-70 英文只认 visual/3d，不认 show/layout；combustion.py:64-72 explicit_design 仅中文模式；compressor_rules.py:1544 TASK_KEYWORDS[design] 含裸“design”、1078 补丁正则含 \b(?:design|generate|create)\b，把英文名词 design 当动作。
+- **涉及位置**：src/engine_agent/orchestration/planning/performance.py, combustion.py, compressor_rules.py
+- **影响**：英文界面下同一按钮行为与中文不一致，用户得不到预期任务或得到多余任务。
+- **证据**：
+
+```text
+PYTHONPATH=src python -c "from engine_agent.orchestration.planning.performance import detect_overall_action as d; from engine_agent.orchestration.planning.combustion import combustion_task_plan as c; from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; from engine_agent.orchestration.parsing.field_images import combustion_field_image_request as f; print(d('Show the overall aircraft-engine layout in the workspace', {})); print(c(\"Use the current overall scheme's combustor targets and interfaces to generate three combustor schemes and show all complete geometries\", {}, combustion_field_image_request=f)); print(p('Evaluate the current centrifugal-compressor design')['tasks'])"
+实际输出：
+chat
+['chat']
+['evaluate', 'design']
+```
+
+- **复现**：
+
+见上；期望分别 visualize / ['design','visualize'] / ['evaluate']。
+
+
+## 2026-09-08：前端｜英文界面装配控件标题与仿真暂停按钮被 JS 硬编码中文覆盖
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：英文模式下 assemblyControlsTitle 显示"离心压气机部件"；仿真开始后暂停按钮被 JS 覆盖为"提前结束"/"正在提前结束方案N..."，模板上的 data-i18n 失效；整机四联面板的"压气机/燃烧室/涡轮/三部件整机装配/放大/整机视角/收起/完整整机/半剖视图/轴向侧视"完全没有 i18n。
+- **根因**：这些文案在 JS 里直接硬编码中文，或在模板中缺少 data-i18n；languageChanged 只更新 data-i18n 元素，无法恢复被 innerHTML 覆盖的按钮。
+- **涉及位置**：src/engine_agent/web/static/js/app/core.js:1196-1197；src/engine_agent/web/static/js/app/visualization.js:1392-1411,1588,2140；src/engine_agent/web/templates/index_multi_agent.html:279-309
+- **影响**：英文界面出现成片中文控件（装配面板、仿真控制），与其余已翻译 UI 不一致。
+- **证据**：
+
+```text
+node dom_probe.js：
+--- updateComponentWorkspace (English mode) ---
+workspaceTitle = "Overall Engine Workspace"
+assemblyControlsTitle = "离心压气机部件"
+
+代码证据：
+core.js:1197  assemblyTitle.textContent = activeComponentId === 'turbine' ? '涡轮部件' : '离心压气机部件';
+visualization.js:1588 pauseBtn.innerHTML = '<span>⏹️</span><span>提前结束</span>';
+visualization.js:1404 pauseBtn.innerHTML = `<span>⏹️</span><span>提前结束 (${stoppableEntries.length}个任务)</span>`;
+index_multi_agent.html:279-309 面板标签与按钮无 data-i18n。
+```
+
+- **复现**：
+
+切到 English 后触发一次 3D 装配视图（看 assemblyControlsTitle）或启动一次 CFD 仿真（看暂停按钮）。或运行 node dom_probe.js。
+
+
+## 2026-09-08：前端｜hintTexts 的 evaluate/visualize 条目与后端能力不一致，且唯一入口 setHintText 无任何调用
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：hintTexts 中 performance.evaluate（"按照当前目标生成并评估总体设计点"）实际规划为 design；performance.visualize 英文版规划为 chat；combustion.evaluate 中文版规划为 simulate，均与条目名不符。但这些键只能经 setHintText() 触达，而 setHintText 在当前源码中没有调用点，属于不可达死代码。
+- **根因**：提示语表与后端规则长期未同步，且 UI 已改为只保留 design 入口（setEngineDesignHint 只用 .design），evaluate/visualize 条目成为孤儿。
+- **涉及位置**：src/engine_agent/web/static/js/app/core.js:393-501
+- **影响**：当前不直接影响用户，但一旦复用这些提示语会触发错误动作（如把设计变成评估）；建议同步后端规则或删除死条目。
+- **证据**：
+
+```text
+PYTHONPATH=src ...python.exe hints_probe.py 输出（hints_out.txt）：
+[BAD] comp=performance kind=evaluate lang=zh -> routed=performance plan=['design']
+[BAD] comp=performance kind=visualize lang=en -> routed=performance plan=['chat']
+[BAD] comp=combustion kind=evaluate lang=zh -> routed=combustion plan=['simulate']
+
+调用点检查：
+grep -rn "setHintText" src/  ->  仅 src/engine_agent/web/static/js/app/core.js:485 定义，无任何调用。
+```
+
+- **复现**：
+
+运行 PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/hints_probe.py
+
+
+## 2026-09-08：总体｜总师跨部件多部件计划静默丢弃燃烧室（或把燃烧室设计降级为 report）
+
+- **严重度**：P1　**复核**：CONFIRMED
+- **现象**：总体工作区输入“设计压气机和燃烧室 / 依次设计压气机、燃烧室和涡轮”被判为 multi_component，但生成的 stage_plan 里燃烧室完全缺失；“设计压气机、燃烧室、涡轮并评估”中燃烧室设计被降级为 report（只读）。
+- **根因**：src/engine_agent/orchestration/planning/cross_component.py:60-64 的 raw_clauses 只在“然后/接着/最后/；/;”处切分，不切“、/和/，”，导致整句被同时喂给三个部件规划器；对同一整句 combustion_task_plan（combustion.py:64-72）无法匹配“设计压气机…燃烧室”，退化为 ['chat']，而 cross_component.py:16-28 的 _ALLOWED_ACTIONS 不含 chat，于是在 96-104 被静默过滤。
+- **涉及位置**：src/engine_agent/orchestration/planning/cross_component.py, src/engine_agent/orchestration/planning/combustion.py
+- **影响**：用户明确点名的燃烧室设计被跳过，且无任何提示；多部件流程产出不完整。
+- **证据**：
+
+```text
+PYTHONPATH=src python -c "from engine_agent.orchestration.planning.intent_router import detect_overall_action as d; from engine_agent.orchestration.planning.cross_component import cross_component_stage_plan as c; from engine_agent.orchestration.planning.compressor import compressor_cross_component_plan as cp; from engine_agent.orchestration.planning.combustion import combustion_task_plan as cb; from engine_agent.orchestration.planning.turbine import turbine_task_plan as tb; from engine_agent.orchestration.parsing.field_images import combustion_field_image_request as fi; f=lambda t:[(s['component_id'],s['action']) for s in c(t, compressor_plan=lambda x: cp(x, parse_task_sequence=lambda a,b,cc: __import__('engine_agent.orchestration.planning.compressor_rules',fromlist=['parse_fast_task_sequence']).parse_fast_task_sequence(a), task_base_type=lambda a:a.split('_')[0]), combustion_plan=lambda a,cs=None: cb(a, cs or {}, combustion_field_image_request=fi), turbine_plan=tb)]; [print(repr(t), d(t,{}), f(t)) for t in ['设计压气机和燃烧室','依次设计压气机、燃烧室和涡轮','设计压气机、燃烧室、涡轮并评估']]"
+实际输出：
+'设计压气机和燃烧室' multi_component [('compressor', 'design')]
+'依次设计压气机、燃烧室和涡轮' multi_component [('compressor', 'design'), ('turbine', 'design')]
+'设计压气机、燃烧室、涡轮并评估' multi_component [('compressor', 'design'), ('compressor', 'evaluate'), ('combustion', 'report'), ('turbine', 'design'), ('turbine', 'evaluate')]
+```
+
+- **复现**：
+
+见上；期望每个被点名部件都出现 design，且燃烧室动作与请求一致。
+
+
+## 2026-09-08：总体｜英文界面"Overall Design"推荐语被路由到压气机智能体
+
+- **严重度**：P1　**复核**：CONFIRMED
+- **现象**：英文界面点击总体设计入口后，消息"Generate five overall schemes at 10000 m, Mach 0.8, fuel RP3, target thrust 413.109808 N and compressor inlet actual flow 0.88 kg/s"被 resolve_component_intent 判为 compressor，工作区切到压气机并执行压气机设计，而不是总体设计。
+- **根因**：src/engine_agent/orchestration/planning/intent_router.py:88-116 中，命中单一显式部件后会在 matched["performance"] 之前直接返回该部件；英文提示含 "compressor inlet actual flow" 使 explicit_components={compressor}。中文提示因含"设计总体方案"先命中 explicit_overall_operation 返回 performance，而英文缺少等价的 overall 操作正则（intent.py:22-28 只匹配 overall engine/whole-engine/target thrust，"overall schemes" 不匹配）。
+- **涉及位置**：src/engine_agent/web/static/js/app/core.js:397；src/engine_agent/orchestration/planning/intent_router.py:88-116；src/engine_agent/orchestration/domain/intent.py:22-28
+- **影响**：英文用户无法从欢迎页进入总体设计，被带到压气机工作区，整机设计流程起点走错。
+- **证据**：
+
+```text
+PYTHONPATH=src ...python.exe focus_probe.py：
+performance/design/en
+  resolve_component_intent -> compressor
+  fast plan -> ['design']
+  needs_deep_reasoning(fast_plan=['design']) -> False
+对照中文提示（同一脚本）：performance/design/zh 的 resolve_component_intent -> performance。
+```
+
+- **复现**：
+
+把语言切到 English，点击欢迎卡片 "Overall Design"（onclick=setEngineDesignHint('performance')），或运行 focus_probe.py 查看 performance/design/en 一行。
+
+
+## 2026-09-08：总体｜涡轮质量流量目标误用压气机进口流量，偏 +1.45%，超过 0.5% CFD 验收容差
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：derive_component_targets 把 turbine.mass_flow_kg_s 直接设为压气机进口实际流量（raw_flow），忽略了压气机放气（约 3.2%）与燃油加入（约 1.5%）。同一桥接输出里已经算出了正确的涡轮进口站流量（component_interfaces.turbine.inlet.mass_flow_kg_s = 燃烧室出口流量），却未被使用。
+- **根因**：src/engine_agent/engineering/performance/domain/target.py:270-275 用 raw_flow（第 216-220 行，来源为压气机进口实际流量）作为 turbine.mass_flow_kg_s；同一函数第 331-338 行已经拿到 component_interfaces['turbine']['inlet'] 的站流量却未使用。
+- **涉及位置**：src/engine_agent/engineering/performance/domain/target.py
+- **影响**：涡轮 CFD 设计点即使物理上与 0D 循环完全一致，也会因目标流量偏高 1.45% 而超出 0.5% 验收带被判 rejected，导致涡轮验收结论错误。
+- **证据**：
+
+```text
+同一候选（run1 candidate_0001）实测：
+derive_component_targets -> turbine = {'mass_flow_kg_s': 0.8646568630430678, 'expansion_ratio': 2.0852112374398195, 'isentropic_efficiency': 0.8806}
+0D 结果 port_and_bleed.port_ex_burner.mfr = 0.852317（= 涡轮进口，= port_ex_turbine.mfr）
+相对偏差 = (0.864657-0.852317)/0.852317 = 1.448%
+涡轮 CFD 验收容差：turbine/cfd/target.py:12 DEFAULT_MASS_FLOW_RELATIVE_TOLERANCE=0.005；turbine/config.py:77 target_mass_flow_tolerance=0.005。full_pipeline.py:628-638 用 target['mass_flow'] 对该容差做判定。
+```
+
+- **复现**：
+
+cd E:/Work/Postdoc/Test/03_LLM/ENGINE_AGENT && PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "import json,csv; from engine_agent.engineering.performance.domain.target import derive_component_targets; from engine_agent.engineering.performance.application.overall_design import _component_interfaces; from engine_agent.engineering.performance.model_adapter import CONDITION_NAMES,DESIGN_NAMES,PERFORMANCE_NAMES; r='C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/run1'; row=list(csv.DictReader(open(r+'/design_summary.csv',encoding='utf-8-sig')))[0]; det=json.load(open(r+'/design_details/candidate_0001.json',encoding='utf-8'))['result']; best={'candidate_id':1,'design_params':{n:float(row[n]) for n in DESIGN_NAMES},'performance':{n:float(row[n]) for n in PERFORMANCE_NAMES if row.get(n)},'target':{n:float(row[n]) for n in CONDITION_NAMES},'compressor_inlet_actual_mass_flow_kg_s':float(row['calculated_Compressor_mfr_in']),'component_interfaces':_component_interfaces(det)}; o=derive_component_targets(best); print(o['turbine']['mass_flow_kg_s'], o['component_interfaces']['turbine']['inlet']['mass_flow_kg_s'])"
+
+
+## 2026-09-08：总体｜calculate_design_points 对目标流量为 0 的候选未保护除法，单条候选异常中断整批设计点计算
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：压气机进口流量相对误差的除法在候选级 try/except 之外执行；当 generated_schemes.csv 中 Compressor_mfr_in=0 时抛 ZeroDivisionError，整个批次（而非仅该候选）失败。同一函数对推力误差用了 max(abs(target[3]),100) 防除零，流量这一路却没有等价保护。
+- **根因**：src/engine_agent/engineering/performance/calculate_design_points.py:110-115（候选级隔离范围之外的除法）
+- **涉及位置**：src/engine_agent/engineering/performance/calculate_design_points.py
+- **影响**：手工编辑或替换生成模型产出的候选表时，单条非法流量会令整批设计点计算直接抛异常，已成功的候选结果也无法产出；与该函数声明的候选级隔离语义不一致。
+- **证据**：
+
+```text
+构造 Compressor_mfr_in=0 的 generated_schemes.csv 后运行：
+RAISED: ZeroDivisionError float division by zero
+代码：calculate_design_points.py:110-115 位于第 89-101 行 try/except 之外；对比第 108-109 行推力误差用 max(abs(target[3]),100.0) 保护。
+```
+
+- **复现**：
+
+在临时目录复制 run1/generated_schemes.csv 并把 Compressor_mfr_in 列改为 0，然后执行：PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.engineering.performance.calculate_design_points import calculate_design_points; calculate_design_points(r'C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/run_zero')"
+
+
+## 2026-09-08：总体｜engine_cutaway.png 是从 Web 静态资源逐字节复制的固定示意图，并非按当前设计生成
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：每次总体设计都会把打包的演示插图 src/engine_agent/web/static/images/performance/engine_cutaway.png 用 shutil.copy2 原样拷进本次 run 的结果目录，并作为 artifact kind=overall_engine_image 发布。它与源文件 MD5、字节数、mtime（精确到微秒）完全一致，而同一目录下真正生成的 pareto_front.png 携带本次 run 的时间戳；即该「整机剖面图」与本次设计参数无关。
+- **根因**：总体设计把演示用静态插图当作固定 artifact 复制发布，未标注其为示意资源；结果目录里与真实生成图混放，文件名与 kind（overall_engine_image）都未体现「静态示意」。缓解因素：代码注释明确其为 presentation asset，且 web/blueprints/sessions.py:219-222 在 component_id=='performance' 时会过滤掉 kind=='overall_engine_image'，因此 Web 图库默认不展示它。
+- **涉及位置**：src/engine_agent/engineering/performance/application/overall_design.py:226、:236、:240；src/engine_agent/engineering/performance/application/summarize_pipeline.py:56、:64、:69；src/engine_agent/engineering/performance/runtime.py:29-38
+- **影响**：直接查看 run 结果目录或导出产物的人，会把这张固定示意图误当成「本次设计生成」的整机剖面图，从而对几何/尺寸产生错误认知；README 虽写明其静态路径，但结果目录内无任何提示。
+- **证据**：
+
+```text
+复现命令：
+$ md5sum var/runtime/runs/r_fe30ad2c18961e03/result/overall_design/engine_cutaway.png src/engine_agent/web/static/images/performance/engine_cutaway.png
+输出：
+  f539d59e3b981c778a0deea6bf9fd9ba *var/.../engine_cutaway.png
+  f539d59e3b981c778a0deea6bf9fd9ba *src/engine_agent/web/static/images/performance/engine_cutaway.png
+$ stat -c '%n | mtime=%y | size=%s' ...
+输出：
+  .../result/overall_design/engine_cutaway.png | mtime=2026-09-05 23:41:15.694272800 +0800 | size=141217
+  .../result/overall_design/pareto_front.png  | mtime=2026-09-08 23:08:23.340064300 +0800 | size=366651
+  src/engine_agent/web/static/images/performance/engine_cutaway.png | mtime=2026-09-05 23:41:15.694272800 +0800 | size=141217
+代码证据：src/engine_agent/engineering/performance/application/overall_design.py:226 shutil.copy2(runtime.image_path, run.bundle_dir / 'engine_cutaway.png')；runtime.py:29-38 default_engine_cutaway_image_path() docstring 自述「打包资源中的发动机剖面示意图（presentation asset）」。copy2 保留源 mtime，故结果图时间戳与静态资源完全相同。
+```
+
+- **复现**：
+
+md5sum 比对 var/runtime/runs/r_fe30ad2c18961e03/result/overall_design/engine_cutaway.png 与 src/engine_agent/web/static/images/performance/engine_cutaway.png；再用 stat 比较两者与 pareto_front.png 的 mtime。
+
+
+## 2026-09-08：压气机｜core.js 压气机 design 推荐语被规划为 visualize+evaluate，缺少 design
+
+- **严重度**：P1　**复核**：CONFIRMED
+- **现象**：点击压气机工作区“设计”推荐语（core.js hintTexts.compressor.design.zh），规划结果为 ['visualize','evaluate']，不会生成压气机方案；简化句“生成2个离心压气机方案”甚至得到 ['chat']。
+- **根因**：compressor_rules.py:1532-1545 TASK_KEYWORDS[design] 无“生成N个…方案”模式；“展示”命中 visualize(1560-1573)、“预测性能”命中 evaluate(1548-1559)，按位置排序后排在 design 之前。1074-1080 的 _NON_SIMULATION_ACTION_PATTERNS[design] 要求“生成\d+个(压气机|叶片)?(设计)?(方案|候选)”，“离心”插在“个”与“压气机”之间使正则失配，故补不上 design。
+- **涉及位置**：src/engine_agent/orchestration/planning/compressor_rules.py
+- **影响**：前端主推的压气机设计入口点击后不设计、只做可视化和评估，核心设计功能不可达。
+- **证据**：
+
+```text
+PYTHONPATH=src python -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; print(p('根据当前总体方案派生的压气机设计目标和进出口条件，生成2个离心压气机方案并展示预测性能')['tasks']); print(p('生成2个离心压气机方案')['tasks'])"
+实际输出：
+['visualize', 'evaluate']
+['chat']
+```
+
+- **复现**：
+
+PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; print(p('根据当前总体方案派生的压气机设计目标和进出口条件，生成2个离心压气机方案并展示预测性能')['tasks'])"  # 期望含 design，实际 ['visualize','evaluate']
+
+
+## 2026-09-08：压气机｜core.js 压气机 visualize 推荐语额外触发结构强度仿真
+
+- **严重度**：P1　**复核**：CONFIRMED
+- **现象**：点击压气机“可视化”推荐语，规划为 ['visualize','simulate']，subtype=structural；任何含“几何结构”的可视化请求都会附带一次结构强度校核。
+- **根因**：compressor_rules.py:919-931 _SIMULATION_SUBTYPE_PATTERNS['structural'] = r'结构(?:强度|分析|校核)?|应力|变形|...' 会把“几何结构”的“结构”当作结构强度请求；1010-1070 _enforce_simulation_directives 据 requested 追加 simulate/structural。
+- **涉及位置**：src/engine_agent/orchestration/planning/compressor_rules.py
+- **影响**：只想看图却启动了结构强度校核，产生非预期的工程计算与等待。
+- **证据**：
+
+```text
+PYTHONPATH=src python -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; r=p('可视化展示完整离心压气机几何结构'); print(r['tasks'], r['task_subtypes']); r=p('展示压气机几何结构'); print(r['tasks'], r['task_subtypes'])"
+实际输出：
+['visualize', 'simulate'] {'simulate': 'structural'}
+['visualize', 'simulate'] {'simulate': 'structural'}
+```
+
+- **复现**：
+
+PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; r=p('可视化展示完整离心压气机几何结构'); print(r['tasks'], r['task_subtypes'])"  # 期望 ['visualize']，实际 ['visualize','simulate']
+
+
+## 2026-09-08：压气机｜压气机 ISRES 优化在 Windows 上因 pymoo 编译扩展整型 dtype 不匹配必然崩溃
+
+- **严重度**：P1　**复核**：PARTIAL
+- **现象**：选择 ISRES 算法运行压气机优化时抛出 ValueError: Buffer dtype mismatch, expected 'long' but got 'long long'，优化在初始化阶段即中断；PYMOO_ALGORITHMS 中公开的 5 个算法之一完全不可用。
+- **根因**：pymoo_runner.py:61 传 `dtype=np.intp`（win64 下为 int64），而本机 pymoo wheel 的 `stochastic_ranking.cp311-win_amd64.pyd` 期望 C `long`（Windows 为 int32）。第 29-36 行 _CCompatibleStochasticRankingSurvival 的注释假设与 wheel 实际 ABI 相反，导致该“修复适配器”反而引入不匹配。探针验证改 int32 即通过。
+- **涉及位置**：src/engine_agent/engineering/compressor/optimization/pymoo_runner.py
+- **影响**：用户在 Windows 上选择 ISRES 优化方案时直接报错，无法完成优化。
+- **证据**：
+
+复现命令：PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -m pytest -q -p no:cacheprovider "tests/unit/test_pymoo_optimization.py::test_each_pymoo_algorithm_runs_vectorized_and_keeps_initial_seed[isres]"；输出：`src\engine_agent\engineering\compressor\optimization\pymoo_runner.py:62: in _do` → `ValueError: Buffer dtype mismatch, expected 'long' but got 'long long'` / `pymoo/functions/compiled/stochastic_ranking.pyx:10: ValueError`。附加探针（对 pymoo 编译函数直接传不同 dtype）：`int64 FAIL ValueError Buffer dtype mismatch, expected 'long' but got 'long long'`；`int32 OK [0 1] int32`。
+
+- **复现**：
+
+运行上述 node ID；或调用 run_pymoo('isres', ...) 走 ISRES 分支（src/engine_agent/engineering/compressor/optimization/pymoo_runner.py:217-218）。
+
+- **复核修正**：原描述不准确之处：(a) "选择 ISRES 算法运行压气机优化时抛出 ValueError...优化在初始化阶段即中断"未限定条件——实测仅在 constraint_mode="hard" 时中断，默认 soft 模式 ISRES 正常完成（evaluations=7）。(b) "必然崩溃""PYMOO_ALGORITHMS 中公开的 5 个算法之一完全不可用"过度断言，应改为"ISRES 在硬约束模式下不可用"。(c) 报告未指出所引测试用的是 hard 约束策略，读者会误以为无条件崩溃。除此之外的缺陷文本、文件/行号、根因分析和 int32 修复方向均经独立复现证实。
+
+## 2026-09-08：压气机｜压气机“名动/启动/进行”式设计请求被判为 chat，工程任务被丢弃
+
+- **严重度**：P1　**复核**：PARTIAL
+- **现象**：用户输入“开始压气机设计 / 启动压气机设计 / 继续压气机设计 / 压气机设计 / 进行压气机设计 / 执行压气机设计”，规划器返回 ['chat']，不会生成叶片方案，只得到闲聊回复；其中“启动/继续/名词式”在总师入口 is_unified_chat_query 就返回 True，连规划器都进不去。
+- **根因**：src/engine_agent/orchestration/planning/compressor_rules.py:1456-1493 的 action_patterns 与 1532-1546 的 TASK_KEYWORDS[design] 只覆盖“设计压气机/帮我设计/设计一个”等动宾式，缺少“开始|启动|继续|进行|执行 + 压气机 + 设计”和“压气机设计”名词式；src/engine_agent/orchestration/planning/intent_router.py:177-185 的 is_explicit_component_execution_request 同样只列了“开始”，未列“启动/继续”，导致 routing.py:221 is_unified_chat_query 直接判为 chat。
+- **涉及位置**：src/engine_agent/orchestration/planning/compressor_rules.py, src/engine_agent/orchestration/planning/intent_router.py
+- **影响**：最常见的“开始压气机设计”类说法完全不触发设计，用户点击/输入后只得到聊天，无法进入工程流程。
+- **证据**：
+
+```text
+PYTHONIOENCODING=utf-8 PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; [print(repr(t), p(t)['tasks']) for t in ['开始压气机设计','启动压气机设计','继续压气机设计','压气机设计','进行压气机设计','执行压气机设计']]"
+实际输出：
+'开始压气机设计' ['chat']
+'启动压气机设计' ['chat']
+'继续压气机设计' ['chat']
+'压气机设计' ['chat']
+'进行压气机设计' ['chat']
+'执行压气机设计' ['chat']
+另：is_unified_chat_query({'user_input':'启动压气机设计','component_id':'compressor'}) -> True（入口即判为统一闲聊）。
+```
+
+- **复现**：
+
+PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; print(p('开始压气机设计')['tasks'])"  # 期望 ['design']，实际 ['chat']
+
+- **复核修正**：1) 根因中“intent_router.py:177-185 的 is_explicit_component_execution_request 只列了‘开始’”不准确：该设计分支正则实际为“(?:请|帮我|为我|给我|我要|我想|开始|进行|执行|按照|根据).{0,24}设计”，实测 开始/进行/执行 三者均返回 True；缺失的是 启动/继续 与名词式。 2) 现象描述“规划器返回 ['chat']，不会生成叶片方案”只对 fast 规划模式或 LLM 解析失败回退成立；DEFAULT_PLANNING_MODE='deep'，默认模式下 '开始压气机设计'/'进行压气机设计'/'执行压气机设计' 的入口路由是 compressor/coordinator（可进入 LLM 规划器），报告未区分模式，也未在复现命令中覆盖默认路径。 3) 模式无关、确定成立的部分仅为：'启动压气机设计'/'继续压气机设计'/'压气机设计' 在入口 is_unified_chat_query 即判为 chat，永远进不了规划器。建议标题/严重度按此收窄，或明确标注“fast 模式下六个全部、deep 模式下三个”。
+
+## 2026-09-08：压气机｜整机流水线压气机 CFD 进口总温/总压不随总体方案传递，非默认工况下 CFD 运行点错误
+
+- **严重度**：P1　**复核**：CONFIRMED
+- **现象**：总体桥接已算出压气机进口总温/总压（随高度、马赫变化），但整机流水线调用压气机 CFD 时只传 outlet_pressure，进口边界始终取全局设置默认值 0.39382363 atm / 251.78288707 K（即 10000 m、Ma=0.8 的参考设计点）。用户把整机工况改成 8000 m/Ma=0.9 或 12000 m/Ma=0.64 时，压气机 CFD 仍在旧进口条件下运行，进出口压力比与目标严重不符，MassOut/PressRatio 验收必然失败。
+- **根因**：src/engine_agent/orchestration/adapters/langgraph/execution.py:2660-2691（仅传 outlet_pressure）；src/engine_agent/engineering/compressor/cfd/service.py:11-26（cfd_simulation_tool 无进口边界入参）；src/engine_agent/engineering/compressor/cfd/step_mesh.py:140-141（进口取全局 settings）
+- **涉及位置**：src/engine_agent/orchestration/adapters/langgraph/execution.py; src/engine_agent/engineering/compressor/cfd/service.py; src/engine_agent/engineering/compressor/cfd/step_mesh.py; src/engine_agent/platform/settings.py
+- **影响**：只要整机目标不是默认 10000 m/Ma=0.8，压气机 CFD 就在错误的进口总温/总压下求解，得到的流量、压比与总体目标不自洽，CFD 验收被误判为不通过，整机链结论失真。
+- **证据**：
+
+```text
+0D 设计点实算（同一套 22D 设计参数）：
+[10000,0.8,43080,413.1,0.88] -> comp inlet tt=251.7829 pt=39895.29 Pa (0.3938 atm)
+[8000,0.9,43080,413.1,0.88]  -> comp inlet tt=274.4822 pt=59607.95 Pa (0.5883 atm), exit ps=247408.07 Pa (2.4417 atm)
+[12000,0.64,43080,413.1,0.88]-> comp inlet tt=234.4453 pt=25208.10 Pa (0.2488 atm), exit ps=104587.09 Pa (1.0322 atm)
+全局设置默认（src/engine_agent/platform/settings.py:406-419）：ENGINE_AGENT_CFX_INLET_TOTAL_PRESSURE_ATM=0.39382363，ENGINE_AGENT_CFX_INLET_TOTAL_TEMPERATURE_K=251.78288707
+代码路径：execution.py:2676-2680 只把 compressor_boundaries["outlet_static_pressure_pa"]/101325 传为 outlet_pressure；cfd_simulation_tool（compressor/cfd/service.py:11-26）根本没有 inlet 参数；step_mesh.py:140-141 固定用 settings.cfx_inlet_total_pressure_atm / cfx_inlet_total_temperature_k。而 target.py:142-155 明确产出 component_simulation_boundaries.compressor.inlet_total_pressure_pa / inlet_total_temperature_k，来源标注为 overall_thermodynamic_design_point，却无人消费。
+```
+
+- **复现**：
+
+cd E:/Work/Postdoc/Test/03_LLM/ENGINE_AGENT && PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.engineering.performance.model_adapter import run_design_point,DESIGN_NAMES; import csv; r='C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/run1'; row=list(csv.DictReader(open(r+'/design_summary.csv',encoding='utf-8-sig')))[0]; d=[float(row[n]) for n in DESIGN_NAMES]; res,_,_=run_design_point([8000,0.9,43080,413.1,0.88],d); p=res['port_and_bleed']['port_ex_intake']; print(p['tt'],p['pt'])"
+
+
+## 2026-09-08：压气机｜CFX 收敛门控运行时默认阈值与合同测试断言不一致，未收敛算例被判为 converged
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：在开启收敛门控（ENGINE_AGENT_CFX_CONVERGENCE_GATE=true）时，残差 RMS=1e-2、Max=1e-1 的算例返回 convergence_assessment.status=converged，且 convergence_gate_blocked 未置位；测试期望 not_converged。
+- **根因**：运行时阈值取自 settings 默认 ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT=1.0e-2、ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT=1.0（src/engine_agent/platform/settings.py:455-468），经 src/engine_agent/engineering/compressor/cfd/step_solve.py:354-361 传入；而 assess_convergence_records 自带默认是 1e-4/1e-3（src/engine_agent/engineering/compressor/cfd/convergence.py:740-741），且比较用严格 `>`（convergence.py:805-810），RMS 恰等于 1e-2 不触发 not_converged。测试未覆写阈值，按旧默认断言。
+- **涉及位置**：src/engine_agent/platform/settings.py:455-468 / src/engine_agent/engineering/compressor/cfd/convergence.py:740-810
+- **影响**：默认配置下收敛判据偏松，边界残差算例被报告为已收敛、门控不阻断；对应合同测试长期红。
+- **证据**：
+
+复现命令：PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -m pytest -q -p no:cacheprovider "tests/unit/test_cfx_adapters.py::test_main_solve_assesses_convergence_even_when_dashboard_is_disabled"；输出：`E AssertionError: assert 'converged' == 'not_converged'`（tests/unit/test_cfx_adapters.py:1364），调用内 stdout `[CFD] 解析收敛日志失败（可能是启动日志缺失）: ValueError`。
+
+- **复现**：
+
+运行上述 node ID。
+
+
+## 2026-09-08：压气机｜“生成N个压气机方案”多出 chat 任务（chat 与 design 并列）
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：“生成2个/3个压气机方案”“压气机重新设计”返回 ['design','chat']，会在设计之后额外分派一次闲聊任务。
+- **根因**：compressor_rules.py:1745-1753 无命中时兜底为 ['chat']；1089-1179 _enforce_non_simulation_directives 在 needs_design(1117-1119) 时把 design 插到最前，但 1138-1150 遍历 existing_tasks 时不会剔除已被更强意图覆盖的 chat。
+- **涉及位置**：src/engine_agent/orchestration/planning/compressor_rules.py
+- **影响**：多出无意义的闲聊阶段，规划公告与执行序列被污染。
+- **证据**：
+
+```text
+PYTHONPATH=src python -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; [print(repr(t), p(t)['tasks']) for t in ['生成2个压气机方案','生成3个压气机方案','压气机重新设计']]"
+实际输出：
+'生成2个压气机方案' ['design', 'chat']
+'生成3个压气机方案' ['design', 'chat']
+'压气机重新设计' ['design', 'chat']
+```
+
+- **复现**：
+
+PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.orchestration.planning.compressor_rules import parse_fast_task_sequence as p; print(p('生成2个压气机方案')['tasks'])"  # 期望 ['design']，实际 ['design','chat']
+
+
+## 2026-09-08：涡轮｜core.js 涡轮 evaluate 推荐语实际先执行 design
+
+- **严重度**：P1　**复核**：CONFIRMED
+- **现象**：涡轮“性能评估”推荐语被 turbine_task_plan 判为 ['design','evaluate']，run_component_workflow 取 task_plan[0] 执行 design，即点“性能评估”实际先重新生成涡轮方案。
+- **根因**：src/engine_agent/orchestration/planning/turbine.py:58 add('design', r'设计|生成|design|generate', ...) 把名词“设计/design”当动作；nodes.py:891-907 在 deep 模式下仅当 fast_plan==['chat'] 或含条件词时才调 LLM（component_requests.py:29-42），此处 fast_plan 非 chat，故 deep/fast 两模式都直接采用该确定性计划，action=task_plan[0]='design'。
+- **涉及位置**：src/engine_agent/orchestration/planning/turbine.py, src/engine_agent/orchestration/adapters/langgraph/nodes.py
+- **影响**：只想评估当前方案却重新做设计，浪费算力且结果语义错误；英文版虽先 evaluate 但仍多出一个 design 阶段。
+- **证据**：
+
+```text
+PYTHONPATH=src python -c "from engine_agent.orchestration.planning.turbine import turbine_task_plan as t; print(t('对当前涡轮66维设计进行性能评估')); print(t('Evaluate the current 66-dimensional turbine design')); from engine_agent.orchestration.planning.component_requests import _component_plan_needs_deep_reasoning as n; print('deep_llm_called=', n('对当前涡轮66维设计进行性能评估', ['design','evaluate']))"
+实际输出：
+['design', 'evaluate']
+['evaluate', 'design']
+deep_llm_called= False
+```
+
+- **复现**：
+
+PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.orchestration.planning.turbine import turbine_task_plan as t; print(t('对当前涡轮66维设计进行性能评估'))"  # 期望 ['evaluate']，实际 ['design','evaluate']
+
+
+## 2026-09-08：燃烧室｜燃烧室“名动式”设计请求在 fast 模式被判为 chat
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：“开始燃烧室设计 / 燃烧室设计”返回 ['chat']；fast 模式下直接不设计（deep 模式因 fast_plan==['chat'] 才会回退 LLM，无法保证修复）。
+- **根因**：src/engine_agent/orchestration/planning/combustion.py:64-72 explicit_design 只认“(生成|创建|设计)+可数词+燃烧室”或“…方案/候选”结尾，名词在动词前（“燃烧室设计”）不匹配。
+- **涉及位置**：src/engine_agent/orchestration/planning/combustion.py
+- **影响**：燃烧室设计的中文常用语序不被识别，fast 模式直接聊天回复。
+- **证据**：
+
+```text
+PYTHONPATH=src python -c "from engine_agent.orchestration.planning.combustion import combustion_task_plan as c; from engine_agent.orchestration.parsing.field_images import combustion_field_image_request as f; [print(repr(t), c(t, {}, combustion_field_image_request=f)) for t in ['开始燃烧室设计','燃烧室设计']]"
+实际输出：
+'开始燃烧室设计' ['chat']
+'燃烧室设计' ['chat']
+```
+
+- **复现**：
+
+PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -c "from engine_agent.orchestration.planning.combustion import combustion_task_plan as c; from engine_agent.orchestration.parsing.field_images import combustion_field_image_request as f; print(c('开始燃烧室设计', {}, combustion_field_image_request=f))"  # 期望 ['design']，实际 ['chat']
+
+
+## 2026-09-08：燃烧室｜英文界面"Combustor Design"推荐语被规划为 chat，不触发任何工程动作
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：英文界面点击燃烧室设计入口，快速规划返回 ['chat']，用户得到闲聊/知识回答而非生成燃烧室方案。默认深度模式因 fallback 为 chat 会改走 LLM 规划，但在快速模式下必然失败。
+- **根因**：src/engine_agent/orchestration/planning/combustion.py:64-72 的 explicit_design 正则只匹配中文（"生成/创建/设计...方案"、"生成...燃烧室"），英文 "generate three combustor schemes" 不匹配；report/visualize/simulate 也不匹配，:103-108 落到 ["chat"]。
+- **涉及位置**：src/engine_agent/web/static/js/app/core.js:425；src/engine_agent/orchestration/planning/combustion.py:64-72,103-108
+- **影响**：英文用户点"燃烧室设计"没有任何设计产出（快速模式），功能不可用。
+- **证据**：
+
+```text
+PYTHONPATH=src ...python.exe focus_probe.py：
+combustion/design/en
+  resolve_component_intent -> combustion
+  fast plan -> ['chat']
+对照中文：combustion/design/zh -> ['design', 'visualize']。
+```
+
+- **复现**：
+
+语言切到 English，规划模式切到"快速模式"，点击欢迎卡片 "Combustor Design"，或运行 focus_probe.py 查看 combustion/design/en 一行。
+
+
+## 2026-09-08：视觉｜pareto_front.png 图例中的 "Pareto front" 无可见元素：帕累托前沿退化为单点，标题仍写 trade-off
+
+- **严重度**：P2　**复核**：CONFIRMED
+- **现象**：本次 run 的 pareto_front.png 图例列出红色实线「Pareto front」，但图中没有任何红色折线；该批次 200 个有效点里只有 1 个非支配点，绘制单点折线不产生可见线段，仅在最左下的星标外画了一个红圈。同时标题写着 thrust / compressor-flow「trade-off」，而实际不存在任何权衡（一个点同时是两目标最小）。
+- **根因**：绘图逻辑本身对单点非支配集无退化处理：argsort 后 axis.plot 只有 1 个数据点，Matplotlib 不会画出线段，但图例仍注册该条目；而「trade-off」的标题是硬编码，未根据非支配集大小调整。数据侧成因是代理模型给出一个在两目标上同时最小的候选，帕累托前沿退化为单点。
+- **涉及位置**：src/engine_agent/engineering/performance/sort_schemes.py:78-89（axis.plot 单点画折线）、sort_schemes.py:103（标题 Design-point thrust / compressor-flow target trade-off）、sort_schemes.py:35-44（pareto_optimal_flags）
+- **影响**：用户从图例判断「有帕累托前沿」，但图上找不到对应曲线，会误以为绘图失败或漏画；标题声称存在推力—流量权衡，而实际该批设计不存在权衡，可能误导设计决策。
+- **证据**：
+
+```text
+复现命令：
+$ python -c "import csv,numpy as np; rows=[r for r in csv.DictReader(open('var/runtime/runs/r_fe30ad2c18961e03/result/overall_design/ranked_schemes.csv',encoding='utf-8-sig')) if r['ranking_score']]; pts=np.array([[float(r['thrust_error_relative']),float(r['compressor_mfr_in_error_relative'])] for r in rows]); nd=[i for i,p0 in enumerate(pts) if not np.any(np.all(pts<=p0,axis=1)&np.any(pts<p0,axis=1)&(np.arange(len(pts))!=i))]; print('valid',len(pts),'non-dominated',len(nd),nd)"
+输出：
+  valid 200 non-dominated 1 [0]
+CSV 中 is_pareto_optimal=='true' 的行数为 1（仅 rank 1，x=0.00372%、y=0.00108%，两目标均为全局最小，支配其余 199 点）。
+图像证据：裁剪 var/runtime/runs/r_fe30ad2c18961e03/result/overall_design/pareto_front.png 左下区域（保存为 C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit/crop_ll.png）可见：图例有红色线样例，图内只有最左星标外的一圈红环，无红色折线。
+```
+
+- **复现**：
+
+打开 var/runtime/runs/r_fe30ad2c18961e03/result/overall_design/pareto_front.png，对照图例找红色 Pareto 折线；再用上面的 python 一行命令统计 non-dominated 点数=1。
+
+
+## 2026-09-08：视觉｜Viewer 结构强度渲染未显式传 extract_surface 的 algorithm 参数，触发 PyVista FutureWarning
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：结构强度渲染路径每次调用都发出 PyVistaFutureWarning；在测试把该警告升级为异常时渲染直接失败。
+- **根因**：src/engine_agent/viewer/rendering/structural.py:25 `surface_transform=lambda mesh: mesh.extract_surface()` 未显式传 `algorithm=`，pyvista 对默认值变更发 FutureWarning。
+- **涉及位置**：src/engine_agent/viewer/rendering/structural.py:25
+- **影响**：当前仅日志告警噪声与测试失败；pyvista 未来变更默认算法后渲染结果可能改变。
+- **证据**：
+
+复现命令：PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -m pytest -q -p no:cacheprovider "tests/unit/test_viewer_layers.py::test_structural_facade_preserves_parsing_stats_defaults_and_rendering"；输出：`E pyvista.core.errors.PyVistaFutureWarning: The default value of algorithm for the filter UnstructuredGrid.extract_surface will change in the future...`，栈 `src\engine_agent\viewer\rendering\structural.py:25: in <lambda>` → `src\engine_agent\viewer\rendering\scene.py:150: in add_scalar_meshes`。
+
+- **复现**：
+
+运行上述 node ID（测试内 warnings.simplefilter('error', pv.PyVistaFutureWarning)）。
+
+
+## 2026-09-08：视觉｜pareto_front.png 色标 "Composite ranking score" 亮度语义与数据相反：最亮黄点是最差方案
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：色标标注为「Composite ranking score」（通常约定分数越高越好），但实际编码的是两个相对误差之和（越小越好）。viridis 色标下最亮黄点对应最大值，即最差方案（rank 200），最优点 rank 1 反而是最暗的深紫色，视觉显著性完全颠倒，且色标未标注「lower is better」。
+- **根因**：色标名称沿用了 CSV 的 ranking_score 字段名，但该字段语义是两目标相对误差之和（惩罚项，越小越好）；同时用 viridis 顺序色标，使最大值最显眼，未反转色标或标注方向。
+- **涉及位置**：src/engine_agent/engineering/performance/sort_schemes.py:77（figure.colorbar(..., label='Composite ranking score')）、sort_schemes.py:180（scores = error_array + flow_error_array）
+- **影响**：仅凭图形挑选方案时，用户容易被最醒目的黄色点吸引而选中误差最大、排序最差的设计；需要回查 CSV 才能发现方向相反。
+- **证据**：
+
+```text
+复现命令：
+$ python -c "import csv; rows=list(csv.DictReader(open('var/runtime/runs/r_fe30ad2c18961e03/result/overall_design/ranked_schemes.csv',encoding='utf-8-sig'))); mx=max(rows,key=lambda r: float(r['ranking_score'])); print({k:mx[k] for k in ('candidate_id','ranking_score','thrust_error_relative','compressor_mfr_in_error_relative','rank')})"
+输出：
+  {'candidate_id': '115', 'ranking_score': '0.13211365012516507', 'thrust_error_relative': '0.07891462884835712', 'compressor_mfr_in_error_relative': '0.05319902127680795', 'rank': '200'}
+该值对应图中右上角最亮的黄点（x≈7.89%、y≈5.32%），而 rank 1（score 0.00479）在图中为深紫色点。裁剪右上角（crop_tr.png）确认该黄点位于色标最大值端。
+```
+
+- **复现**：
+
+打开 pareto_front.png 看右侧色标「Composite ranking score」；对照 ranked_schemes.csv 中 ranking_score 最大行（candidate_id=115，rank=200）即图中最亮黄点。
+
+
+## 2026-09-08：测试｜black --check 在 src 上失败，162/527 个文件不符合已配置的 black 26.5.1 格式
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：执行 black --check src 退出码 1，列出 162 个文件 would reformat；格式基线不通过。
+- **根因**：src 未按仓库自身固定的 black 版本/行宽格式化；仓库无 .github/workflows、无 pre-commit，格式检查未被 CI 强制，长期漂移。
+- **涉及位置**：pyproject.toml:74-76（dev 依赖 black==26.5.1）
+- **影响**：静态格式基线不绿；纯格式差异，无运行时影响。
+- **证据**：
+
+复现命令：C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -m black --check src；输出末尾 `162 files would be reformatted, 365 files would be left unchanged.`，`BLACK_EXIT=1`；版本 `python -m black, 26.5.1`；仓库已配置 `[tool.black] line-length = 100, target-version = ["py311"]`（pyproject.toml:74-76）。样例差异：src/engine_agent/engineering/compressor/paths.py 中被 black 合并为恰好 100 列的一行。
+
+- **复现**：
+
+在仓库根执行上述 black 命令（black==26.5.1 已在 dev 依赖中固定）。
+
+
+## 2026-09-08：测试｜仓库根目录存在未跟踪的本地 Backup 目录，导致发布边界合同测试失败
+
+- **严重度**：P3　**复核**：CONFIRMED
+- **现象**：发布边界合同测试断言根目录只含允许目录，实际多出 'Backup'，测试失败。
+- **根因**：本机遗留空目录 Backup/（.gitignore:2 忽略、未跟踪），而合同测试按发布布局对根目录做严格白名单断言。非源码缺陷，属本机环境残留。
+- **涉及位置**：E:/Work/Postdoc/Test/03_LLM/ENGINE_AGENT/Backup（tests/contract/test_release_boundaries.py:136）
+- **影响**：本机 contract 基线无法全绿；不影响 wheel 产物（BugLog 记录独立 wheel 审计通过）。
+- **证据**：
+
+复现命令：PYTHONPATH=src C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe -m pytest -q -p no:cacheprovider "tests/contract/test_release_boundaries.py::test_checkout_root_contains_no_cache_legacy_or_machine_local_assets"；输出：`E AssertionError: assert {'.claude', '...scripts', ...} <= {'.claude', '... 'build', ...}` / `Extra items in the left set: 'Backup'`（tests/contract/test_release_boundaries.py:136）。佐证：`git check-ignore -v Backup` → `.gitignore:2:Backup/ Backup`；`git ls-files Backup` 为 0（未纳入版本控制，为空目录）。
+
+- **复现**：
+
+在仓库根执行 `ls -la Backup` 确认存在，再运行上述 node ID。
+
+
+## 2026-09-08：覆盖缺口与后续测试建议
+
+以下为覆盖缺口审查结果。所有探测均在临时目录 `C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit` 下执行，未改动仓库源文件，未启动任何商业求解器。
+
+约定：`PY=C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe`，`T=C:/Users/DTRC-ZXL/AppData/Local/Temp/engine_agent_audit`。
+
+---
+
+## 一、重要且可实测、但完全未覆盖的方向（含最小探测命令）
+
+**1. 打包 / wheel 发布边界（最优先，且已实测发现缺陷）**
+- 为何重要：`pyproject.toml` 有发布边界清单，`scripts/audit_wheel.py` 是发布闸门，但审计从未真正构建并审计过 wheel；`tests/unit/test_audit_wheel.py` 只用 `zipfile.writestr` 造合成 wheel。
+- 探测命令：
+  ```
+  cd E:/Work/Postdoc/Test/03_LLM/ENGINE_AGENT
+  $PY -m pip wheel . --no-deps --no-build-isolation -w $T/wheel2
+  $PY scripts/audit_wheel.py $T/wheel2/engine_agent-0.3.0-py3-none-any.whl; echo exit=$?
+  ```
+- 实测输出（exit=1）：
+  `wheel audit failed: forbidden wheel entries: engine_agent/engineering/compressor/models/diffusion_unet.py, .../prior_unet.py, .../vit.py`
+- 根因已定位：仓库根被 gitignore 的陈旧 `build/lib/` 残留了这三个已从 `src` 删除的模块，setuptools 增量复用 `build/lib` 把它们打进 wheel。干净源码副本可过闸：
+  ```
+  cp pyproject.toml README.md $T/cleansrc/ && cp -r src $T/cleansrc/src
+  (cd $T/cleansrc && $PY -m pip wheel . --no-deps --no-build-isolation -w $T/wheel3)
+  $PY scripts/audit_wheel.py $T/wheel3/*.whl   # audited ...: 558 entries, exit=0
+  ls build/lib/engine_agent/engineering/compressor/models/   # 残留 diffusion_unet.py/prior_unet.py/vit.py
+  ```
+- 附带陷阱：从仓库根执行 `$PY -m build` 会命中本地 `build/` 目录（`build.__file__=None, path=[...\ENGINE_AGENT\build]`），报 `No module named build.__main__`；且环境未安装 PyPA `build`（`pip show build` 不存在）。
+
+**2. CLI 入口端到端（真实 runtime，而非替身）**
+- 为何重要：`tests/unit/test_storage_cli.py` 把 `_storage_maintenance` 换成 `_FakeMaintenance`，真实 `storage_main → create_application_container → SqliteSessionRepository → StorageMaintenance` 全链路未被审计。
+- 探测命令（全部返回 `ok:true`）：
+  ```
+  ENGINE_AGENT_DATA_DIR=$T/rt ENGINE_AGENT_ASSET_DIR=$T/assets $PY -c "from engine_agent.cli import storage_main; storage_main(['inspect'])"
+  ... storage_main(['reconcile']) / ['prune'] / ['recover-visualizations','--session-id','nosuch','--run-id','r_0000000000000000']
+  $PY -c "from engine_agent.cli import web_main; web_main(['--port','70000'])"   # 期望 exit=2
+  ```
+- 实测：inspect/reconcile/prune 均 `ok:true`；非法端口 exit=2；`recover-visualizations` 对未知 id 返回 `{"ok":false,"error":{"type":"StorageSafetyError",...}}`。结论：CLI 真实路径无新缺陷，但属于未审计方向。
+
+**3. 依赖与版本兼容**
+- 为何重要：pyproject 精确锁死 25 个包，但没有测试校验实际环境。
+- 探测命令：用 `importlib.metadata.version` 对比 pyproject 的 `dependencies`，逐项打印 `OK/DRIFT`。
+- 实测：24/25 完全一致；唯一 `DRIFT` 是 `torch pinned=2.5.1 installed=2.5.1+cu124`（本地 CUDA 构建，属正常 local version）。`pywebview` 未安装（optional visualization 依赖），`pyvista/scikit-learn/gmsh/CoolProp/pymoo/torch` 均已装。
+
+**4. Viewer 三维链路（HTTP + pyvista 渲染）**
+- 为何重要：审计的“可视化视觉审查”只看了产出 PNG，未走 Viewer 服务的请求链路。
+- 探测命令：
+  ```
+  $PY -c "from engine_agent.viewer.app import create_app; c=create_app({'TESTING':True}).test_client(); print(c.get('/healthz').status_code, c.get('/api/session_history').status_code, c.post('/render', json={}).status_code, c.post('/screenshot', json={}).status_code)"
+  ```
+- 实测：`/healthz`→200、`/api/session_history`→200、`/readyz`（空体）→400、`/render`/`/screenshot`（无数据集）→410，均为结构化 JSON，无异常泄漏。`tests/integration/test_viewer_packaging.py` 存在但用 FakeProcessor mock 掉 `export_html`，真实 pyvista 无头渲染仍未被审计。
+
+**5. 并发 / 压力**
+- 为何重要：`web_main` 用 `threaded=True`，SQLite 是共享写点。
+- 探测命令与实测：
+  - 5 线程同会话 `POST /api/chat`：结果 `1×200 + 4×409`（错误体为中文“系统正在执行另一个任务”），未损坏状态。
+  - `SqliteSessionRepository` 8 线程 × 50 次 `save/load`：`errors=0`，WAL + `busy_timeout` 生效。
+- 结论：未发现并发缺陷，但该方向从未被审计；进度订阅上限 `ENGINE_AGENT_MAX_PROGRESS_SUBSCRIBERS`、SSE 多订阅者压力未测。
+
+**6. 异常注入（HTTP 边界系统性 fuzz）**
+- 探测命令：遍历 `app.url_map`（排除 `/api/chat*` 与带路径参数的规则），对每个路由发送 `{not json` 原始体、list/str/null JSON、20 万字符 label，收集 `>=500` 与堆栈/路径泄漏。
+- 实测：仅复现已确认缺陷 #9（`DELETE /api/sessions/trashed` 非对象 JSON → 500），其余路由无新增 5xx、无 `Traceback`/绝对路径泄漏。`/api/chat` 工作流抛错时路径被 `[server-path-redacted]` 正确脱敏。
+
+**7. 日志与诊断 / 可观测性**
+- 为何重要：审计未涉及运行时诊断。
+- 探测命令与实测：
+  ```
+  grep -rn -E "FileHandler|RotatingFileHandler|basicConfig|dictConfig" src/engine_agent --include=*.py   # 无任何输出
+  grep -rn "\bprint(" src/engine_agent --include=*.py | wc -l    # 741
+  grep -rn "traceback.print_exc" src/engine_agent | wc -l        # 22
+  ```
+  `var/runtime`（临时 runtime）下无任何 `*.log`；`diagnostics_dir` 仅被 `platform/maintenance.py` 引用。结论：无持久日志、无日志级别/轮转配置，异常只 `print` 到 stdout/stderr。
+
+**8. i18n 英文路径（Viewer 与 CFD Monitor 完全零翻译）**
+- 探测命令与实测：
+  ```
+  grep -o -P '[\x{4e00}-\x{9fff}]+' src/engine_agent/viewer/templates/index.html | wc -l      # 143
+  grep -o -P '[\x{4e00}-\x{9fff}]+' src/engine_agent/web/templates/cfd_monitor.html | wc -l   # 32
+  grep -c data-i18n src/engine_agent/viewer/templates/index.html src/engine_agent/web/templates/cfd_monitor.html  # 0 / 0
+  ```
+- 主界面 `i18n.js` 的 132 个 key 用 node 校验 zh/en 全部齐备（无缺失），所以 i18n 的缺口不在翻译表，而在 Viewer/cfd_monitor 两个界面根本没有 i18n 机制。
+
+**9. 恢复 / 重放与存储维护边界**
+- 探测命令：`storage_main(['recover-visualizations', ...])`（未知 session/run）、`['prune']`（dry-run）。
+- 实测：recover 对未知 run 返回结构化 `StorageSafetyError`；prune dry-run 返回 `candidate_count=0`。`reconcile`/`prune --apply` 的真实删除/重登记路径、以及 #18/#20 涉及的 `.completion.json` 边界，仍未被审计。
+
+**10. 外部资产 / 可执行文件就绪预检**
+- 探测命令（只读）：
+  ```
+  $PY scripts/validate_external.py inspect --project-root .
+  ```
+- 实测 `ready` 字段：`geometry=false, numeca=false, cfx_pre=false, cfx_solve=false, cfx_post=false, cfx_stop=false, models=true, cfx_seed=true, structural=true`（反映本机配置，未启动求解器）。EngineAgent 自身没有类似 `doctor` 的预检 CLI，审计也未覆盖“资产/EXE 就绪性”这一失败前置条件。
+
+**11. 安装环境污染 / 入口点漂移**
+- 探测命令与实测：
+  ```
+  ls .../envs/turbo-agent/Scripts/ | grep -i engine   # engine-agent-web/viewer/storage + 多余的 engine-sim.exe
+  cat .../site-packages/__editable__.engine_sim-0.1.0.pth  # → E:\Work\Postdoc\Test\03_LLM\agent-plugin\engine-agent-plugin\src
+  engine-sim.exe --help   # 输出 init/doctor/workflow/compressor/turbine/combustion/... 旧项目子命令
+  ```
+- `pyproject.toml` 只声明 3 个 console script，但环境中多出一个指向**另一个项目**的 `engine-sim.exe`（`engine_sim-0.1.0` editable）。这是环境隔离问题，不是仓库源码缺陷，但会让“跑一下 CLI”的测试拿到别的项目的代码。
+
+**12. 数据迁移 / schema 升级（建议补测，未取得结论）**
+- 探测命令：用 `sqlite3` 造一个 `PRAGMA user_version=999` 的库，调用 `SqliteSessionRepository(path)`，检查是否抛 `UnsupportedSchemaVersionError`；并运行 `$PY scripts/migrate_runtime.py --help`。此方向仓库有 `tests/unit/test_migration_pipeline.py`，但审计未触碰。
+
+---
+
+## 二、探测中新发现的、有证据的缺陷（补充到缺陷清单）
+
+- **[打包/P1] 陈旧 `build/lib` 把已删除模块带入 wheel，发布审计闸门失败**
+  - 复现：见上“方向 1”。仓库根构建 → `scripts/audit_wheel.py` exit=1；干净源码副本构建 → exit=0（558 entries）。
+  - 证据：`build/lib/engine_agent/engineering/compressor/models/{diffusion_unet,prior_unet,vit}.py` 存在，而 `src/engine_agent/engineering/compressor/models/` 中不存在。
+- **[i18n/P2] Viewer 与 CFD Monitor 界面完全无 i18n，英文路径不可用**
+  - 证据：见上“方向 8”（143/32 处中文字面量，`data-i18n` 计数 0）。
+- **[可观测性/P3] 无任何持久日志/日志配置**
+  - 证据：见上“方向 7”（无 handler/config，runtime 无日志文件，741 处 `print`、22 处 `traceback.print_exc`）。
+- **[环境/P3，非源码缺陷] 环境安装了指向另一项目的 `engine-sim.exe`/`engine_sim-0.1.0` editable**
+  - 证据：见上“方向 11”。
+
+---
+
+## 三、已确认 35 项缺陷的共同根因
+
+- **根因 A：UI 推荐语是第二套“能力规范”，与后端 planner/能力注册表不同步**
+  - 覆盖：#2、#3、#4、#8、#24、#25、#27（#26 部分）。`core.js` 的 hint/推荐 prompt 手写死文本，既不知道后端真实任务类型，也没有中英文一致的意图映射；`hintTexts` 甚至没有入口调用。
+  - 修复方向：推荐语与 hint 从后端能力注册表生成，或至少建立“推荐语→意图→能力”的单一映射并加合同测试。
+- **根因 B：意图/规划的关键词规则过于狭窄，且只覆盖中文/单一语序**
+  - 覆盖：#1、#5、#6、#7（以及 #8/#24/#25 的英文侧）。压气机/燃烧室“名动式/启动/进行”式请求落到 chat；总体跨部件计划丢失燃烧室；`生成N个方案`多出 chat。
+  - 修复方向：意图判定改为规范化+动词/名词槽位匹配，并让多部件计划对每个部件显式校验“已分配任务”，而非静默丢弃。
+- **根因 C：Web blueprint 层缺少统一的请求校验 / 错误归一化边界**
+  - 覆盖：#9、#10、#11、#13（#12 为路由注册顺序）。各 blueprint 各自 `request.get_json`，有的直接把 `str(exc)` 或 Python 异常文本回给客户端，没有全局请求体大小/字段长度上限，也没有统一 4xx/5xx 映射。
+  - 修复方向：集中式请求 schema + 统一错误映射 + 全局 body 上限；静态路由 `/trashed` 注册顺序修正。
+- **根因 D：会话写入路径缺少状态守卫，且汇总元数据是压气机专用 + 时间语义混用**
+  - 覆盖：#14、#15、#16、#17。`created_at` 混用本地 naive 与 UTC；`task_count/design_count` 只统计 compressor；`conversation_count` 把 `agent_update` 系统事件算入；写路径不校验 trashed/archived。
+  - 修复方向：会话状态机在写入前统一校验；元数据聚合按部件通用化；时间统一 UTC aware。
+- **根因 E：Run/Artifact 完成不是一次原子事务，manifest 登记不去重**
+  - 覆盖：#18、#19、#20。结果目录先原子 move、再写 `.completion.json`，中间失败即孤儿；目录 artifact 与子文件/逻辑目录重叠登记导致 `retention_bytes` 虚高；`reconcile` 忽略 `include_key_files=false`。
+  - 修复方向：把“移动 + 完成标记 + 登记”纳入同一可恢复事务，或先写完成标记再发布；登记时按 artifact 根去重。
+- **根因 F：跨部件边界条件没有类型化合同承载**
+  - 覆盖：#21、#22、#23。总体→压气机 CFD 进口气动参数不传递；涡轮质量流量误用压气机进口流量；目标流量为 0 时未保护除法。
+  - 修复方向：定义统一的“设计点/边界条件”数据契约，各部件从该契约取值；对 0/负流量等边界显式校验。
+- **根因 G：前端表现层与后端能力/数据无合同**
+  - 覆盖：#26、#27、#33、#34、#35。硬编码中文、hint 与能力不一致、Pareto 单点仍标 trade-off、色标语义反转、`engine_cutaway.png` 是从 Web 静态资源复制的固定图。
+  - 修复方向：可视化标题/图例/色标由数据驱动生成，静态示意图标注为示意或按设计生成。
+- **根因 H：平台/库版本相关的运行时假设未被测试覆盖**
+  - 覆盖：#28、#29、#30。pymoo 编译扩展整型 dtype（Windows）、CFX 收敛门控默认阈值与合同断言不一致、PyVista `extract_surface` 未传 `algorithm`。
+  - 修复方向：对这些第三方边界加最小运行时冒烟（可在 CI 用 stub/假数据，不启动求解器）。
+- **根因 I：仓库卫生与静态基线未纳入闸门**
+  - 覆盖：#31、#32。未跟踪的 `Backup/` 目录破坏发布边界测试；`black --check` 162/527 文件不通过。
+  - 修复方向：把 `Backup/` 等本地目录移出工作区或加入边界测试忽略；格式检查纳入提交前闸门。
