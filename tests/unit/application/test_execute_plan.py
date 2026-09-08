@@ -103,7 +103,7 @@ def test_sequential_success_executes_every_stage_with_observer_events():
         policy=LegacyExecutionPolicy(),
         observers=(observer,),
     )
-    outcome = runner.execute(plan, _Context())
+    outcome = runner.execute(plan, _Context()).outcome
     assert [stage_id for stage_id, _ in executor.calls] == ["s1", "s2", "s3"]
     assert observer.started == ["s1", "s2", "s3"]
     assert [status for _, status in observer.finished] == [
@@ -123,7 +123,7 @@ def test_failure_policy_stop_plan_halts_remaining_stages():
         }
     )
     runner = ExecutePlan(executor=executor, policy=LegacyExecutionPolicy())
-    outcome = runner.execute(plan, _Context())
+    outcome = runner.execute(plan, _Context()).outcome
     assert [stage_id for stage_id, _ in executor.calls] == ["s1"]
     assert outcome.status is StageStatus.FAILED
 
@@ -142,7 +142,7 @@ def test_stage_level_continue_independent_runs_remaining_stages():
         }
     )
     runner = ExecutePlan(executor=executor, policy=LegacyExecutionPolicy())
-    outcome = runner.execute(plan, _Context())
+    outcome = runner.execute(plan, _Context()).outcome
     assert [stage_id for stage_id, _ in executor.calls] == ["s1", "s2"]
     # 汇总仍按策略：任一 failed → failed（真实状态不被兼容汇总掩盖）。
     assert outcome.status is StageStatus.FAILED
@@ -157,7 +157,7 @@ def test_waiting_for_user_pauses_without_dispatching_later_tools():
         }
     )
     runner = ExecutePlan(executor=executor, policy=LegacyExecutionPolicy())
-    outcome = runner.execute(plan, _Context())
+    outcome = runner.execute(plan, _Context()).outcome
     assert [stage_id for stage_id, _ in executor.calls] == ["s1"]
     assert outcome.status is StageStatus.WAITING_FOR_USER
 
@@ -171,7 +171,7 @@ def test_status_query_running_and_pending_do_not_pause_the_plan():
         }
     )
     runner = ExecutePlan(executor=executor, policy=LegacyExecutionPolicy())
-    outcome = runner.execute(plan, _Context())
+    outcome = runner.execute(plan, _Context()).outcome
     assert [stage_id for stage_id, _ in executor.calls] == ["s1", "s2"]
 
 
@@ -195,7 +195,7 @@ def test_dependency_not_accepted_produces_explicit_skipped():
         policy=LegacyExecutionPolicy(),
         observers=(observer,),
     )
-    outcome = runner.execute(plan, _Context())
+    outcome = runner.execute(plan, _Context()).outcome
     # partial 不被 strict 策略接受 → s2 显式 skipped，不调用工具。
     assert [stage_id for stage_id, _ in executor.calls] == ["s1"]
     assert outcome.outcome_by_id("s2").status is StageStatus.SKIPPED
@@ -218,7 +218,7 @@ def test_partial_dependency_accepted_by_policy_executes_downstream():
         }
     )
     runner = ExecutePlan(executor=executor, policy=LegacyExecutionPolicy())
-    outcome = runner.execute(plan, _Context())
+    outcome = runner.execute(plan, _Context()).outcome
     assert [stage_id for stage_id, _ in executor.calls] == ["s1", "s2"]
     assert outcome.status is StageStatus.PARTIAL  # partial 阶段影响汇总
 
@@ -233,7 +233,7 @@ def test_completed_results_are_restored_without_replaying_tools():
     )
     runner = ExecutePlan(executor=executor, policy=LegacyExecutionPolicy())
     restored = {"s1": _outcome("s1", StageStatus.SUCCESS)}
-    outcome = runner.execute(plan, _Context(), completed=restored)
+    outcome = runner.execute(plan, _Context(), completed=restored).outcome
     # 恢复：s1 不重放，只有 s2 调用工具。
     assert [stage_id for stage_id, _ in executor.calls] == ["s2"]
     assert outcome.outcome_by_id("s1").status is StageStatus.SUCCESS
@@ -283,7 +283,7 @@ def test_executor_identity_mismatch_is_rejected():
 def test_empty_plan_summarizes_as_pending_without_dispatching_tools():
     executor = _FakeExecutor({})
     runner = ExecutePlan(executor=executor, policy=LegacyExecutionPolicy())
-    outcome = runner.execute(ExecutionPlan(), _Context())
+    outcome = runner.execute(ExecutionPlan(), _Context()).outcome
     assert executor.calls == []
     assert outcome.status is StageStatus.PENDING
 
@@ -306,5 +306,5 @@ def test_skipped_stage_keeps_success_summary_semantics():
             "s1": _outcome("s1", StageStatus.SKIPPED),
             "s2": _outcome("s2", StageStatus.SUCCESS),
         },
-    )
+    ).outcome
     assert outcome.status is StageStatus.SUCCESS  # skipped 按成功汇总（整机语义）

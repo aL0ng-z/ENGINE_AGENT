@@ -5,7 +5,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from engine_agent.agents.session import validate_session_id
-from engine_agent.agents.tool_execution import new_execution_task_id
+from engine_agent.tooling.adapters.agent_execution import new_execution_task_id
 from engine_agent.platform.run_manager import validate_run_id
 from engine_agent.tooling.contracts import TaskStatus
 from engine_agent.web.services import get_web_services
@@ -178,9 +178,7 @@ def stop_simulation():
                 "stop_confirm_timeout_seconds": 60.0,
             }
         )
-        stop_confirm_timeout = float(
-            stop_result.get("stop_confirm_timeout_seconds", 60.0)
-        )
+        stop_confirm_timeout = float(stop_result.get("stop_confirm_timeout_seconds", 60.0))
         matched_stop_handles = int(stop_result["matched_stop_handles"])
         if matched_stop_handles <= 0:
             return (
@@ -198,10 +196,7 @@ def stop_simulation():
                 ),
                 409,
             )
-        message = (
-            "正在安全停止 CFX；"
-            f"若 {stop_confirm_timeout:g} 秒内未退出，将自动强制终止。"
-        )
+        message = "正在安全停止 CFX；" f"若 {stop_confirm_timeout:g} 秒内未退出，将自动强制终止。"
         print(f"[Web] ✅ CFX提前结束请求: {message}")
         return (
             jsonify(

@@ -3,6 +3,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing
+from engine_agent.platform.process import iter_process_output
+from engine_agent.engineering.combustion.adapters.outbound.process import (
+    FluentStopped,
+    launch_fluent,
+    terminate_process_tree,
+)
+
 import locale
 import os
 import re
@@ -25,10 +33,7 @@ from .common import (
     validate_simulation_assets,
 )
 
-
-DEFAULT_FLUENT_PATH = Path(
-    r"C:\Program Files\ANSYS Inc\v212\fluent\ntbin\win64\fluent.exe"
-)
+DEFAULT_FLUENT_PATH = Path(r"C:\Program Files\ANSYS Inc\v212\fluent\ntbin\win64\fluent.exe")
 DEFAULT_CORES = 30
 CORE_ARTIFACT_SUFFIXES = (".pdf", ".plt", ".cas.h5", ".dat.h5")
 PERFORMANCE_REPORT_NAME = "performance_report.out"
@@ -151,9 +156,7 @@ def render_journal(template: str, case: CaseSpec, paths: ProjectPaths) -> str:
         "ITS": str(case.iterations),
         "OUT": case.out,
     }
-    rendered = _PLACEHOLDER_RE.sub(
-        lambda match: replacements[match.group(1)], template
-    )
+    rendered = _PLACEHOLDER_RE.sub(lambda match: replacements[match.group(1)], template)
     rendered = rendered.replace(
         "; Fluent 24.2 batch template. All paths are relative to the Code directory.",
         "; Fluent 21.2 batch template. Paths are relative to the EngineAgent project root.",
@@ -162,7 +165,7 @@ def render_journal(template: str, case: CaseSpec, paths: ProjectPaths) -> str:
     # named-expression table.  Omitting it returns ``#f`` even when evaluation
     # succeeds; the validated selectors below cover kg/s, Pa/K and W outputs.
     for expression_name, token_index in _FLUENT_21_2_PICK_INDEX.items():
-        command = f'/define/named-expressions/compute {expression_name}'
+        command = f"/define/named-expressions/compute {expression_name}"
         rendered = rendered.replace(
             f'(pick-a-real "{command}")',
             f'(pick-a-real "{command}" {token_index})',
@@ -212,8 +215,7 @@ def render_performance_probe_journal(
         "/solve/report-definitions/add sensible_heat_out_w surface-flowrate surface-names outlet () field sensible-enthalpy q",
     )
     report_names = " ".join(
-        line.split("/solve/report-definitions/add ", 1)[1].split(" ", 1)[0]
-        for line in definitions
+        line.split("/solve/report-definitions/add ", 1)[1].split(" ", 1)[0] for line in definitions
     )
     lines = [
         '/file/set-tui-version "21.2"',
@@ -287,6 +289,10 @@ def stream_process_output(
     log_stream: IO[str],
     console: IO[str] | None = None,
     failure_sink: list[dict[str, str]] | None = None,
+    *,
+    timeout_seconds: float = 14400.0,
+    check_cancelled: Callable[[], None] | None = None,
+    terminator: Callable = terminate_process_tree,
 ) -> tuple[int, list[dict[str, str]]]:
     """将 Fluent 合并输出逐行写入终端与日志。"""
 
@@ -295,59 +301,31 @@ def stream_process_output(
     destination = console if console is not None else sys.stdout
     encoding = locale.getpreferredencoding(False) or "utf-8"
     failures = failure_sink if failure_sink is not None else []
-    for raw_line in process.stdout:
-        line = (
-            raw_line.decode(encoding, errors="replace")
-            if isinstance(raw_line, bytes)
-            else str(raw_line)
+    with closing(
+        iter_process_output(
+            process,
+            timeout_seconds=timeout_seconds,
+            check_cancelled=check_cancelled,
+            terminate=terminator,
         )
-        destination.write(line)
-        destination.flush()
-        log_stream.write(line)
-        log_stream.flush()
-        failures.extend(
-            {"pattern": name, "line": line.rstrip("\r\n")}
-            for name in scan_log_line(line)
-        )
-    return_code = process.wait()
+    ) as lines:
+        for raw_line in lines:
+            line = (
+                raw_line.decode(encoding, errors="replace")
+                if isinstance(raw_line, bytes)
+                else str(raw_line)
+            )
+            destination.write(line)
+            destination.flush()
+            log_stream.write(line)
+            log_stream.flush()
+            failures.extend(
+                {"pattern": name, "line": line.rstrip("\r\n")} for name in scan_log_line(line)
+            )
+    return_code = process.poll()
     if return_code is None:
         raise PipelineError("Fluent 子进程结束后未提供返回码")
     return int(return_code), failures
-
-
-def terminate_process_tree(process: subprocess.Popen[bytes]) -> None:
-    """尽力终止 Fluent 及其 Windows 子进程。"""
-
-    try:
-        if process.poll() is not None:
-            return
-    except (OSError, subprocess.SubprocessError, AttributeError):
-        pass
-    if os.name == "nt" and getattr(process, "pid", None):
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-                shell=False,
-                timeout=10,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
-    try:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
-    except (OSError, subprocess.SubprocessError, AttributeError):
-        try:
-            process.kill()
-        except (OSError, AttributeError):
-            pass
 
 
 def _nonempty_file(path: Path) -> bool:
@@ -366,16 +344,12 @@ def check_artifacts(
     """验收四类求解文件与必需性能报告。"""
 
     directory = Path(output_dir)
-    targets = {
-        suffix: directory / f"{output_name}{suffix}"
-        for suffix in CORE_ARTIFACT_SUFFIXES
-    }
+    targets = {suffix: directory / f"{output_name}{suffix}" for suffix in CORE_ARTIFACT_SUFFIXES}
     targets[PERFORMANCE_REPORT_NAME] = directory / PERFORMANCE_REPORT_NAME
     if require_performance_history:
         targets[PERFORMANCE_HISTORY_NAME] = directory / PERFORMANCE_HISTORY_NAME
     checks = {
-        label: {"path": str(path), "ok": _nonempty_file(path)}
-        for label, path in targets.items()
+        label: {"path": str(path), "ok": _nonempty_file(path)} for label, path in targets.items()
     }
     return all(bool(item["ok"]) for item in checks.values()), checks
 
@@ -484,9 +458,7 @@ def _default_postprocess(case_dir: Path) -> object:
     return postprocess_case(case_dir)
 
 
-def _record_performance_status(
-    status: dict[str, object], postprocess_result: object
-) -> None:
+def _record_performance_status(status: dict[str, object], postprocess_result: object) -> None:
     """从后处理摘要中只提取性能有效性，不复制整组指标。"""
 
     performance: object = postprocess_result
@@ -494,9 +466,7 @@ def _record_performance_status(
         performance = postprocess_result.get("performance", postprocess_result)
     if not isinstance(performance, Mapping):
         status["performance_status"] = "not_reported"
-        status["performance_invalid_reasons"] = [
-            "postprocess_result_missing_performance_status"
-        ]
+        status["performance_invalid_reasons"] = ["postprocess_result_missing_performance_status"]
         return
     value = performance.get("performance_status")
     reasons = performance.get("invalid_reasons", [])
@@ -518,6 +488,9 @@ def run_case(
     postprocess_func: PostprocessCallable | None = None,
     console: IO[str] | None = None,
     terminator: Callable[[subprocess.Popen[bytes]], None] = terminate_process_tree,
+    timeout_seconds: float = 14400.0,
+    probe_timeout_seconds: float = 300.0,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> CaseResult:
     """执行单工况，验收必需产物并自动后处理。"""
 
@@ -526,7 +499,7 @@ def run_case(
     status_path = output_dir / "status.json"
     log_path = output_dir / "fluent.log"
     status = _initial_status(prepared)
-    process_factory = popen_factory or subprocess.Popen
+    process_factory = popen_factory or launch_fluent
     process_postprocess = postprocess_func or _default_postprocess
 
     process: subprocess.Popen[bytes] | None = None
@@ -549,13 +522,13 @@ def run_case(
         raise ValidationError(f"输出目录在执行前已出现：{output_dir}") from exc
 
     try:
+        if check_cancelled is not None:
+            check_cancelled()
         atomic_write_text(prepared.journal_path, prepared.journal_text)
         atomic_write_json(status_path, status)
         with log_path.open("w", encoding="utf-8", newline="\n") as log_stream:
             try:
-                process = process_factory(
-                    list(prepared.command), **_popen_kwargs(root_path)
-                )
+                process = process_factory(list(prepared.command), **_popen_kwargs(root_path))
             except OSError as exc:
                 process_error = f"Fluent 启动失败：{exc}"
                 log_stream.write(process_error + "\n")
@@ -563,12 +536,22 @@ def run_case(
             else:
                 try:
                     return_code, _ = stream_process_output(
-                        process, log_stream, console, log_failures
+                        process,
+                        log_stream,
+                        console,
+                        log_failures,
+                        timeout_seconds=timeout_seconds,
+                        check_cancelled=check_cancelled,
+                        terminator=terminator,
                     )
+                except FluentStopped:
+                    raise
                 except Exception as exc:
+                    status["timed_out"] = isinstance(exc, TimeoutError)
                     process_error = f"Fluent 日志流或进程等待失败：{exc}"
                     stream_complete = False
-                    terminator(process)
+                    if process.poll() is None:
+                        terminator(process)
                     return_code = process.poll()
                     try:
                         log_stream.write(process_error + "\n")
@@ -595,6 +578,8 @@ def run_case(
 
         performance_probe_ok = False
         if solver_ok:
+            if check_cancelled is not None:
+                check_cancelled()
             probe_journal_path = output_dir / PERFORMANCE_PROBE_JOURNAL_NAME
             probe_log_path = output_dir / PERFORMANCE_PROBE_LOG_NAME
             core_argument = next(
@@ -619,9 +604,7 @@ def run_case(
             atomic_write_json(status_path, status)
             with probe_log_path.open("w", encoding="utf-8", newline="\n") as probe_log:
                 try:
-                    probe_process = process_factory(
-                        list(probe_command), **_popen_kwargs(root_path)
-                    )
+                    probe_process = process_factory(list(probe_command), **_popen_kwargs(root_path))
                 except OSError as exc:
                     probe_error = f"Fluent 性能探针启动失败：{exc}"
                     probe_log.write(probe_error + "\n")
@@ -633,11 +616,18 @@ def run_case(
                             probe_log,
                             console,
                             probe_log_failures,
+                            timeout_seconds=probe_timeout_seconds,
+                            check_cancelled=check_cancelled,
+                            terminator=terminator,
                         )
+                    except FluentStopped:
+                        raise
                     except Exception as exc:
+                        status["timed_out"] = isinstance(exc, TimeoutError)
                         probe_error = f"Fluent 性能探针日志流或进程等待失败：{exc}"
                         probe_stream_complete = False
-                        terminator(probe_process)
+                        if probe_process.poll() is None:
+                            terminator(probe_process)
                         probe_return_code = probe_process.poll()
                         probe_log.write(probe_error + "\n")
                         probe_log.flush()
@@ -649,27 +639,17 @@ def run_case(
                 prepared.spec.out,
                 require_performance_history=True,
             )
-            history_ok = bool(
-                artifact_checks.get(PERFORMANCE_HISTORY_NAME, {}).get("ok")
-            )
+            history_ok = bool(artifact_checks.get(PERFORMANCE_HISTORY_NAME, {}).get("ok"))
             probe_process_ok = bool(
-                probe_process is not None
-                and probe_error is None
-                and probe_return_code == 0
+                probe_process is not None and probe_error is None and probe_return_code == 0
             )
             probe_log_ok = bool(
-                probe_process is not None
-                and probe_stream_complete
-                and not probe_log_failures
+                probe_process is not None and probe_stream_complete and not probe_log_failures
             )
-            performance_probe_ok = bool(
-                probe_process_ok and probe_log_ok and history_ok
-            )
+            performance_probe_ok = bool(probe_process_ok and probe_log_ok and history_ok)
             status.update(
                 {
-                    "performance_probe_status": (
-                        "succeeded" if performance_probe_ok else "failed"
-                    ),
+                    "performance_probe_status": ("succeeded" if performance_probe_ok else "failed"),
                     "performance_probe_return_code": probe_return_code,
                     "performance_probe_log_failures": probe_log_failures,
                     "artifact_checks": artifact_checks,
@@ -734,6 +714,26 @@ def run_case(
         )
         atomic_write_json(status_path, status)
         return CaseResult(prepared.spec.case_id, succeeded, status)
+    except FluentStopped as exc:
+        for active in (probe_process, process):
+            if active is not None and active.poll() is None:
+                terminator(active)
+        artifacts_ok, artifact_checks = check_artifacts(output_dir, prepared.spec.out)
+        _finish_status(
+            status,
+            execution_status="stopped",
+            postprocess_status="not_run",
+            return_code=process.poll() if process is not None else None,
+            process_ok=False,
+            log_ok=False,
+            artifacts_ok=artifacts_ok,
+            artifact_checks=artifact_checks,
+            log_failures=log_failures,
+            failure_reason=str(exc),
+        )
+        status["stop_requested"] = True
+        atomic_write_json(status_path, status)
+        return CaseResult(prepared.spec.case_id, False, status)
     except KeyboardInterrupt as exc:
         if probe_process is not None:
             terminator(probe_process)
@@ -767,9 +767,7 @@ def run_case(
             terminator(process)
             return_code = process.poll()
         if artifacts_ok is None:
-            artifacts_ok, artifact_checks = check_artifacts(
-                output_dir, prepared.spec.out
-            )
+            artifacts_ok, artifact_checks = check_artifacts(output_dir, prepared.spec.out)
         status["performance_status"] = "not_evaluated"
         status["performance_invalid_reasons"] = ["execution_failed"]
         _finish_status(

@@ -1,6 +1,9 @@
 """Invocation-scoped run lifecycle for compressor engineering work."""
 
 from __future__ import annotations
+from engine_agent.tooling.contracts import ToolSpec
+from .capabilities import missing_cfd_configuration
+from .domain.identity import _RUN_KINDS
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -1132,9 +1135,7 @@ def _write_presentation_manifest(
             geomturbo_files = sorted(directory.glob("*.geomTurbo"))
         for geomturbo_file in geomturbo_files:
             try:
-                candidate = read_centrifugal_row_periodicities(geomturbo_file).get(
-                    "impeller"
-                )
+                candidate = read_centrifugal_row_periodicities(geomturbo_file).get("impeller")
             except (OSError, UnicodeError, ValueError):
                 continue
             if candidate is not None:
@@ -2300,3 +2301,42 @@ __all__ = [
     "invoke_managed_operation",
     "invoke_managed_tool",
 ]
+
+
+def _runtime_bound_spec(spec: ToolSpec, runtime) -> ToolSpec:
+    """保证所有新旧 feature handler 都在同一请求级 runtime 中执行。"""
+
+    def handler(payload: Any, context: ExecutionContext) -> TaskResult:
+        if (
+            spec.name == "cfd_simulation_tool"
+            and spec.input_model.__name__ == "cfd_simulation_tool"
+        ):
+            missing = missing_cfd_configuration(runtime.config.settings)
+            if missing:
+                return TaskResult(
+                    TaskStatus.ERROR,
+                    message="external_prerequisite_missing",
+                    data={
+                        "status": "error",
+                        "error": "external_prerequisite_missing",
+                        "code": "external_prerequisite_missing",
+                        "missing_configuration": missing,
+                        "completed_steps": [],
+                        "results": {},
+                        "message": ("CFD 外部前置条件未满足，请配置：" + ", ".join(missing)),
+                    },
+                )
+        kind = _RUN_KINDS.get(spec.name)
+        if kind is not None:
+            return invoke_managed_tool(runtime, spec, payload, context, kind=kind)
+        with runtime.bind(context):
+            return spec.handler(payload, context)
+
+    return ToolSpec(
+        name=spec.name,
+        component=spec.component,
+        capability=spec.capability,
+        input_model=spec.input_model,
+        handler=handler,
+        description=spec.description,
+    )

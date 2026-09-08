@@ -8,6 +8,7 @@ contracts, but their source pipelines operate on one self-contained output bundl
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -92,9 +93,15 @@ def publish_component_run(
     explicit_files: Mapping[str, Mapping[str, Any] | str] | None = None,
     logical_directories: Mapping[str, str] | None = None,
     include_all_files: bool = False,
+    result_metadata: Mapping[str, Any] | None = None,
 ) -> tuple[ArtifactRecord, ...]:
     """Atomically publish a component bundle through the canonical manifest."""
 
+    if result_metadata is not None:
+        (run.bundle_dir / "result_source.json").write_text(
+            json.dumps(dict(result_metadata), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        explicit_files = {**dict(explicit_files or {}), "result_source.json": "result_provenance"}
     return run.manager.publish_from_work(
         run.run_context,
         run.bundle_dir,

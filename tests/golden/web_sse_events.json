@@ -17,6 +17,14 @@
       "null",
       "string"
     ],
+    "image_artifact_id": [
+      "null",
+      "string"
+    ],
+    "image_path": [
+      "null",
+      "string"
+    ],
     "json_path": [
       "null",
       "string"
@@ -25,6 +33,10 @@
     "monitor_id": "string",
     "phase": "string",
     "plot_path": [
+      "null",
+      "string"
+    ],
+    "result_image_path": [
       "null",
       "string"
     ],
@@ -655,11 +667,37 @@
         "type": "error"
       },
       "transport": "chat_stream_json"
+    },
+    {
+      "id": "transport_error",
+      "optional_fields": {},
+      "required_fields": {
+        "message": "string",
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "type": "transport_error"
+      },
+      "transport": "progress_sse"
+    },
+    {
+      "id": "resync_required",
+      "optional_fields": {},
+      "required_fields": {
+        "sequence": "integer",
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "type": "resync_required"
+      },
+      "transport": "progress_sse"
     }
   ],
   "producer_contracts": [
     {
-      "callable": "engine_agent.agents.shared.callbacks._send_stream_token",
+      "callable": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_stream_token",
       "event_type": "progress",
       "fields": [
         "stage",
@@ -669,7 +707,7 @@
       "stage": "llm_stream"
     },
     {
-      "callable": "engine_agent.agents.shared.callbacks._send_stream_start",
+      "callable": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_stream_start",
       "event_type": "progress",
       "fields": [
         "stage"
@@ -678,7 +716,7 @@
       "stage": "llm_stream_start"
     },
     {
-      "callable": "engine_agent.agents.shared.callbacks._send_stream_end",
+      "callable": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_stream_end",
       "event_type": "progress",
       "fields": [
         "stage"
@@ -687,7 +725,7 @@
       "stage": "llm_stream_end"
     },
     {
-      "callable": "engine_agent.agents.shared.callbacks._send_thinking",
+      "callable": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_thinking",
       "event_type": "progress",
       "fields": [
         "message",
@@ -698,7 +736,7 @@
       "stage": "thinking"
     },
     {
-      "callable": "engine_agent.agents.shared.callbacks._send_task_result",
+      "callable": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_task_result",
       "event_type": "progress",
       "fields": [
         "image_path",
@@ -769,7 +807,7 @@
         "stage"
       ],
       "invocation_files": [
-        "agents/compressor/optimization.py",
+        "orchestration/adapters/langgraph/compressor/optimization.py",
         "engineering/compressor/optimization/ga.py",
         "engineering/compressor/optimization/llm.py",
         "engineering/compressor/optimization/pso.py",
@@ -790,7 +828,6 @@
       "callable": "engine_agent.engineering.compressor.visualization.service._report",
       "dynamic_fields": [
         "analysis_type",
-        "component_id",
         "current_scheme",
         "display_target",
         "generation_id",
@@ -808,12 +845,13 @@
       ],
       "event_type": "progress",
       "fields": [
+        "component_id",
         "message",
         "progress",
         "stage"
       ],
       "invocation_files": [
-        "agents/compressor/visualization.py",
+        "orchestration/adapters/langgraph/compressor/visualization.py",
         "engineering/compressor/application/services.py",
         "engineering/compressor/cfd/step_post.py",
         "engineering/compressor/geometry/plot.py",
@@ -821,7 +859,7 @@
         "engineering/compressor/visualization/service.py",
         "engineering/performance/application/visualize_overall.py",
         "engineering/turbine/application/geometry.py",
-        "engineering/turbine/component.py"
+        "engineering/turbine/application/postprocess.py"
       ],
       "schema": "progress",
       "stage_parameter": "stage",
@@ -875,7 +913,7 @@
         "engineering/compressor/structural/step.py",
         "engineering/turbine/application/simulate.py",
         "engineering/turbine/application/structural.py",
-        "engineering/turbine/component.py"
+        "engineering/turbine/application/postprocess.py"
       ],
       "schema": "progress",
       "stage_parameter": "stage",
@@ -892,6 +930,9 @@
       ]
     }
   ],
+  "progress_transport_fields": {
+    "sequence": "integer"
+  },
   "transports": {
     "chat_stream_json": {
       "endpoint": "/api/chat/stream",

@@ -1,6 +1,7 @@
 """WP100 map based weakly coupled whole-engine off-design calculation."""
 
 from __future__ import annotations
+from engine_agent.core.provenance import source_metadata
 
 from dataclasses import dataclass
 import math
@@ -16,7 +17,6 @@ from .model_adapter import (
     write_csv_rows,
     write_json,
 )
-
 
 WeakCouplingRunner = Callable[..., tuple[Any, Any, bool]]
 
@@ -71,10 +71,14 @@ def calculate_wp100_weak_coupling(
 ) -> WeakCouplingOutputs:
     """Run one real 0D off-design point with the two packaged WP100 maps."""
 
-    if not isinstance(design_result, Mapping) or not {
-        "ref_params",
-        "ind_vars",
-    } <= design_result.keys():
+    if (
+        not isinstance(design_result, Mapping)
+        or not {
+            "ref_params",
+            "ind_vars",
+        }
+        <= design_result.keys()
+    ):
         raise ValueError("design_result must contain ref_params and ind_vars")
     normalized_condition = _condition(condition)
     normalized_steps = _non_negative_integer(control_steps, "control_steps")
@@ -94,9 +98,7 @@ def calculate_wp100_weak_coupling(
         performance = extract_performance(result)
         mass_flow = extract_compressor_inlet_mass_flow(result)
     error_total = result_error_total(result)
-    usable = bool(
-        converged and performance and mass_flow is not None and error_total is not None
-    )
+    usable = bool(converged and performance and mass_flow is not None and error_total is not None)
     status = "success" if usable else "not_converged"
 
     profile = WP100_WEAK_COUPLING_PROFILE.as_dict()
@@ -104,6 +106,10 @@ def calculate_wp100_weak_coupling(
         root / "weak_coupling_result.json",
         {
             "schema": "engine-agent-weak-coupling-v1",
+            **source_metadata(
+                "reduced_order_model",
+                reference={"name": "WP100 0D model", "maps": ["CompMap_WP100", "TurbMap_WP100"]},
+            ),
             "status": status,
             "converged": bool(converged),
             "condition": {

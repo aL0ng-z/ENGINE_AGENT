@@ -11,11 +11,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
-
-from engine_agent.core.results import TaskResult
-from engine_agent.core.workflow.model import Action, ComponentId, StageOutcome
-from engine_agent.core.workflow.status_policy import task_status_to_stage_status
-from engine_agent.tooling.adapters.request_execution import RequestToolExecution
+from engine_agent.application.ports.component_executor import StageExecutionContext
+from engine_agent.application.ports.tool_invoker import ToolInvoker
+from engine_agent.core.immutable import thaw
+from engine_agent.core.workflow.model import (
+    Action,
+    ComponentId,
+    StageSpec,
+    StageOutcome,
+    StageStatus,
+)
+from engine_agent.core.workflow.status_policy import task_result_to_stage_outcome
 
 _TOOL_BY_ACTION = {
     Action.DESIGN: "combustion_design_tool",
@@ -24,116 +30,37 @@ _TOOL_BY_ACTION = {
     Action.STATUS: "combustion_status_check_tool",
     Action.STOP: "combustion_solve_stop_tool",
 }
-_STAGE_ID_BY_ACTION = {
-    Action.DESIGN: "combustion.design",
-    Action.VISUALIZE: "combustion.visualization",
-    Action.SIMULATE: "combustion.cfd",
-    Action.STATUS: "combustion.status",
-    Action.STOP: "combustion.stop",
-}
 
 
 class CombustionStageExecutor:
-    """燃烧室阶段执行器：五动作统一经正式入口，RUNNING/PENDING/STOPPED 不丢失。"""
+    supported_actions = frozenset(_TOOL_BY_ACTION)
 
-    __slots__ = ("_request_execution",)
-
-    def __init__(self, request_execution: RequestToolExecution) -> None:
-        self._request_execution = request_execution
+    def __init__(self, tools: ToolInvoker):
+        self._tools = tools
 
     def execute(
-        self,
-        stage: Any,
-        context: Any,
+        self, stage: StageSpec, context: StageExecutionContext, resolved_payload: Mapping[str, Any]
     ) -> StageOutcome:
-        del context
-        tool_name = _TOOL_BY_ACTION.get(stage.action)
-        if tool_name is None:
+        if stage.component is not ComponentId.COMBUSTION:
+            raise ValueError("executor component identity mismatch")
+        if stage.action not in _TOOL_BY_ACTION:
             return StageOutcome(
-                stage_id=stage.stage_id,
-                component=ComponentId.COMBUSTION,
-                action=stage.action,
-                status=__import__(
-                    "engine_agent.core.workflow.model", fromlist=["StageStatus"]
-                ).StageStatus.FAILED,
+                stage.stage_id,
+                stage.component,
+                stage.action,
+                StageStatus.FAILED,
                 message=f"unsupported combustion action: {stage.action}",
             )
-        result = self._request_execution.invoke_tool(
-            "combustion",
-            tool_name,
-            dict(stage.parameters),
-            state=None,
+        result = self._tools.invoke(
+            "combustion", _TOOL_BY_ACTION[stage.action], resolved_payload, scope=context.scope
         )
-        return _to_outcome(stage.action, result)
-
-    def execute_design(
-        self,
-        *,
-        target: Mapping[str, Any],
-        candidate_count: int,
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        result = self._request_execution.invoke_tool(
-            "combustion",
-            "combustion_design_tool",
-            {**target, "candidate_count": candidate_count},
-            state=state,
-        )
-        return _to_outcome(Action.DESIGN, result)
-
-    def execute_simulation(
-        self,
-        *,
-        payload: Mapping[str, Any],
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        result = self._request_execution.invoke_tool(
-            "combustion",
-            "combustion_simulation_tool",
-            dict(payload),
-            state=state,
-        )
-        return _to_outcome(Action.SIMULATE, result)
-
-    def execute_status(
-        self,
-        *,
-        run_id: str,
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        result = self._request_execution.invoke_tool(
-            "combustion",
-            "combustion_status_check_tool",
-            {"run_id": run_id},
-            state=state,
-        )
-        return _to_outcome(Action.STATUS, result)
-
-    def execute_stop(
-        self,
-        *,
-        run_id: str,
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        result = self._request_execution.invoke_tool(
-            "combustion",
-            "combustion_solve_stop_tool",
-            {"run_id": run_id},
-            state=state,
-        )
-        return _to_outcome(Action.STOP, result)
+        return task_result_to_stage_outcome(stage, result)
 
 
-def _to_outcome(action: Action, result: TaskResult) -> StageOutcome:
-    return StageOutcome(
-        stage_id=_STAGE_ID_BY_ACTION.get(action, "combustion"),
-        component=ComponentId.COMBUSTION,
-        action=action,
-        status=task_status_to_stage_status(result.status),
-        message=result.message,
-        data=dict(result.data),
-        artifacts=dict(result.artifacts),
-    )
+class CombustionStageInputResolver:
+    def resolve(self, stage: StageSpec, context: StageExecutionContext) -> Mapping[str, Any]:
+        payload = thaw(stage.parameters)
+        return payload
 
 
-__all__ = ["CombustionStageExecutor"]
+__all__ = ["CombustionStageExecutor", "CombustionStageInputResolver"]

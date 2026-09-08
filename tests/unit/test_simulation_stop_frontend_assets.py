@@ -219,6 +219,15 @@ async function fetch(url, options) {{
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
 def test_refresh_restores_stopping_and_terminal_outcome_fields() -> None:
     source = _source()
+    core = PROGRESS_PATH.with_name("core.js").read_text(encoding="utf-8")
+    artifact_helpers = (
+        next(line for line in core.splitlines() if line.startswith("const ARTIFACT_ID_PATTERN"))
+        + "\n"
+        + "\n".join(
+            _javascript_function(core, name)
+            for name in ("artifactDownloadUrl", "artifactUrlFromPayload")
+        )
+    )
     functions = "\n".join(
         _javascript_function(source, name)
         for name in (
@@ -236,6 +245,7 @@ const assert = require('node:assert/strict');
 const persistentRunId = 'r_1111111111111111';
 const monitorId = 'cfx-11111111111111111111';
 const sessionId = 'session-refresh';
+{artifact_helpers}
 let visualizationViewGeneration = 0;
 const resumed = [];
 const window = {{

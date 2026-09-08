@@ -7,6 +7,40 @@
 
 from __future__ import annotations
 
+from engine_agent.core.workflow.model import Action, ComponentId, ExecutionPlan, StageSpec
+from engine_agent.orchestration.planning.compressor_rules import task_base_type as _task_base_type
+
+
+def compressor_execution_plan(tasks, subtypes=None, request_text=""):
+    """将既有任务实例队列编译为共享计划，保留 task ID 与顺序。"""
+    subtypes = subtypes or {}
+    stages = []
+    for index, task_id in enumerate(tasks):
+        base = _task_base_type(task_id)
+        subtype = subtypes.get(task_id)
+        action = (
+            subtype
+            if base == "simulate" and subtype in {"structural", "characteristic", "postprocess"}
+            else base
+        )
+        stages.append(
+            StageSpec(
+                task_id,
+                ComponentId.COMPRESSOR,
+                Action(action),
+                request_text,
+                metadata={
+                    "task_id": task_id,
+                    "task_type": base,
+                    "subtype": subtype,
+                    "task_index": index + 1,
+                    "total_tasks": len(tasks),
+                },
+            )
+        )
+    return ExecutionPlan(stages=tuple(stages))
+
+
 from collections.abc import Callable, Mapping
 from typing import Any
 

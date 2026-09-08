@@ -29,20 +29,7 @@ def normalize_planning_mode(value: object) -> str:
 
 # ==================== 状态定义 ====================
 
-CHARACTERISTIC_CONFIG_DEFAULTS: Dict[str, Any] = {
-    "mode": "line",
-    "speed_fractions": [1.0],
-    "design_speed_rpm": 61000.0,
-    # None 表示会话尚未显式覆盖；执行时再从已发布 CFD 工况恢复。
-    "initial_back_pressure": None,
-    "pressure_step": 5000,
-    "min_choke_pressure": 100000,
-    "max_stall_pressure": 250000,
-    "max_iterations": 50,
-    "binary_search_tolerance": 500,
-    "generate_plots": True,
-}
-
+from engine_agent.orchestration.domain.characteristic import CHARACTERISTIC_CONFIG_DEFAULTS
 
 # 22D 离心参数唯一合同：Agent 投影与工程实现共用 engineering 的单一数据源，
 # 不再维护第二份硬编码行（Phase 8）。tests/unit/test_blade_domain.py 锁定
@@ -197,12 +184,12 @@ class MultiAgentState(TypedDict, total=False):
     pending_task_decision: Optional[Dict[str, Any]]
     _task_dispatches: List[Dict[str, Any]]
     _turn_run_ids: List[str]
+    _compressor_stage_outcomes: Dict[str, Dict[str, Any]]
     pending_follow_up_tasks: List[str]
     modified_schemes: List[int]
     _selected_schemes: List[int]
     _optimization_schemes: List[int]
     _visualization_all_schemes: List[Dict[str, Any]]
-    _component_requirement_query: bool
     _pending_material_config: Dict[str, Any]
     simulation_scheme_indices: List[int]
     simulation_analysis_types: List[str]

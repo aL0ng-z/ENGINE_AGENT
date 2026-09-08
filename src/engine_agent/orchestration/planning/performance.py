@@ -11,7 +11,9 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from engine_agent.orchestration.parsing.common import negates
+from engine_agent.orchestration.parsing.common import negates, is_rp3_lhv
+from engine_agent.orchestration.parsing.quantities import overall_validation_error
+from engine_agent.orchestration.parsing.quantities import requested_overall_candidate_count
 from engine_agent.orchestration.parsing.quantities import (
     implicit_overall_target_update,
     overall_has_result_request,
@@ -139,3 +141,68 @@ def overall_plan_projection(
 
 
 __all__ = ["detect_overall_action", "overall_plan_projection"]
+
+
+def recover_overall_target_from_candidates(
+    component_state: Mapping[str, Any], target: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Repair the known legacy corruption caused by parsing a scheme number.
+
+    A successful overall design stores its immutable request target on every
+    candidate.  That record is the authoritative recovery source when a prior
+    failed read-only turn left an out-of-range target in the workspace.
+    """
+
+    current = dict(target)
+    if overall_validation_error(current, 1, "en") is None:
+        return current
+    candidates = component_state.get("candidates")
+    if not isinstance(candidates, list):
+        return current
+    selected = int(component_state.get("selected_scheme_index") or 1)
+    ordered = sorted(
+        (item for item in candidates if isinstance(item, Mapping)),
+        key=lambda item: 0 if int(item.get("rank") or -1) == selected else 1,
+    )
+    aliases = {
+        "altitude_m": ("altitude_m", "FlightInFlow_alt"),
+        "mach": ("mach", "FlightInFlow_ma"),
+        "target_thrust_n": ("target_thrust_n", "Thrust"),
+        "compressor_inlet_actual_mass_flow_kg_s": (
+            "compressor_inlet_actual_mass_flow_kg_s",
+            "Compressor_mfr_in",
+        ),
+    }
+    for candidate in ordered:
+        saved = candidate.get("target")
+        if not isinstance(saved, Mapping):
+            continue
+        recovered: dict[str, Any] = {}
+        for canonical, names in aliases.items():
+            value = next((saved[name] for name in names if saved.get(name) is not None), None)
+            if value is not None:
+                recovered[canonical] = value
+        saved_fuel = str(saved.get("fuel_type") or "").upper()
+        saved_lhv = saved.get("fuel_lower_heating_value_kj_kg", saved.get("Burner_fhv"))
+        if saved_fuel == "RP3" or is_rp3_lhv(saved_lhv):
+            recovered["fuel_type"] = "RP3"
+        if overall_validation_error(recovered, 1, "en") is None:
+            return recovered
+    return current
+
+
+def overall_design_parameters(text, target, component_state, language):
+    """编译总体设计输入；保持候选数、校验及生成序列语义。"""
+    requested = requested_overall_candidate_count(text)
+    count = 10 if requested is None else requested
+    error = overall_validation_error(target, count, language)
+    if error:
+        raise ValueError(error)
+    return {
+        **target,
+        "candidate_count": count,
+        "generation_sequence": int(component_state.get("generation_sequence") or 0) + 1,
+        "request_include_parameters": bool(
+            re.search(r"设计参数|循环参数|design parameters?|cycle parameters?", text, re.I)
+        ),
+    }

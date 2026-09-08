@@ -13,6 +13,7 @@ from copy import deepcopy
 from typing import Any
 
 from engine_agent.core.workflow.model import StageOutcome
+from engine_agent.core.immutable import thaw
 
 
 class LegacyStateMapper:
@@ -23,7 +24,22 @@ class LegacyStateMapper:
     run_id、selected_scheme_indices 等），保留旧字段合同。
     """
 
-    __slots__ = ()
+    __slots__ = ("_state",)
+
+    def __init__(self, state: dict[str, Any]):
+        self._state = state
+
+    def stage_started(self, stage, context) -> None:
+        pass
+
+    def stage_finished(self, stage, outcome, context) -> None:
+        """只写兼容 DTO；工具 checkpoint 继续由 RequestToolExecution 保存。"""
+        self._state["component_workspaces"] = thaw(context.scope.workspace_snapshot)
+        if self._state.get("component_id") == stage.component.value:
+            workspace = self._state["component_workspaces"].get(stage.component.value, {})
+            self._state["component_state"] = workspace.get("component_state", {})
+            if "design_params" in workspace:
+                self._state["design_params"] = workspace["design_params"]
 
     @staticmethod
     def to_execution_scope(
@@ -76,7 +92,7 @@ class LegacyStateMapper:
         workspace["component_state"] = deepcopy(dict(component_state))
         workspaces[component_id] = workspace
         new_state["component_workspaces"] = workspaces
-        data = dict(outcome.data)
+        data = thaw(outcome.data)
         run_id = data.get("run_id")
         if isinstance(run_id, str) and run_id:
             new_state.setdefault("run_id", run_id)

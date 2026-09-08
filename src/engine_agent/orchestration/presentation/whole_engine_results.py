@@ -7,10 +7,12 @@ orchestration.parsing 的既有验证原语。
 """
 
 from __future__ import annotations
+from engine_agent.orchestration.planning.performance import recover_overall_target_from_candidates
 
 import math
 from collections.abc import Mapping
 from typing import Any
+from engine_agent.core.provenance import result_provenance
 
 from engine_agent.orchestration.parsing.common import is_rp3_lhv
 from engine_agent.orchestration.parsing.quantities import overall_validation_error
@@ -24,52 +26,33 @@ from engine_agent.orchestration.presentation.combustion_results import (
 )
 
 
-def recover_overall_target_from_candidates(
-    component_state: Mapping[str, Any], target: Mapping[str, Any]
-) -> dict[str, Any]:
-    """Repair the known legacy corruption caused by parsing a scheme number.
-
-    A successful overall design stores its immutable request target on every
-    candidate.  That record is the authoritative recovery source when a prior
-    failed read-only turn left an out-of-range target in the workspace.
-    """
-
-    current = dict(target)
-    if overall_validation_error(current, 1, "en") is None:
-        return current
-    candidates = component_state.get("candidates")
-    if not isinstance(candidates, list):
-        return current
-    selected = int(component_state.get("selected_scheme_index") or 1)
-    ordered = sorted(
-        (item for item in candidates if isinstance(item, Mapping)),
-        key=lambda item: 0 if int(item.get("rank") or -1) == selected else 1,
-    )
-    aliases = {
-        "altitude_m": ("altitude_m", "FlightInFlow_alt"),
-        "mach": ("mach", "FlightInFlow_ma"),
-        "target_thrust_n": ("target_thrust_n", "Thrust"),
-        "compressor_inlet_actual_mass_flow_kg_s": (
-            "compressor_inlet_actual_mass_flow_kg_s",
-            "Compressor_mfr_in",
-        ),
-    }
-    for candidate in ordered:
-        saved = candidate.get("target")
-        if not isinstance(saved, Mapping):
-            continue
-        recovered: dict[str, Any] = {}
-        for canonical, names in aliases.items():
-            value = next((saved[name] for name in names if saved.get(name) is not None), None)
-            if value is not None:
-                recovered[canonical] = value
-        saved_fuel = str(saved.get("fuel_type") or "").upper()
-        saved_lhv = saved.get("fuel_lower_heating_value_kj_kg", saved.get("Burner_fhv"))
-        if saved_fuel == "RP3" or is_rp3_lhv(saved_lhv):
-            recovered["fuel_type"] = "RP3"
-        if overall_validation_error(recovered, 1, "en") is None:
-            return recovered
-    return current
+def _performance_heading(component: str, performance: Mapping[str, Any], language: str) -> str:
+    provenance = result_provenance(performance)
+    name = {"compressor": "压气机", "turbine": "涡轮", "combustion": "燃烧室"}[component]
+    if provenance["solver_executed"]:
+        solver = "Fluent" if component == "combustion" else "CFD"
+        title = (
+            f"\nFinal {component} {solver} performance"
+            if language == "en"
+            else f"\n{name}最终 {solver} 性能"
+        )
+        if performance.get("accepted") is False:
+            title += " (acceptance failed)" if language == "en" else "（未通过验收）"
+    else:
+        kind = provenance["source_kind"]
+        labels = {
+            "surrogate": ("代理模型", "surrogate"),
+            "reference_map": ("参考图", "reference map"),
+            "demo_projection": ("演示", "demo"),
+            "reduced_order_model": ("降阶模型", "reduced-order model"),
+        }
+        zh, en = labels.get(kind, ("来源未知", "unknown source"))
+        title = (
+            f"\nSaved {component} performance ({en})"
+            if language == "en"
+            else f"\n{name}保存的性能（{zh}）"
+        )
+    return title + (":" if language == "en" else "：")
 
 
 def whole_engine_performance_lines(
@@ -102,7 +85,7 @@ def whole_engine_performance_lines(
         if isinstance(compressor, Mapping):
             lines.extend(
                 [
-                    "\nFinal compressor CFD performance:",
+                    _performance_heading("compressor", compressor, language),
                     f"- Mass flow: {display_number(compressor.get('MassOut'))} kg/s",
                     f"- Total pressure ratio: {display_number(compressor.get('PressRatio'))}",
                     f"- Isentropic efficiency: {display_percent_fraction(compressor.get('IsEff2'))}",
@@ -115,7 +98,7 @@ def whole_engine_performance_lines(
             efficiency = turbine.get("isEff", turbine.get("efficiency"))
             lines.extend(
                 [
-                    "\nFinal turbine CFD performance:",
+                    _performance_heading("turbine", turbine, language),
                     f"- Mass flow: {display_number(mass_flow)} kg/s",
                     f"- Expansion ratio: {display_number(ratio)}",
                     f"- Isentropic efficiency: {display_percent_fraction(efficiency)}",
@@ -129,7 +112,7 @@ def whole_engine_performance_lines(
                 flows = combustion_full_annulus_flows(combustion)
                 lines.extend(
                     [
-                        "\nFinal combustor Fluent performance:",
+                        _performance_heading("combustion", combustion, language),
                         f"- Full-annulus air mass flow: {display_number(flows.get('air_in'))} kg/s",
                         f"- Full-annulus fuel mass flow: {display_number(flows.get('fuel_in'))} kg/s",
                         f"- Total-pressure loss: {display_number(metrics.get('total_pressure_loss_pct'))}%",
@@ -148,7 +131,7 @@ def whole_engine_performance_lines(
     if isinstance(overall, Mapping):
         lines.extend(
             [
-                "\n总体实际性能：",
+                "\n总体热力设计点性能：",
                 f"- 实际推力：{display_number(overall.get('Actual_Thrust'))} N",
                 f"- SFC：{display_number(overall.get('SFC'))}",
                 "- 单位流量推力：" f"{display_number(overall.get('Thrust_Specific'))}",
@@ -169,7 +152,7 @@ def whole_engine_performance_lines(
     if isinstance(compressor, Mapping):
         lines.extend(
             [
-                "\n压气机最终 CFD 性能：",
+                _performance_heading("compressor", compressor, language),
                 f"- 流量：{display_number(compressor.get('MassOut'))} kg/s",
                 f"- 总压比：{display_number(compressor.get('PressRatio'))}",
                 "- 等熵效率：" f"{display_percent_fraction(compressor.get('IsEff2'))}",
@@ -182,7 +165,7 @@ def whole_engine_performance_lines(
         efficiency = turbine.get("isEff", turbine.get("efficiency"))
         lines.extend(
             [
-                "\n涡轮最终 CFD 性能：",
+                _performance_heading("turbine", turbine, language),
                 f"- 流量：{display_number(mass_flow)} kg/s",
                 f"- 膨胀比：{display_number(ratio)}",
                 f"- 等熵效率：{display_percent_fraction(efficiency)}",
@@ -196,7 +179,7 @@ def whole_engine_performance_lines(
             flows = combustion_full_annulus_flows(combustion)
             lines.extend(
                 [
-                    "\n燃烧室最终 Fluent 性能：",
+                    _performance_heading("combustion", combustion, language),
                     f"- 全环空气质量流量：{display_number(flows.get('air_in'))} kg/s",
                     f"- 全环燃料质量流量：{display_number(flows.get('fuel_in'))} kg/s",
                     "- 总压损失：" f"{display_number(metrics.get('total_pressure_loss_pct'))}%",
@@ -363,9 +346,9 @@ def existing_integrated_performance_lines(
         ]
     lines = [
         (
-            "Here is the final saved performance from the latest coupled whole-engine test; no rerun was performed."
+            "Here is the latest saved whole-engine performance, with its recorded sources; no rerun was performed."
             if language == "en"
-            else "以下是本会话最近一次整机测试的最终实际性能；没有重新运行。"
+            else "以下是本会话保存的最新整机性能及其来源；没有重新运行。"
         )
     ]
     lines.extend(

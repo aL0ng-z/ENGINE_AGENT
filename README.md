@@ -149,7 +149,7 @@ conda run -n turbo-agent python -c "from engine_agent.cli import web_main; raise
 
 ## 开发验证
 
-普通自动化测试不会主动启动商业求解器（真实求解器测试在 `tests/external`，默认排除）：
+非外部测试在收集前隔离默认 Settings、SQLite 和运行目录，并拒绝访问真实 `.env`、`var`、网络或商业程序。三项仍依赖本机 WP100 资产的测试通过 `external_assets` 单独排除；外部验收待另行授权。全部使用现有 `turbo-agent`，不安装或升级依赖：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\src"
@@ -159,3 +159,5 @@ conda run -n turbo-agent python -m pytest -q tests/contract/test_architecture_bo
 ```
 
 变更和真实验收记录见 `docs/DevLog.md`。
+
+Phase 14–22 的实际生产接线、测试失败逐项处置及环境风险见 [架构与验收记录](docs/architecture/clean-architecture.md)。CLI 显式取得运行目录 owner 后恢复，退出时关闭；WSGI 兼容入口惰性初始化，同一运行目录只能有一个恢复 owner。

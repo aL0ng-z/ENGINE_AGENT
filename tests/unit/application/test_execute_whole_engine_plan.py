@@ -10,7 +10,9 @@ from typing import Any
 from engine_agent.application.workflows.execute_whole_engine_plan import (
     ExecuteWholeEnginePlan,
 )
-from engine_agent.composition.services import build_whole_engine_plan
+from engine_agent.composition.services import build_whole_engine_plan, build_whole_engine_use_case
+from engine_agent.application.workflows.context import ExecutionScopeSnapshot, StageContextSnapshot
+from engine_agent.core.workflow.model import ExecutionPlan, StageSpec, StageOutcome, StageStatus, ComponentId, Action
 
 _TARGET = {
     "altitude_m": 10000.0,
@@ -22,18 +24,8 @@ _TARGET = {
 
 
 def test_build_plan_matches_legacy_pipeline_fields():
-    dispatched: dict[str, Any] = {}
-
-    def dispatcher(**kwargs):
-        dispatched.update(kwargs)
-        return {"pipeline_status": "success"}
-
-    use_case = ExecuteWholeEnginePlan(
-        plan_builder=build_whole_engine_plan(compressor_default_iterations=30),
-        stage_dispatcher=dispatcher,
-    )
     request_text = "整机全流程带结构强度与特性线、弱耦合，用30核10轮"
-    plan = use_case._plan_builder(request_text=request_text, target=_TARGET)
+    plan = build_whole_engine_plan(compressor_default_iterations=30)(request_text=request_text, target=_TARGET)
 
     pipeline = plan["pipeline"]
     options = plan["options"]
@@ -56,14 +48,7 @@ def test_build_plan_matches_legacy_pipeline_fields():
 
 
 def test_minimal_plan_excludes_conditional_stages():
-    def dispatcher(**kwargs):
-        return {}
-
-    use_case = ExecuteWholeEnginePlan(
-        plan_builder=build_whole_engine_plan(),
-        stage_dispatcher=dispatcher,
-    )
-    plan = use_case._plan_builder(
+    plan = build_whole_engine_plan()(
         request_text="从总体出发串联压气机、燃烧室和涡轮全流程",
         target=_TARGET,
     )
@@ -76,27 +61,20 @@ def test_minimal_plan_excludes_conditional_stages():
     assert stage_order[-1] == "overall.summary"
 
 
-def test_execute_delegates_to_injected_dispatcher():
-    captured: dict[str, Any] = {}
-
-    def dispatcher(**kwargs):
-        captured.update(kwargs)
-        return {"pipeline_status": "success", "summary": {}}
-
-    use_case = ExecuteWholeEnginePlan(
-        plan_builder=build_whole_engine_plan(),
-        stage_dispatcher=dispatcher,
-    )
-    result = use_case.execute(
-        request_text="整机全流程",
-        target=_TARGET,
-        component_state={},
-        state={"execution_id": "task_20260906_we"},
-    )
-    assert result["pipeline_status"] == "success"
-    assert captured["plan"]["pipeline_version"] == "whole-engine-pipeline-v1"
-    assert captured["request_text"] == "整机全流程"
-    assert captured["state"]["execution_id"] == "task_20260906_we"
+def test_execute_preserves_raw_status_and_restores_without_replay():
+    calls = []
+    class Executor:
+        def execute(self, stage, context, resolved_payload):
+            calls.append(stage.stage_id)
+            return StageOutcome(stage.stage_id, stage.component, stage.action, StageStatus.PARTIAL, data={"accepted": False})
+    plan = ExecutionPlan((StageSpec("overall.design", ComponentId.PERFORMANCE, Action.DESIGN, ""),))
+    context = StageContextSnapshot(ExecutionScopeSnapshot("session", "turn", "execution"))
+    use_case = build_whole_engine_use_case(executor=Executor())
+    result = use_case.execute(plan, context)
+    restored = use_case.execute(plan, StageContextSnapshot(ExecutionScopeSnapshot("session", "turn", "execution", workspace_snapshot=result.workspaces)), completed=result.outcome)
+    assert calls == ["overall.design"]
+    assert restored.outcome.stages[0].status is StageStatus.PARTIAL
+    assert restored.workspaces["performance"]["component_state"]["accepted"] is False
 
 
 def test_use_case_does_not_import_agents_or_web_or_orchestration():

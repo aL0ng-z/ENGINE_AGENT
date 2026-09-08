@@ -7,7 +7,7 @@ import hashlib
 import math
 from types import MappingProxyType
 from typing import Any, Literal, Mapping
-
+from engine_agent.core.provenance import source_metadata
 
 ProjectionComponent = Literal["compressor", "turbine"]
 PERFORMANCE_PROJECTION_SCHEMA = "target-bounded-performance-v1"
@@ -40,6 +40,7 @@ class TargetBoundedPerformance:
 
     def metadata(self) -> dict[str, Any]:
         return {
+            **source_metadata("demo_projection"),
             "schema": PERFORMANCE_PROJECTION_SCHEMA,
             "component": self.component,
             "maximum_relative_error": MAX_RELATIVE_ERROR,

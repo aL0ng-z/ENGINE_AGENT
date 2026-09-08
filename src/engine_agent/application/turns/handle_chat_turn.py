@@ -27,6 +27,7 @@ from ..ports.workflow_runner import WorkflowRunner
 from .commands import ChatTurnCommand
 from .responses import (
     ChatTurnResponse,
+    ChatTurnKind,
     busy,
     conflict,
 )
@@ -95,7 +96,7 @@ class HandleChatTurn:
         workflow: Any,
     ) -> ChatTurnResponse:
         session_id = command.session_id
-        turn_id = command.turn_id
+        turn_id = command.turn_id or self._ids.new_turn_id()
         user_message = command.user_message
         language = command.language
         workspace_component_id = command.workspace_component_id
@@ -346,7 +347,7 @@ class HandleChatTurn:
                     },
                     turn_id=turn_id,
                 )
-                return ChatTurnResponse(200, response_data)
+                return ChatTurnResponse(ChatTurnKind.WAITING_FOR_USER, response_data)
 
             final_error = final_state.get("error_message")
             assistant_message = self._extract_final(final_state)
@@ -429,7 +430,10 @@ class HandleChatTurn:
                 },
                 turn_id=turn_id,
             )
-            return ChatTurnResponse(422 if final_error else 200, response_data)
+            return ChatTurnResponse(
+                ChatTurnKind.WORKFLOW_FAILED if final_error else ChatTurnKind.COMPLETED,
+                response_data,
+            )
         except Exception as exc:
             traceback.print_exc()
             if memory is not None and workflow_state is not None:
@@ -484,7 +488,7 @@ class HandleChatTurn:
                     "turn_id": turn_id,
                 }
             )
-            return ChatTurnResponse(500, payload)
+            return ChatTurnResponse(ChatTurnKind.INTERNAL_FAILURE, payload)
         finally:
             if memory_token is not None:
                 self._registry.deactivate(memory_token)

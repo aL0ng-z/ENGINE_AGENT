@@ -13,6 +13,7 @@ from engine_agent.agents.compressor import (
 )
 from engine_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
 from engine_agent.agents.state import AgentNames
+from engine_agent.agents.session.model import ConversationMemory
 from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 
 
@@ -21,7 +22,7 @@ class _CoordinatorMemory:
         return {"conversation_history": []}
 
 
-class _OptimizationMemory:
+class _OptimizationMemory(ConversationMemory):
     def get_active_task_id(self):
         return "task_20260724_110000_pso"
 
@@ -34,10 +35,13 @@ class _OptimizationMemory:
         return f"C:\\tmp\\{task_id}_scheme{scheme_index}_v{version}.csv"
 
 
-class _WorkflowMemory:
+class _WorkflowMemory(ConversationMemory):
+    # 本替身自行记录版本；不宣称支持受管理制品的恢复扫描接口。
+    get_scheme_version_info = None
+
     def __init__(self, task_id: str) -> None:
+        super().__init__()
         self.task_id = task_id
-        self.current_state = {}
         self.scheme_versions = {(task_id, scheme_index): 1 for scheme_index in range(1, 6)}
         self.optimization_records = []
         self.version_records = []

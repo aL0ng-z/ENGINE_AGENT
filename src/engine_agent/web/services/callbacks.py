@@ -9,8 +9,8 @@ import re
 from typing import Any
 
 from engine_agent.agents.session import SessionRegistry
-from engine_agent.agents.shared.callbacks import bind_task_result_callback
-from engine_agent.agents.state import bind_agent_status_callback
+from engine_agent.orchestration.adapters.langgraph.shared.callbacks import bind_task_result_callback
+from engine_agent.orchestration.adapters.langgraph.state import bind_agent_status_callback
 
 from .artifacts import ArtifactService
 from .progress import ProgressBroker
@@ -167,10 +167,7 @@ class EngineeringCallbackBinder:
     @contextmanager
     def bind(self, session_id: str, turn_id: str | None = None) -> Iterator[None]:
         def callback(payload: Mapping[str, Any]) -> None:
-            if (
-                self.session_registry is not None
-                and payload.get("stage") == "thinking"
-            ):
+            if self.session_registry is not None and payload.get("stage") == "thinking":
                 try:
                     self.session_registry.get(session_id).add_agent_update(
                         str(payload.get("message") or ""),
@@ -179,10 +176,7 @@ class EngineeringCallbackBinder:
                     )
                 except Exception as exc:
                     # 展示事件的持久化不能破坏工程任务或 SSE 主链路。
-                    print(
-                        "[AgentUpdate] 持久化失败: "
-                        f"{type(exc).__name__}"
-                    )
+                    print("[AgentUpdate] 持久化失败: " f"{type(exc).__name__}")
             self.progress.forward_engineering_event(
                 session_id,
                 payload,

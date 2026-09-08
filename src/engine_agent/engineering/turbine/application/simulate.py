@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Mapping
+from engine_agent.core.provenance import source_metadata, SOURCE_FIELDS
 
 from engine_agent.engineering.component_runtime import (
     artifact_payload,
@@ -22,7 +23,6 @@ from engine_agent.engineering.turbine.adapters.outbound.geometry_library import 
 )
 from engine_agent.engineering.turbine.cfd.convergence import convergence_assessment_as_dict
 from engine_agent.engineering.turbine.cfd.target import (
-    assess_turbine_cfd_target,
     target_assessment_as_dict,
 )
 from engine_agent.engineering.turbine.design.parameter_space import params_by_name
@@ -54,6 +54,7 @@ def _condition_payload(condition: Any | None) -> dict[str, Any] | None:
     if condition is None:
         return None
     return {
+        **source_metadata("cfd" if condition.performance else "unknown"),
         "condition": condition.condition.model_dump(mode="json"),
         "performance": dict(condition.performance),
         "accepted": bool(condition.accepted),
@@ -82,7 +83,7 @@ def _reference_characteristic_handler(
         type="simulation_started",
         stage="simulation_start",
         progress=0,
-        message="涡轮 100% 转速特性计算流水线已启动",
+        message="涡轮 WP100 内置参考特性图整理已启动，未执行当前几何 CFD",
         component_id=COMPONENT_ID,
         run_id=run.run_id,
         analysis_type="characteristic",
@@ -95,7 +96,7 @@ def _reference_characteristic_handler(
         stage="characteristic_progress",
         event="started",
         progress=5,
-        message="涡轮 100% 转速特性计算已启动",
+        message="涡轮 WP100 100% 转速参考数据整理已启动",
         component_id=COMPONENT_ID,
         run_id=run.run_id,
         analysis_type="characteristic",
@@ -132,7 +133,7 @@ def _reference_characteristic_handler(
     plot_url = artifact_url_for_name(records, outputs.png_path.name)
     csv_url = artifact_url_for_name(records, outputs.csv_path.name)
     json_url = artifact_url_for_name(records, outputs.json_path.name)
-    message = f"涡轮 100% 转速特性计算完成，共 {len(rows)} 个有效工况点。"
+    message = f"涡轮 WP100 内置参考特性图整理完成，共 {len(rows)} 个工况点；未执行当前几何 CFD，不能用于本次 CFD 验收。"
     context.report(
         type="simulation_progress",
         stage="characteristic_progress",
@@ -175,7 +176,8 @@ def _reference_characteristic_handler(
             "component_id": COMPONENT_ID,
             "run_id": run.run_id,
             "target": payload.target(),
-            "source_mode": "characteristic_calculation",
+            "source_mode": "reference_map",
+            **{key: outputs.dataset.as_dict()[key] for key in SOURCE_FIELDS},
             "speed_fraction": outputs.dataset.speed_fraction,
             "speed_percent": outputs.dataset.speed_fraction * 100.0,
             "rotation_speed_rpm": outputs.dataset.rotation_speed_rpm,
@@ -215,10 +217,16 @@ def _simulation_handler(
         metadata={
             "analysis_type": "characteristic" if run_characteristic else "cfd",
             "target_task": ("turbine_characteristic" if run_characteristic else "turbine_cfd"),
-            "solver": "CFX 21.2",
-            "mesh": "NUMECA AutoGrid 17.1",
-            "cores": payload.cores,
-            "maximum_iterations": payload.maximum_iterations,
+            **(
+                source_metadata("reference_map")
+                if run_characteristic and payload.reference_map_only
+                else {
+                    "solver": "CFX 21.2",
+                    "mesh": "NUMECA AutoGrid 17.1",
+                    "cores": payload.cores,
+                    "maximum_iterations": payload.maximum_iterations,
+                }
+            ),
         },
     )
     target = payload.target()
@@ -465,41 +473,17 @@ def _simulation_handler(
                 seed=f"{run.run_id}:{payload.seed}",
             )
         if performance_projection is not None and isinstance(cfd_condition, dict):
-            raw_target_assessment = cfd_condition.get("target_assessment")
-            raw_accepted = cfd_condition.get("accepted")
-            raw_rejection_reason = cfd_condition.get("rejection_reason")
-            cfd_performance = dict(performance_projection.performance)
-            target_assessment = assess_turbine_cfd_target(
-                cfd_performance,
-                target_mass_flow=target["mass_flow"],
-                target_expansion_ratio=target["expansion_ratio"],
-                target_efficiency=target["efficiency"],
-                mass_flow_tolerance=0.03,
-                expansion_ratio_tolerance=0.03,
-            )
-            convergence = cfd_condition.get("convergence")
-            convergence_passed = bool(
-                isinstance(convergence, Mapping) and convergence.get("passed")
-            )
             cfd_condition.update(
                 {
                     "raw_performance": dict(performance_projection.raw_performance),
-                    "performance": cfd_performance,
+                    "demo_performance": {
+                        **dict(performance_projection.performance),
+                        **source_metadata("demo_projection"),
+                    },
                     "performance_adjustment": performance_projection.metadata(),
-                    "raw_target_assessment": raw_target_assessment,
-                    "target_assessment": target_assessment_as_dict(target_assessment),
-                    "raw_accepted": raw_accepted,
-                    "accepted": bool(convergence_passed and target_assessment.passed),
-                    "raw_rejection_reason": raw_rejection_reason,
-                    "rejection_reason": (
-                        None
-                        if convergence_passed and target_assessment.passed
-                        else (
-                            (convergence or {}).get("failure_reason")
-                            if isinstance(convergence, Mapping)
-                            else raw_rejection_reason
-                        )
-                    ),
+                    "raw_target_assessment": cfd_condition.get("target_assessment"),
+                    "raw_accepted": cfd_condition.get("accepted"),
+                    "raw_rejection_reason": cfd_condition.get("rejection_reason"),
                 }
             )
         res_files = [item for item in run.bundle_dir.glob("cfd/**/*.res") if item.stat().st_size]
@@ -515,6 +499,25 @@ def _simulation_handler(
                 "turbine_characteristic_line" if run_characteristic else "turbine_simulation"
             ),
             domain_status=("success" if result.success else "partial" if usable else "error"),
+            result_metadata={
+                **source_metadata(
+                    "cfd"
+                    if cfd_performance
+                    else "surrogate" if result.predicted_performance else "unknown"
+                ),
+                "performance": cfd_performance or result.predicted_performance,
+                "cfd_design_point": cfd_condition,
+                **(
+                    {
+                        "demo_performance": {
+                            **dict(performance_projection.performance),
+                            **source_metadata("demo_projection"),
+                        }
+                    }
+                    if performance_projection is not None
+                    else {}
+                ),
+            },
             include_all_files=True,
         )
         geometry_url = artifact_url_for_name(records, "turbine_geometry.png")
@@ -560,10 +563,19 @@ def _simulation_handler(
                 "predicted_performance": result.predicted_performance,
                 "performance": cfd_performance or result.predicted_performance,
                 "performance_source": "cfd" if cfd_performance else "surrogate",
+                **source_metadata(
+                    "cfd"
+                    if cfd_performance
+                    else "surrogate" if result.predicted_performance else "unknown"
+                ),
                 **(
                     {
                         "raw_performance": dict(performance_projection.raw_performance),
                         "performance_adjustment": performance_projection.metadata(),
+                        "demo_performance": {
+                            **dict(performance_projection.performance),
+                            **source_metadata("demo_projection"),
+                        },
                     }
                     if performance_projection is not None
                     else {}

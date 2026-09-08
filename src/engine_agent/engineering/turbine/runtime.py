@@ -14,6 +14,7 @@ from engine_agent.engineering.turbine.config import (
 from engine_agent.platform.paths import RuntimePaths
 from engine_agent.platform.settings import Settings
 from engine_agent.tooling.contracts import ComponentModule, ToolSpec
+from engine_agent.engineering.turbine.application.ports import TurbineEngineeringIO
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +24,7 @@ class TurbineRuntime:
     assets_root: Path
     monitor_launcher: Callable[..., Any]
     viewer_launcher: Callable[..., Any]
+    engineering_io: TurbineEngineeringIO
 
     @property
     def model_dir(self) -> Path:
@@ -50,6 +52,7 @@ def _pipeline_settings(
 ) -> PipelineSettings:
     settings = runtime.settings
     return PipelineSettings(
+        _environment=settings.environment,
         runs_root=bundle_parent,
         autogrid_executable=_path(
             settings.numeca_executable,

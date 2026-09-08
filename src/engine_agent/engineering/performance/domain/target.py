@@ -12,7 +12,7 @@ import math
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from engine_agent.engineering.combustion.common import COMBUSTION_SECTOR_COUNT
+from engine_agent.core.component_contracts import COMBUSTION_SECTOR_COUNT
 
 COMPONENT_ID = "performance"
 

@@ -199,6 +199,12 @@
       "methods": [
         "GET"
       ],
+      "route": "/api/progress/<session_id>/snapshot"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
       "route": "/api/sessions"
     },
     {
@@ -296,10 +302,12 @@
     "core_fields": {
       "message": "string",
       "progress": "integer",
+      "sequence": "integer",
       "stage": "string",
       "type": "string"
     },
-    "frame_prefix": "data: ",
+    "data_prefix": "data: ",
+    "frame_prefix": "id: ",
     "headers": {
       "Cache-Control": "no-cache, no-transform",
       "X-Accel-Buffering": "no"

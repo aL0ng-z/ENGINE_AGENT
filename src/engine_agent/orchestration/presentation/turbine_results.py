@@ -7,6 +7,7 @@
 """
 
 from __future__ import annotations
+from engine_agent.core.provenance import result_provenance
 
 from collections.abc import Mapping
 from typing import Any
@@ -295,8 +296,11 @@ def turbine_summary_message(
     elif action == "simulate":
         lines = [f"涡轮方案{scheme_index}设计点仿真任务完成。"]
         lines.extend(turbine_target_lines(result.get("target")))
-        source = str(result.get("performance_source") or "cfd")
-        title = "CFD实际性能：" if source == "cfd" else "代理模型预测性能："
+        provenance = result_provenance(result)
+        source = provenance["source_kind"]
+        title = {"cfd": "CFD实际性能：", "surrogate": "代理模型预测性能："}.get(
+            source, "来源未确认的性能："
+        )
         lines.extend(turbine_performance_lines(title, result.get("performance")))
         solver = result.get("solver")
         if isinstance(solver, Mapping):
@@ -309,15 +313,20 @@ def turbine_summary_message(
             convergence = condition.get("convergence")
             if isinstance(convergence, Mapping):
                 lines.append(
-                    f"- CFD验收：{'通过' if convergence.get('passed') else '未通过'}；"
+                    f"- CFD验收：{'通过' if condition.get('accepted') and provenance['eligible_for_acceptance'] else '未通过'}；"
                     f"最终最大 RMS {display_number(convergence.get('final_max_rms'))}，"
                     f"质量不平衡率 "
                     f"{display_percent_fraction(convergence.get('mass_imbalance_rel'))}。"
                 )
                 if convergence.get("failure_reason"):
                     lines.append(f"- 收敛诊断：{convergence['failure_reason']}")
-        if source != "cfd":
+        if source == "surrogate":
             lines.append("- 当前未取得可用CFD性能，以上为代理模型预测值。")
+        elif source != "cfd":
+            lines.append("- 当前结果来源未确认，不能据此认定 CFD 验收通过。")
+        demo = result.get("demo_performance")
+        if isinstance(demo, Mapping):
+            lines.extend(turbine_performance_lines("演示数据（不参与 CFD 验收）：", demo))
     elif action == "characteristic":
         return characteristic_summary_message("turbine", result)
     elif action == "visualize":

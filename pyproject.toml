@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75,<81"]
+requires = ["setuptools==82.0.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -36,7 +36,7 @@ dependencies = [
     "torchsummary==1.5.1",
     "einops==0.8.1",
     "matplotlib==3.11.0",
-    "Pillow==11.3.0",
+    "Pillow==12.3.0",
     "pydantic==2.13.4",
     "typing-extensions==4.15.0",
 ]
@@ -80,6 +80,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra --strict-markers -p no:cacheprovider"
 markers = [
+    "external_assets: reads machine assets; excluded from the non-external validation baseline",
     "unit: isolated tests that do not call external services or engineering executables",
     "integration: tests that exercise multiple local project components",
     "static: tests that do not call external engineering executables",

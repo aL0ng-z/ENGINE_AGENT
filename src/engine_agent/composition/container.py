@@ -16,6 +16,7 @@ from engine_agent.composition.startup import StartupCoordinator
 from engine_agent.platform.artifacts import ArtifactCategory, RuntimeArtifactStore
 from engine_agent.platform.paths import RuntimePaths
 from engine_agent.platform.run_manager import RunManager
+from engine_agent.platform.runtime_owner import RuntimeOwner
 from engine_agent.platform.settings import Settings, discover_project_root
 from engine_agent.tooling.contracts import (
     CancellationToken,
@@ -44,6 +45,7 @@ class ApplicationContainer:
     tool_registry: ToolRegistry
     component_runtimes: Mapping[str, Any]
     component_operations: Mapping[str, Mapping[str, Callable[..., Any]]]
+    runtime_owner: RuntimeOwner | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -83,14 +85,16 @@ class ApplicationContainer:
     def close(self) -> None:
         """Release container-owned optional servers and background resources."""
 
-        for runtime in self.component_runtimes.values():
-            close_monitors = getattr(
-                getattr(runtime, "monitor_launcher", None),
-                "close_all",
-                None,
-            )
-            if callable(close_monitors):
-                close_monitors()
+        try:
+            for runtime in self.component_runtimes.values():
+                close_monitors = getattr(
+                    getattr(runtime, "monitor_launcher", None), "close_all", None
+                )
+                if callable(close_monitors):
+                    close_monitors()
+        finally:
+            if self.runtime_owner is not None:
+                self.runtime_owner.close()
 
     def execution_context(
         self,
@@ -194,7 +198,7 @@ class ApplicationContainer:
         """组合并绑定一次完整的 Agent 工具执行上下文。"""
 
         from engine_agent.agents.session import use_session_registry
-        from engine_agent.agents.tool_execution import (
+        from engine_agent.tooling.adapters.agent_execution import (
             bind_tool_execution,
             new_execution_task_id,
         )
@@ -300,7 +304,7 @@ def create_application_container(
     project_root: str | os.PathLike[str] | None = None,
     viewer_launcher: Callable[..., Any] | None = None,
     monitor_launcher: Callable[..., Any] | None = None,
-    recover_runtime: bool = True,
+    recover_runtime: bool = False,
 ) -> ApplicationContainer:
     """构建仅注册当前压气机对象的隔离应用容器。
 
@@ -329,142 +333,150 @@ def create_application_container(
     )
 
     runtime_paths = RuntimePaths.from_settings(configured)
-    runtime_paths.ensure_layout()
-    session_repository = SqliteSessionRepository(
-        runtime_paths.state_db,
-        runtime_root=runtime_paths.data_dir,
-    )
-    run_manager = RunManager(runtime_paths, session_repository)
-    if recover_runtime:
-        StartupCoordinator(
-            runtime_paths,
-            session_repository,
-            run_manager=run_manager,
-        ).recover()
-    max_instances = max(
-        1,
-        int(
-            configured.environment_value(
-                "ENGINE_AGENT_MAX_MEMORY_INSTANCES",
-                "100",
-            )
-            or "100"
-        ),
-    )
-    session_registry = SessionRegistry(
-        session_repository,
-        max_instances=max_instances,
-    )
-
-    runtime_holder: dict[str, Any] = {}
-
-    def request_stop(
-        session_id: str | None = None,
-        scheme_index: int | None = None,
-        run_id: str | None = None,
-    ) -> Any:
-        if run_id:
-            record = session_repository.get_run(run_id)
-            if isinstance(record, Mapping) and str(record.get("kind") or "") in {
-                "turbine_simulation",
-                "turbine_characteristic",
-            }:
-                turbine_runtime = runtime_holder.get("turbine")
-                if turbine_runtime is None:
-                    raise RuntimeError("涡轮 runtime 尚未完成装配")
-                return request_turbine_stop_details(
-                    turbine_runtime,
-                    session_repository,
-                    session_id=session_id,
-                    run_id=run_id,
-                )
-        runtime = runtime_holder.get("compressor")
-        if runtime is None:
-            raise RuntimeError("压气机 runtime 尚未完成装配")
-        summary = runtime.simulation_controller.request_stop_details(
-            session_id=session_id,
-            scheme_index=scheme_index,
-            run_id=run_id,
+    runtime_owner = RuntimeOwner.acquire(runtime_paths.data_dir) if recover_runtime else None
+    try:
+        runtime_paths.ensure_layout()
+        session_repository = SqliteSessionRepository(
+            runtime_paths.state_db,
+            runtime_root=runtime_paths.data_dir,
         )
-        return {
-            "matched_stop_handles": summary.matched_count,
-            "matched_run_ids": list(summary.matched_run_ids),
-            "stop_state": summary.stop_state,
-            "stop_confirm_timeout_seconds": (runtime.settings.cfx_stop_confirm_timeout_seconds),
-        }
+        run_manager = RunManager(runtime_paths, session_repository)
+        if recover_runtime:
+            StartupCoordinator(
+                runtime_paths,
+                session_repository,
+                run_manager=run_manager,
+                owner=runtime_owner,
+            ).recover()
+        max_instances = max(
+            1,
+            int(
+                configured.environment_value(
+                    "ENGINE_AGENT_MAX_MEMORY_INSTANCES",
+                    "100",
+                )
+                or "100"
+            ),
+        )
+        session_registry = SessionRegistry(
+            session_repository,
+            max_instances=max_instances,
+        )
 
-    selected_monitor_launcher = (
-        _build_monitor_launcher(configured, stop_request=request_stop)
-        if monitor_launcher is None
-        else monitor_launcher
-    )
-    compressor_built = build_compressor_component(
-        configured,
-        runtime_paths,
-        viewer_launcher=viewer_launcher,
-        monitor_launcher=selected_monitor_launcher,
-    )
-    runtime_holder["compressor"] = compressor_built.runtime
-    if viewer_launcher is None:
-        compressor_built.runtime.viewer_launcher = _build_viewer_launcher(
+        runtime_holder: dict[str, Any] = {}
+
+        def request_stop(
+            session_id: str | None = None,
+            scheme_index: int | None = None,
+            run_id: str | None = None,
+        ) -> Any:
+            if run_id:
+                record = session_repository.get_run(run_id)
+                if isinstance(record, Mapping) and str(record.get("kind") or "") in {
+                    "turbine_simulation",
+                    "turbine_characteristic",
+                }:
+                    turbine_runtime = runtime_holder.get("turbine")
+                    if turbine_runtime is None:
+                        raise RuntimeError("涡轮 runtime 尚未完成装配")
+                    return request_turbine_stop_details(
+                        turbine_runtime,
+                        session_repository,
+                        session_id=session_id,
+                        run_id=run_id,
+                    )
+            runtime = runtime_holder.get("compressor")
+            if runtime is None:
+                raise RuntimeError("压气机 runtime 尚未完成装配")
+            summary = runtime.simulation_controller.request_stop_details(
+                session_id=session_id,
+                scheme_index=scheme_index,
+                run_id=run_id,
+            )
+            return {
+                "matched_stop_handles": summary.matched_count,
+                "matched_run_ids": list(summary.matched_run_ids),
+                "stop_state": summary.stop_state,
+                "stop_confirm_timeout_seconds": (runtime.settings.cfx_stop_confirm_timeout_seconds),
+            }
+
+        selected_monitor_launcher = (
+            _build_monitor_launcher(configured, stop_request=request_stop)
+            if monitor_launcher is None
+            else monitor_launcher
+        )
+        compressor_built = build_compressor_component(
             configured,
             runtime_paths,
-            repository=session_repository,
+            viewer_launcher=viewer_launcher,
+            monitor_launcher=selected_monitor_launcher,
         )
+        runtime_holder["compressor"] = compressor_built.runtime
+        if viewer_launcher is None:
+            compressor_built.runtime.viewer_launcher = _build_viewer_launcher(
+                configured,
+                runtime_paths,
+                repository=session_repository,
+            )
 
-    performance_built = build_performance_component(
-        configured,
-        runtime_paths,
-        image_path=default_engine_cutaway_image_path(),
-    )
-    turbine_built = build_turbine_component(
-        configured,
-        runtime_paths,
-        monitor_launcher=selected_monitor_launcher,
-        viewer_launcher=compressor_built.runtime.viewer_launcher,
-    )
-    runtime_holder["turbine"] = turbine_built.runtime
-    combustion_built = build_combustion_component(configured, runtime_paths)
-
-    registry = ToolRegistry()
-    for component in (
-        compressor_built,
-        performance_built,
-        turbine_built,
-        combustion_built,
-    ):
-        registry.register_component(component.module)
-    return ApplicationContainer(
-        settings=configured,
-        runtime_paths=runtime_paths,
-        session_repository=session_repository,
-        run_manager=run_manager,
-        artifact_store=RuntimeArtifactStore(
+        performance_built = build_performance_component(
+            configured,
             runtime_paths,
-            session_repository,
-            run_manager,
-            component_categories={
-                "geometry": ArtifactCategory(
-                    compressor_built.runtime.paths.geometry_dir,
-                    "/geometry_generate",
-                )
+            image_path=default_engine_cutaway_image_path(),
+        )
+        turbine_built = build_turbine_component(
+            configured,
+            runtime_paths,
+            monitor_launcher=selected_monitor_launcher,
+            viewer_launcher=compressor_built.runtime.viewer_launcher,
+        )
+        runtime_holder["turbine"] = turbine_built.runtime
+        combustion_built = build_combustion_component(configured, runtime_paths)
+
+        registry = ToolRegistry()
+        for component in (
+            compressor_built,
+            performance_built,
+            turbine_built,
+            combustion_built,
+        ):
+            registry.register_component(component.module)
+        return ApplicationContainer(
+            runtime_owner=runtime_owner,
+            settings=configured,
+            runtime_paths=runtime_paths,
+            session_repository=session_repository,
+            run_manager=run_manager,
+            artifact_store=RuntimeArtifactStore(
+                runtime_paths,
+                session_repository,
+                run_manager,
+                component_categories={
+                    "geometry": ArtifactCategory(
+                        compressor_built.runtime.paths.geometry_dir,
+                        "/geometry_generate",
+                    )
+                },
+            ),
+            session_registry=session_registry,
+            tool_registry=registry,
+            component_runtimes={
+                "compressor": compressor_built.runtime,
+                "performance": performance_built.runtime,
+                "turbine": turbine_built.runtime,
+                "combustion": combustion_built.runtime,
             },
-        ),
-        session_registry=session_registry,
-        tool_registry=registry,
-        component_runtimes={
-            "compressor": compressor_built.runtime,
-            "performance": performance_built.runtime,
-            "turbine": turbine_built.runtime,
-            "combustion": combustion_built.runtime,
-        },
-        component_operations={
-            "compressor": compressor_built.operations,
-            "performance": performance_built.operations,
-            "turbine": turbine_built.operations,
-            "combustion": combustion_built.operations,
-        },
-    )
+            component_operations={
+                "compressor": compressor_built.operations,
+                "performance": performance_built.operations,
+                "turbine": turbine_built.operations,
+                "combustion": combustion_built.operations,
+            },
+        )
+    except BaseException:
+        if runtime_owner is not None:
+            runtime_owner.close()
+        raise
 
 
 __all__ = ["ApplicationContainer", "create_application_container"]

@@ -13,7 +13,6 @@ import re
 from types import MappingProxyType
 from typing import Any, Literal, Mapping
 
-
 CharacteristicComponent = Literal["compressor", "turbine"]
 WP100_CHARACTERISTIC_SCHEMA = "engine-agent-characteristic-v1"
 WP100_DESIGN_SPEED_RPM = 61000.0
@@ -23,9 +22,7 @@ _MAP_SPECS = MappingProxyType(
     {
         "compressor": {
             "map_name": "CompMap_WP100",
-            "relative_path": Path("CompressorMap")
-            / "CompMap_WP100"
-            / "CompMap_WP100.data",
+            "relative_path": Path("CompressorMap") / "CompMap_WP100" / "CompMap_WP100.data",
             "metric_names": (
                 "corrected_mass_flow_kg_s",
                 "pressure_ratio",
@@ -34,9 +31,7 @@ _MAP_SPECS = MappingProxyType(
         },
         "turbine": {
             "map_name": "TurbMap_WP100",
-            "relative_path": Path("TurbineMap")
-            / "TurbMap_WP100"
-            / "TurbMap_WP100.data",
+            "relative_path": Path("TurbineMap") / "TurbMap_WP100" / "TurbMap_WP100.data",
             "metric_names": (
                 "corrected_mass_flow_kg_s",
                 "expansion_ratio",
@@ -66,7 +61,19 @@ class WP100CharacteristicDataset:
         return self.design_speed_rpm * self.speed_fraction
 
     def as_dict(self) -> dict[str, Any]:
+        from engine_agent.core.provenance import source_metadata
+
         return {
+            **source_metadata(
+                "reference_map",
+                reference={
+                    "name": self.map_name,
+                    "file_name": self.source_path.name,
+                    "sha256": self.source_sha256,
+                    "speed_definition": "fraction_of_design_speed",
+                    "design_speed_rpm": self.design_speed_rpm,
+                },
+            ),
             "schema": WP100_CHARACTERISTIC_SCHEMA,
             "component": self.component,
             "speed_fraction": self.speed_fraction,
@@ -74,7 +81,8 @@ class WP100CharacteristicDataset:
             "design_speed_rpm": self.design_speed_rpm,
             "rotation_speed_rpm": self.rotation_speed_rpm,
             "source": {
-                "type": "characteristic_result",
+                "type": "reference_map",
+                "name": self.map_name,
                 "sha256": self.source_sha256,
             },
             "point_count": len(self.rows),
@@ -145,32 +153,23 @@ def load_wp100_characteristic(
             continue
         values = stripped.split()
         if len(values) != 3:
-            raise ValueError(
-                f"invalid {component} characteristic row at {line_number}"
-            )
+            raise ValueError(f"invalid {component} characteristic row at {line_number}")
         parsed = tuple(
-            _finite_positive(value, f"{component} characteristic value")
-            for value in values
+            _finite_positive(value, f"{component} characteristic value") for value in values
         )
         raw_rows.append(parsed)
 
     if not found:
-        raise ValueError(
-            f"{component} characteristic has no speed fraction {requested_speed:g}"
-        )
+        raise ValueError(f"{component} characteristic has no speed fraction {requested_speed:g}")
     if len(raw_rows) < 2:
-        raise ValueError(
-            f"{component} speed {requested_speed:g} has fewer than two points"
-        )
+        raise ValueError(f"{component} speed {requested_speed:g} has fewer than two points")
 
     metric_names = tuple(spec["metric_names"])
     rows: list[Mapping[str, float | int]] = []
     for point_index, values in enumerate(raw_rows, start=1):
         efficiency = values[2]
         if efficiency > 1.0:
-            raise ValueError(
-                f"{component} efficiency exceeds one at point {point_index}"
-            )
+            raise ValueError(f"{component} efficiency exceeds one at point {point_index}")
         rows.append(
             MappingProxyType(
                 {
@@ -268,7 +267,7 @@ def _plot_dataset(dataset: WP100CharacteristicDataset, path: Path) -> None:
         axis.grid(True, linestyle="--", linewidth=0.55, alpha=0.45)
     figure.suptitle(
         f"{dataset.component.title()} Characteristic at "
-        f"{dataset.speed_fraction * 100:g}% Speed"
+        f"{dataset.speed_fraction * 100:g}% Speed\nWP100 reference data; no new CFD"
     )
     figure.tight_layout()
     temporary = path.with_name(f".{path.name}.tmp")

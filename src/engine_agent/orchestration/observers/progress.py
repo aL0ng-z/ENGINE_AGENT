@@ -11,6 +11,8 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from engine_agent.core.workflow.model import StageOutcome, StageSpec, StageStatus
+from engine_agent.core.immutable import thaw
+from engine_agent.orchestration.domain.task_plan import component_task_contract
 
 
 class ProgressObserver:
@@ -40,11 +42,29 @@ class ProgressObserver:
             print(f"[ProgressObserver] 事件推送失败: {type(exc).__name__}")
 
     def stage_started(self, stage: StageSpec, context: Any) -> None:
-        del context
+        plan = getattr(context, "plan", None)
+        total = len(plan.stages) if plan is not None else int(stage.metadata.get("total_tasks", 1))
+        index = (
+            plan.stage_ids.index(stage.stage_id) + 1
+            if plan is not None
+            else int(stage.metadata.get("task_index", 1))
+        )
+
         self._emit(
             self._thinking_sink,
-            {"stage": "thinking", "message": f"开始阶段 {stage.stage_id}", "thinking_type": "info"},
+            {
+                "stage": "thinking",
+                "message": f"开始阶段 {stage.stage_id}",
+                "thinking_type": "info",
+                "task_index": index,
+                "total_tasks": total,
+                "progress": (index - 1) / max(1, total) * 100,
+            },
         )
+
+    def emit_task_result(self, payload: Mapping[str, Any]) -> None:
+        """发布已由兼容展示器构建的事件，复用同一出口且不增加第二份事件。"""
+        self._emit(self._task_result_sink, payload)
 
     def stage_finished(
         self,
@@ -52,7 +72,15 @@ class ProgressObserver:
         outcome: StageOutcome,
         context: Any,
     ) -> None:
-        del context
+        plan = getattr(context, "plan", None)
+        total = len(plan.stages) if plan is not None else int(stage.metadata.get("total_tasks", 1))
+        index = (
+            plan.stage_ids.index(stage.stage_id) + 1
+            if plan is not None
+            else int(stage.metadata.get("task_index", 1))
+        )
+        task_type, subtype = component_task_contract(stage.action.value)
+        data = thaw(outcome.data)
         phase = {
             StageStatus.SUCCESS: "completed",
             StageStatus.PARTIAL: "partial",
@@ -65,15 +93,29 @@ class ProgressObserver:
         }.get(outcome.status, "running")
         payload: dict[str, Any] = {
             "stage": "task_result",
-            "task": stage.action.value,
+            "task": stage.action.value if stage.action.value == "structural" else task_type,
             "phase": phase,
             "component_id": stage.component.value,
             "message": outcome.message,
+            "result": outcome.message,
+            "task_index": index,
+            "total_tasks": total,
+            "progress": index / max(1, total) * 100,
+            "task_id": stage.metadata.get("task_id", stage.stage_id),
+            "task_type": task_type,
+            "subtype": subtype,
+            "image_path": data.get("image_path") or data.get("visualization_path"),
+            "json_path": data.get("json_path") or data.get("visualization_json_path"),
+            "workspace_update": (
+                {"component_id": stage.component.value, **thaw(context.component_workspace)}
+                if context is not None
+                else None
+            ),
         }
         run_id = dict(outcome.data).get("run_id")
         if isinstance(run_id, str) and run_id:
             payload["run_id"] = run_id
-        self._emit(self._task_result_sink, payload)
+        self.emit_task_result(payload)
 
 
 __all__ = ["ProgressObserver"]

@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import subprocess
 from typing import Any
+from engine_agent.core.provenance import source_metadata
+from engine_agent.engineering.combustion.adapters.outbound.process import (
+    FluentProcessScope,
+    FluentStopped,
+)
 
 from engine_agent.engineering.combustion.adapters.inbound.tool_specs import (
     CombustionSimulationInput,
@@ -18,7 +22,6 @@ from engine_agent.engineering.combustion.domain.flow_contract import (
 from engine_agent.engineering.combustion.fluent_runner import (
     prepare_cases,
     run_case,
-    terminate_process_tree,
 )
 from engine_agent.engineering.combustion.runtime import CombustionRuntime
 from engine_agent.engineering.component_runtime import (
@@ -77,7 +80,9 @@ def _simulation_handler(
         out=output_name,
     )
     output_dir = paths.simulation_outputs / output_name
+    processes = FluentProcessScope(runtime, run.run_id, context.check_cancelled)
     try:
+        processes.check_cancelled()
         context.report(
             type="simulation_started",
             stage="simulation_start",
@@ -95,19 +100,14 @@ def _simulation_handler(
             cores=payload.cores,
         )[0]
 
-        def launch(command: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
-            process = subprocess.Popen(command, **kwargs)
-            runtime.register_process(run.run_id, process)
-            return process
-
-        try:
-            result = run_case(
-                prepared,
-                root=runtime.paths.root,
-                popen_factory=launch,
-            )
-        finally:
-            runtime.unregister_process(run.run_id)
+        result = run_case(
+            prepared,
+            root=runtime.paths.root,
+            popen_factory=processes.launch,
+            check_cancelled=processes.check_cancelled,
+            timeout_seconds=runtime.settings.fluent_solve_timeout_seconds,
+            probe_timeout_seconds=runtime.settings.fluent_probe_timeout_seconds,
+        )
 
         summary_path = output_dir / "postprocess" / "summary.json"
         performance_path = output_dir / "postprocess" / "performance.json"
@@ -131,17 +131,29 @@ def _simulation_handler(
             for pattern in ("*.cas.h5", "*.dat.h5", "*.plt")
         )
         usable = bool(result.succeeded or core_results)
-        domain_status = "success" if result.succeeded else ("partial" if usable else "error")
+        stopped = result.status.get("execution_status") == "stopped"
+        domain_status = (
+            "stopped"
+            if stopped
+            else "success" if result.succeeded else ("partial" if usable else "error")
+        )
         records = publish_component_run(
             run,
             result_name="combustion_simulation",
             domain_status=domain_status,
             include_all_files=True,
+            result_metadata={
+                **source_metadata("cfd" if performance else "unknown"),
+                "execution_status": result.status.get("execution_status"),
+            },
         )
         image_url = artifact_url_for_name(records, "mid_total_temperature.png")
         geometry_url = artifact_url_for_name(records, "geometry_overview.png")
         report_url = artifact_url_for_name(records, "report.html")
-        if result.succeeded:
+        if stopped:
+            status = TaskStatus.STOPPED
+            message = "燃烧室 Fluent 任务已停止，已生成的诊断与产物已保留。"
+        elif result.succeeded:
             status = TaskStatus.SUCCESS
             message = f"燃烧室 {payload.iterations} 轮以内设计点仿真及后处理完成，" "结果可用。"
         elif usable:
@@ -183,6 +195,7 @@ def _simulation_handler(
                     else "not_evaluated"
                 ),
                 "performance": performance,
+                **source_metadata("cfd" if performance else "unknown"),
                 "summary": summary,
                 "visualization_path": image_url or geometry_url,
                 "report_path": report_url,
@@ -199,8 +212,18 @@ def _simulation_handler(
                 if value
             },
         )
+    except FluentStopped as exc:
+        run.manager.transition(run.run_id, "cancelled", event_type="cancelled", stage="terminal")
+        return TaskResult(
+            TaskStatus.STOPPED,
+            message="燃烧室任务在启动求解器前已停止。",
+            data={
+                "component_id": COMPONENT_ID,
+                "run_id": run.run_id,
+                "execution_status": "stopped",
+            },
+        )
     except Exception as exc:
-        runtime.unregister_process(run.run_id)
         context.report(
             type="error",
             stage="simulation_error",
@@ -237,3 +260,5 @@ def _simulation_handler(
             message=f"燃烧室仿真失败：{exc}",
             data={"component_id": COMPONENT_ID, "run_id": run.run_id, "error": str(exc)},
         )
+    finally:
+        processes.close()

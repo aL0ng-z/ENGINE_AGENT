@@ -1,4 +1,4 @@
-'''Recoverable movement of session-owned runtime artifacts into trash.'''
+"""Recoverable movement of session-owned runtime artifacts into trash."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ import stat
 import uuid
 from typing import Any, Mapping
 
-from engine_agent.agents.session import validate_session_id
+from engine_agent.core.identifiers import validate_session_id
 
 from .paths import RuntimePaths
 
 
 class SessionTrashError(RuntimeError):
-    '''A trash operation could not preserve containment or reversibility.'''
+    """A trash operation could not preserve containment or reversibility."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +25,7 @@ class _Move:
 
 
 class SessionTrashManager:
-    '''Move manifests and files together while retaining original paths.'''
+    """Move manifests and files together while retaining original paths."""
 
     def __init__(self, runtime_paths: RuntimePaths, repository: Any) -> None:
         self.runtime_paths = runtime_paths
@@ -35,8 +35,8 @@ class SessionTrashManager:
     @staticmethod
     def _is_reparse(path: Path) -> bool:
         info = os.lstat(path)
-        attributes = getattr(info, 'st_file_attributes', 0)
-        marker = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0x400)
+        attributes = getattr(info, "st_file_attributes", 0)
+        marker = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
         return stat.S_ISLNK(info.st_mode) or bool(attributes & marker)
 
     def _contained(self, value: str | os.PathLike[str]) -> Path:
@@ -46,14 +46,14 @@ class SessionTrashManager:
         try:
             relative = candidate.relative_to(self.root)
         except ValueError as exc:
-            raise SessionTrashError(f'path is outside runtime: {candidate}') from exc
-        if relative == Path('.'):
-            raise SessionTrashError('runtime root cannot be moved')
+            raise SessionTrashError(f"path is outside runtime: {candidate}") from exc
+        if relative == Path("."):
+            raise SessionTrashError("runtime root cannot be moved")
         cursor = self.root
         for part in relative.parts:
             cursor = cursor / part
             if os.path.lexists(cursor) and self._is_reparse(cursor):
-                raise SessionTrashError(f'symlink/reparse point is forbidden: {cursor}')
+                raise SessionTrashError(f"symlink/reparse point is forbidden: {cursor}")
         return candidate
 
     def _relative(self, path: Path) -> str:
@@ -72,7 +72,7 @@ class SessionTrashManager:
         if not source.exists():
             return None
         if destination.exists():
-            raise SessionTrashError(f'trash destination already exists: {destination}')
+            raise SessionTrashError(f"trash destination already exists: {destination}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         os.replace(source, destination)
         return _Move(source, destination)
@@ -116,9 +116,9 @@ class SessionTrashManager:
         trash_root = self._contained(self.runtime_paths.trash_dir / safe_session)
         try:
             for run in runs:
-                run_id = str(run['run_id'])
+                run_id = str(run["run_id"])
                 source = self._contained(self.runtime_paths.runs_dir / run_id)
-                destination = self._contained(trash_root / 'runs' / run_id)
+                destination = self._contained(trash_root / "runs" / run_id)
                 move = self._move(source, destination)
                 if move is not None:
                     moves.append(move)
@@ -126,17 +126,14 @@ class SessionTrashManager:
 
             ordered = sorted(
                 artifacts,
-                key=lambda item: len(Path(str(item['relative_path'])).parts),
+                key=lambda item: len(Path(str(item["relative_path"])).parts),
             )
             for artifact in ordered:
-                source = self._contained(str(artifact['relative_path']))
+                source = self._contained(str(artifact["relative_path"]))
                 if any(self._under(source, mapped_source) for mapped_source, _ in mappings):
                     continue
                 destination = self._contained(
-                    trash_root
-                    / 'artifacts'
-                    / str(artifact['artifact_id'])
-                    / source.name
+                    trash_root / "artifacts" / str(artifact["artifact_id"]) / source.name
                 )
                 move = self._move(source, destination)
                 if move is not None:
@@ -146,25 +143,25 @@ class SessionTrashManager:
             with self.repository.unit_of_work() as uow:
                 changed = uow.trash_session(safe_session)
                 if not changed:
-                    raise SessionTrashError(f'session is absent or already trashed: {safe_session}')
+                    raise SessionTrashError(f"session is absent or already trashed: {safe_session}")
                 for artifact in artifacts:
-                    original = self._contained(str(artifact['relative_path']))
+                    original = self._contained(str(artifact["relative_path"]))
                     replacement = original
                     for source, destination in mappings:
                         if self._under(original, source):
                             replacement = destination / original.relative_to(source)
                             break
-                    metadata = dict(artifact.get('metadata') or {})
-                    metadata['trash_original_relative_path'] = self._relative(original)
-                    metadata['trash_previous_status'] = artifact.get('status') or 'ready'
-                    metadata['trash_previous_retention_class'] = (
-                        artifact.get('retention_class') or 'session'
+                    metadata = dict(artifact.get("metadata") or {})
+                    metadata["trash_original_relative_path"] = self._relative(original)
+                    metadata["trash_previous_status"] = artifact.get("status") or "ready"
+                    metadata["trash_previous_retention_class"] = (
+                        artifact.get("retention_class") or "session"
                     )
                     uow.save_artifact(
-                        artifact_id=artifact['artifact_id'],
+                        artifact_id=artifact["artifact_id"],
                         relative_path=self._relative(replacement),
-                        status='trashed',
-                        retention_class='trash',
+                        status="trashed",
+                        retention_class="trash",
                         metadata=metadata,
                     )
             return True
@@ -180,8 +177,8 @@ class SessionTrashManager:
         trash_root = self._contained(self.runtime_paths.trash_dir / safe_session)
         try:
             for run in self.repository.list_runs(session_id=safe_session):
-                run_id = str(run['run_id'])
-                source = self._contained(trash_root / 'runs' / run_id)
+                run_id = str(run["run_id"])
+                source = self._contained(trash_root / "runs" / run_id)
                 destination = self._contained(self.runtime_paths.runs_dir / run_id)
                 move = self._move(source, destination)
                 if move is not None:
@@ -190,14 +187,14 @@ class SessionTrashManager:
 
             ordered = sorted(
                 artifacts,
-                key=lambda item: len(Path(str(item['relative_path'])).parts),
+                key=lambda item: len(Path(str(item["relative_path"])).parts),
             )
             for artifact in ordered:
-                metadata = artifact.get('metadata') or {}
-                original_relative = metadata.get('trash_original_relative_path')
+                metadata = artifact.get("metadata") or {}
+                original_relative = metadata.get("trash_original_relative_path")
                 if not isinstance(original_relative, str):
                     continue
-                source = self._contained(str(artifact['relative_path']))
+                source = self._contained(str(artifact["relative_path"]))
                 if any(self._under(source, mapped_source) for mapped_source, _ in mappings):
                     continue
                 destination = self._contained(original_relative)
@@ -209,19 +206,19 @@ class SessionTrashManager:
             with self.repository.unit_of_work() as uow:
                 changed = uow.untrash_session(safe_session)
                 if not changed:
-                    raise SessionTrashError(f'session is not trashed: {safe_session}')
+                    raise SessionTrashError(f"session is not trashed: {safe_session}")
                 for artifact in artifacts:
-                    metadata = dict(artifact.get('metadata') or {})
-                    original_relative = metadata.pop('trash_original_relative_path', None)
-                    previous_status = metadata.pop('trash_previous_status', 'ready')
+                    metadata = dict(artifact.get("metadata") or {})
+                    original_relative = metadata.pop("trash_original_relative_path", None)
+                    previous_status = metadata.pop("trash_previous_status", "ready")
                     previous_retention = metadata.pop(
-                        'trash_previous_retention_class',
-                        'session',
+                        "trash_previous_retention_class",
+                        "session",
                     )
                     if not isinstance(original_relative, str):
                         continue
                     uow.save_artifact(
-                        artifact_id=artifact['artifact_id'],
+                        artifact_id=artifact["artifact_id"],
                         relative_path=original_relative,
                         status=str(previous_status),
                         retention_class=str(previous_retention),
@@ -254,8 +251,7 @@ class SessionTrashManager:
         trash_root = self._contained(self.runtime_paths.trash_dir / safe_session)
         self._validate_tree(trash_root)
         staging = self._contained(
-            self.runtime_paths.trash_dir
-            / f".purging-{safe_session}-{uuid.uuid4().hex}"
+            self.runtime_paths.trash_dir / f".purging-{safe_session}-{uuid.uuid4().hex}"
         )
         move = self._move(trash_root, staging)
         try:
@@ -280,4 +276,4 @@ class SessionTrashManager:
         }
 
 
-__all__ = ['SessionTrashError', 'SessionTrashManager']
+__all__ = ["SessionTrashError", "SessionTrashManager"]

@@ -6,6 +6,7 @@ import json
 import queue
 import threading
 import uuid
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -38,6 +39,7 @@ class ProgressBroker:
         max_events: int = 1000,
         max_subscribers: int = 8,
         validate_session: Callable[[str], str] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_events = max(1, int(max_events))
         self.max_subscribers = max(1, int(max_subscribers))
@@ -48,6 +50,37 @@ class ProgressBroker:
         self.queues: dict[str | tuple[str, str], dict[str, queue.Queue[str]]] = {}
         self.backlogs: dict[str | tuple[str, str], list[str]] = {}
         self._lock = threading.Lock()
+        self._sequences: dict[str | tuple[str, str], int] = {}
+        self._terminals: dict[str | tuple[str, str], str] = {}
+        self._terminal_times: dict[str | tuple[str, str], float] = {}
+        self._clock = clock
+
+    def _prune_locked(self) -> None:
+        for key, finished_at in list(self._terminal_times.items()):
+            if not self.queues.get(key) and self._clock() - finished_at >= 300:
+                self._drop_locked(key)
+
+    def _drop_locked(self, key) -> None:
+        self.backlogs.pop(key, None)
+        self.queues.pop(key, None)
+        self._sequences.pop(key, None)
+        self._terminals.pop(key, None)
+        self._terminal_times.pop(key, None)
+
+    @staticmethod
+    def _resync(sequence: int) -> str:
+        return json.dumps(
+            {"type": "resync_required", "stage": "resync_required", "sequence": sequence}
+        )
+
+    def snapshot(self, session_id: str, turn_id: str | None = None) -> dict[str, Any]:
+        key = self._channel_key(session_id, turn_id)
+        with self._lock:
+            terminal = self._terminals.get(key)
+            return {
+                "cursor": self._sequences.get(key, 0),
+                "terminal_event": json.loads(terminal) if terminal else None,
+            }
 
     def _channel_key(
         self,
@@ -67,11 +100,14 @@ class ProgressBroker:
         self,
         session_id: str,
         turn_id: str | None = None,
+        *,
+        after: int | None = None,
     ) -> queue.Queue[str]:
         channel_key = self._channel_key(session_id, turn_id)
         subscriber_id = uuid.uuid4().hex
         subscriber_queue: queue.Queue[str] = queue.Queue(maxsize=self.max_events)
         with self._lock:
+            self._prune_locked()
             session_subscriber_count = sum(
                 len(channel_subscribers)
                 for key, channel_subscribers in self.queues.items()
@@ -83,7 +119,19 @@ class ProgressBroker:
                 raise RuntimeError("该会话的 SSE 订阅数已达到上限")
             subscribers = self.queues.setdefault(channel_key, {})
             subscribers[subscriber_id] = subscriber_queue
-            for event in self.backlogs.get(channel_key, []):
+            backlog = self.backlogs.get(channel_key, [])
+            latest = self._sequences.get(channel_key, 0)
+            earliest = json.loads(backlog[0])["sequence"] if backlog else latest + 1
+            if after is not None and (
+                after < earliest - 1
+                or after > latest
+                or (after == latest and channel_key in self._terminals)
+            ):
+                subscriber_queue.put_nowait(self._resync(latest))
+                return subscriber_queue
+            for event in backlog:
+                if after is not None and json.loads(event)["sequence"] <= after:
+                    continue
                 try:
                     subscriber_queue.put_nowait(event)
                 except queue.Full:
@@ -91,15 +139,16 @@ class ProgressBroker:
         return subscriber_queue
 
     @staticmethod
-    def _put(target: queue.Queue[str], serialized: str) -> None:
+    def _put(target: queue.Queue[str], serialized: str, *, resync: str | None = None) -> None:
         try:
             target.put_nowait(serialized)
         except queue.Full:
-            try:
-                target.get_nowait()
-            except queue.Empty:
-                pass
-            target.put_nowait(serialized)
+            while True:
+                try:
+                    target.get_nowait()
+                except queue.Empty:
+                    break
+            target.put_nowait(resync or serialized)
 
     def publish(
         self,
@@ -113,16 +162,28 @@ class ProgressBroker:
             public_data = sanitize_public_payload(progress_data)
             if not isinstance(public_data, dict):
                 raise TypeError("progress payload must sanitize to an object")
-            serialized = json.dumps(public_data, ensure_ascii=False)
             with self._lock:
+                self._prune_locked()
+                sequence = self._sequences.get(channel_key, 0) + 1
+                self._sequences[channel_key] = sequence
+                public_data["sequence"] = sequence
+                serialized = json.dumps(public_data, ensure_ascii=False)
+                terminal = public_data.get("type") in {"complete", "error"}
+                if terminal:
+                    self._terminals[channel_key] = serialized
+                    self._terminal_times[channel_key] = self._clock()
                 subscribers = list(self.queues.get(channel_key, {}).values())
                 backlog = self.backlogs.setdefault(channel_key, [])
                 backlog.append(serialized)
                 backlog_limit = min(self.max_events, 100)
                 if len(backlog) > backlog_limit:
                     del backlog[:-backlog_limit]
-            for subscriber_queue in subscribers:
-                self._put(subscriber_queue, serialized)
+                for subscriber_queue in subscribers:
+                    self._put(
+                        subscriber_queue,
+                        serialized,
+                        resync=None if terminal else self._resync(sequence),
+                    )
         except Exception as exc:  # Preserve the historical fire-and-forget boundary.
             print(f"[进度推送] 失败: {exc}")
 
@@ -152,6 +213,10 @@ class ProgressBroker:
             )
             for key in keys:
                 self.backlogs.pop(key, None)
+                self._terminals.pop(key, None)
+                self._terminal_times.pop(key, None)
+                if not self.queues.get(key):
+                    self._sequences.pop(key, None)
                 for subscriber_queue in self.queues.get(key, {}).values():
                     try:
                         while True:
@@ -176,7 +241,7 @@ class ProgressBroker:
                     and key != keep_key
                     and not self.queues.get(key)
                 ):
-                    self.backlogs.pop(key, None)
+                    self._drop_locked(key)
 
     def remove(
         self,
@@ -199,8 +264,7 @@ class ProgressBroker:
                     ]
                 )
                 for key in keys:
-                    self.queues.pop(key, None)
-                    self.backlogs.pop(key, None)
+                    self._drop_locked(key)
                 return
             channel_key = self._channel_key(session_id, turn_id)
             subscribers = self.queues.get(channel_key)

@@ -35,9 +35,7 @@ def _read_design_version_params(container, context, *args, **kwargs):
     )
 
 
-def _compressor_artifact_solution_state(
-    artifacts: list[dict], compressor_workspace: dict
-) -> dict:
+def _compressor_artifact_solution_state(artifacts: list[dict], compressor_workspace: dict) -> dict:
     """Rebuild the compressor version table from canonical design artifacts."""
 
     component_state = compressor_workspace.get("component_state")
@@ -66,15 +64,12 @@ def _compressor_artifact_solution_state(
         version_state = scheme_versions.setdefault(
             key, {"current_version": version, "versions": []}
         )
-        version_state["current_version"] = max(
-            int(version_state["current_version"]), version
-        )
+        version_state["current_version"] = max(int(version_state["current_version"]), version)
         version_state["versions"].append(
             {
                 "version": version,
                 "source": "design" if version == 1 else "optimization",
-                "selected": scheme_index == selected_scheme
-                and version == selected_version,
+                "selected": scheme_index == selected_scheme and version == selected_version,
             }
         )
     targets = component_state.get("overall_design_requirements")
@@ -187,9 +182,7 @@ def _component_by_run(services, session_id: str) -> dict[str, str]:
     return result
 
 
-def _artifact_gallery(
-    services, session_id: str, component_id: str | None = None
-) -> list[dict]:
+def _artifact_gallery(services, session_id: str, component_id: str | None = None) -> list[dict]:
     artifacts = services.container.session_repository.list_artifacts(session_id=session_id)
     runs = (
         services.container.session_repository.list_runs(session_id=session_id)
@@ -221,14 +214,11 @@ def _artifact_gallery(
         artifacts = [
             artifact
             for artifact in artifacts
-            if component_by_run.get(str(artifact.get("run_id") or ""), "compressor")
-            == component_id
+            if component_by_run.get(str(artifact.get("run_id") or ""), "compressor") == component_id
         ]
     if component_id == "performance":
         artifacts = [
-            artifact
-            for artifact in artifacts
-            if artifact.get("kind") != "overall_engine_image"
+            artifact for artifact in artifacts if artifact.get("kind") != "overall_engine_image"
         ]
     scenes: dict[tuple[str, str], dict] = {}
     for artifact in artifacts:
@@ -278,16 +268,16 @@ def _artifact_gallery(
             and latest_combustion_visualization_turn is not None
             and (
                 run.get("kind") != "combustion_visualization"
-                or str(run.get("turn_id") or "")
-                != latest_combustion_visualization_turn
+                or str(run.get("turn_id") or "") != latest_combustion_visualization_turn
             )
         ):
             continue
         image_stem = str(artifact.get("name") or "").rsplit(".", 1)[0].lower()
         scene = scenes.get((run_id, image_stem))
-        if scene is not None and services.artifacts.resolve_artifact(
-            str(scene.get("artifact_id") or "")
-        ) is None:
+        if (
+            scene is not None
+            and services.artifacts.resolve_artifact(str(scene.get("artifact_id") or "")) is None
+        ):
             scene = None
         combustion_geometry = (
             component_id == "combustion"
@@ -295,8 +285,7 @@ def _artifact_gallery(
             and run.get("kind") == "combustion_visualization"
         )
         combustion_simulation = (
-            component_id == "combustion"
-            and str(run.get("kind") or "") == "combustion_simulation"
+            component_id == "combustion" and str(run.get("kind") or "") == "combustion_simulation"
         )
         scheme_index = run.get("scheme_index") if combustion_geometry else None
         candidates.append(
@@ -332,9 +321,7 @@ def _artifact_gallery(
                         )
                     ),
                     "json_artifact_id": scene.get("artifact_id") if scene else None,
-                    "jsonPath": (
-                        _artifact_url(str(scene["artifact_id"])) if scene else None
-                    ),
+                    "jsonPath": (_artifact_url(str(scene["artifact_id"])) if scene else None),
                 },
                 characteristic,
             )
@@ -359,18 +346,12 @@ def _artifact_gallery(
     return gallery
 
 
-def _chat_image_artifacts(
-    services, session_id: str, component_id: str | None = None
-) -> list[dict]:
+def _chat_image_artifacts(services, session_id: str, component_id: str | None = None) -> list[dict]:
     """Restore images whose persisted artifact contract is chat-only."""
 
-    artifacts = services.container.session_repository.list_artifacts(
-        session_id=session_id
-    )
+    artifacts = services.container.session_repository.list_artifacts(session_id=session_id)
     component_by_run = (
-        _component_by_run(services, session_id)
-        if component_id in COMPONENT_IDS
-        else {}
+        _component_by_run(services, session_id) if component_id in COMPONENT_IDS else {}
     )
     result = []
     for artifact in artifacts:
@@ -383,9 +364,7 @@ def _chat_image_artifacts(
         kind = str(artifact.get("kind") or "")
         if not (kind == "b2b_contour" or kind.endswith("_b2b_postprocess_file")):
             continue
-        if artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES or artifact.get(
-            "is_directory"
-        ):
+        if artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES or artifact.get("is_directory"):
             continue
         media_type = str(artifact.get("media_type") or "")
         name = str(artifact.get("name") or "")
@@ -453,16 +432,12 @@ def _interactive_artifacts(
     public_url = services.artifacts.visualization_public_base_url()
     result = []
     component_by_run = (
-        _component_by_run(services, session_id)
-        if component_id in COMPONENT_IDS
-        else {}
+        _component_by_run(services, session_id) if component_id in COMPONENT_IDS else {}
     )
     for artifact in services.container.session_repository.list_artifacts(session_id=session_id):
         if (
             component_id in COMPONENT_IDS
-            and component_by_run.get(
-                str(artifact.get("run_id") or ""), "compressor"
-            )
+            and component_by_run.get(str(artifact.get("run_id") or ""), "compressor")
             != component_id
         ):
             continue
@@ -523,9 +498,7 @@ def get_current_session_solutions():
             solution_state = compressor_workspace
         elif compressor_workspace:
             rebuilt = _compressor_artifact_solution_state(
-                services.container.session_repository.list_artifacts(
-                    session_id=session_id
-                ),
+                services.container.session_repository.list_artifacts(session_id=session_id),
                 compressor_workspace,
             )
             if rebuilt:
@@ -540,9 +513,7 @@ def get_current_session_solutions():
             }
             for scheme_index in range(1, int(task_info.get("scheme_count", 0)) + 1):
                 scheme_key = f"{task_id}::{scheme_index}"
-                version_state = solution_state.get("scheme_versions", {}).get(
-                    scheme_key, {}
-                )
+                version_state = solution_state.get("scheme_versions", {}).get(scheme_key, {})
                 scheme = {
                     "scheme_index": scheme_index,
                     "current_version": version_state.get("current_version", 1),
@@ -652,11 +623,7 @@ def empty_session_trash():
             include_archived=True,
             include_trashed=True,
         )
-        targets = [
-            str(item["session_id"])
-            for item in summaries
-            if item.get("status") == "trashed"
-        ]
+        targets = [str(item["session_id"]) for item in summaries if item.get("status") == "trashed"]
         manager = SessionTrashManager(
             services.container.runtime_paths,
             services.container.session_repository,
@@ -728,11 +695,11 @@ def get_session_simulation_runs(session_id):
 @blueprint.route("/api/sessions/<session_id>/restore", methods=["POST"])
 def restore_session(session_id):
     services = get_web_services()
+    if not services.state.begin_exclusive():
+        return system_busy_response()
     try:
         session_id = validate_session_id(session_id)
-        session_metadata = services.container.session_repository.get_session_metadata(
-            session_id
-        )
+        session_metadata = services.container.session_repository.get_session_metadata(session_id)
         if session_metadata is None:
             return jsonify({"status": "error", "message": "会话不存在"}), 404
         if session_metadata.get("status") == "trashed":
@@ -780,22 +747,20 @@ def restore_session(session_id):
             or restored_state.get("component_id")
             or "compressor"
         )
-        requested_component_id = str(
-            request.args.get("component_id") or latest_component_id
-        ).strip().lower()
+        requested_component_id = (
+            str(request.args.get("component_id") or latest_component_id).strip().lower()
+        )
         if requested_component_id not in COMPONENT_IDS:
-            return jsonify(
-                {
-                    "status": "error",
-                    "message": "component_id 必须是 compressor、performance、turbine 或 combustion",
-                }
-            ), 400
-        if not services.state.begin_exclusive():
-            return system_busy_response()
-        try:
-            services.state.get_or_create_state(session_id)["state"] = restored_state
-        finally:
-            services.state.end_exclusive()
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "message": "component_id 必须是 compressor、performance、turbine 或 combustion",
+                    }
+                ),
+                400,
+            )
+        services.state.get_or_create_state(session_id)["state"] = restored_state
         selected_workspace, _component_workspaces = select_component_workspace(
             restored_state, requested_component_id
         )
@@ -843,9 +808,7 @@ def restore_session(session_id):
                     "last_routed_component_id": latest_component_id,
                     "planning_mode": restored_state.get(
                         "planning_mode",
-                        snapshot.get("current_state", {}).get(
-                            "planning_mode", "deep"
-                        ),
+                        snapshot.get("current_state", {}).get("planning_mode", "deep"),
                     ),
                     "full_access_mode": bool(restored_state["full_access_mode"]),
                     "component_state": selected_workspace.get("component_state") or {},
@@ -853,15 +816,9 @@ def restore_session(session_id):
                     "conversation_history": snapshot.get("conversation_history", []),
                     "task_count": len(snapshot.get("task_executions", [])),
                     "design_count": len(design_tasks),
-                    "has_design": (
-                        selected_workspace.get("design_params") is not None
-                    ),
-                    "has_evaluation": (
-                        selected_workspace.get("evaluation_results") is not None
-                    ),
-                    "has_optimization": (
-                        selected_workspace.get("optimization_result") is not None
-                    ),
+                    "has_design": (selected_workspace.get("design_params") is not None),
+                    "has_evaluation": (selected_workspace.get("evaluation_results") is not None),
+                    "has_optimization": (selected_workspace.get("optimization_result") is not None),
                     "gallery_images": gallery_images,
                     "chat_images": chat_images,
                     "interactive_visualizations": interactive_visualizations,
@@ -878,6 +835,9 @@ def restore_session(session_id):
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
     except Exception as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 500
+
+    finally:
+        services.state.end_exclusive()
 
 
 @blueprint.route("/api/sessions/<session_id>/archive", methods=["POST"])
@@ -902,11 +862,15 @@ def archive_session(session_id):
 @blueprint.route("/api/sessions/<session_id>", methods=["DELETE"])
 def remove_session(session_id):
     services = get_web_services()
+    data = request.get_json(silent=True)
+    if data is None and not request.get_data():
+        data = {}
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "请求体必须是 JSON 对象"}), 400
     if not services.state.begin_exclusive():
         return system_busy_response()
     try:
         session_id = validate_session_id(session_id)
-        data = request.get_json(silent=True) or {}
         confirmation = (
             data.get("confirm")
             or request.args.get("confirm")
@@ -992,17 +956,15 @@ def untrash_session(session_id):
 @blueprint.route("/api/sessions/save", methods=["POST"])
 def manual_save_session():
     services = get_web_services()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "请求体必须是 JSON 对象"}), 400
     if not services.state.begin_exclusive():
         return system_busy_response()
-    data = request.get_json(silent=True) or {}
     try:
         session_id = validate_session_id(data.get("session_id", "default"))
-        if "full_access_mode" in data and not isinstance(
-            data["full_access_mode"], bool
-        ):
-            return jsonify(
-                {"status": "error", "message": "full_access_mode 必须是布尔值"}
-            ), 400
+        if "full_access_mode" in data and not isinstance(data["full_access_mode"], bool):
+            return jsonify({"status": "error", "message": "full_access_mode 必须是布尔值"}), 400
         memory = services.container.session_registry.get(session_id)
         if "full_access_mode" in data:
             memory.current_state["full_access_mode"] = data["full_access_mode"]
@@ -1015,11 +977,11 @@ def manual_save_session():
                 "status": "success",
                 "message": "会话已保存",
                 "session_id": session_id,
-                "full_access_mode": bool(
-                    memory.current_state.get("full_access_mode", False)
-                ),
+                "full_access_mode": bool(memory.current_state.get("full_access_mode", False)),
             }
         )
+    except ValueError as exc:
+        return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
     except Exception as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 500
     finally:

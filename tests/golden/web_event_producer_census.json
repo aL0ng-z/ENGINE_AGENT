@@ -7,9 +7,9 @@
       ],
       "site": {
         "callee": "task_result_callback",
-        "file": "agents/compressor/coordinator.py",
+        "file": "orchestration/adapters/langgraph/compressor/coordinator.py",
         "function": "_emit_task_plan_normalized",
-        "line": 71
+        "line": 75
       },
       "source": {
         "payload_kind": "name"
@@ -21,9 +21,9 @@
       ],
       "site": {
         "callee": "task_result_callback",
-        "file": "agents/compressor/coordinator.py",
+        "file": "orchestration/adapters/langgraph/compressor/coordinator.py",
         "function": "_dispatch_task_instance",
-        "line": 133
+        "line": 137
       },
       "source": {
         "payload_kind": "name"
@@ -35,9 +35,9 @@
       ],
       "site": {
         "callee": "task_result_callback",
-        "file": "agents/compressor/optimization.py",
-        "function": "optimization_expert_node",
-        "line": 1440
+        "file": "orchestration/adapters/langgraph/compressor/optimization.py",
+        "function": "_optimization_expert_node_body",
+        "line": 1423
       },
       "source": {
         "fields": {
@@ -59,9 +59,9 @@
       ],
       "site": {
         "callee": "task_result_callback",
-        "file": "agents/compressor/optimization.py",
-        "function": "optimization_expert_node",
-        "line": 1725
+        "file": "orchestration/adapters/langgraph/compressor/optimization.py",
+        "function": "_optimization_expert_node_body",
+        "line": 1704
       },
       "source": {
         "fields": {
@@ -87,9 +87,9 @@
       ],
       "site": {
         "callee": "task_result_callback",
-        "file": "agents/compressor/optimization.py",
-        "function": "optimization_expert_node",
-        "line": 2058
+        "file": "orchestration/adapters/langgraph/compressor/optimization.py",
+        "function": "_optimization_expert_node_body",
+        "line": 2035
       },
       "source": {
         "fields": {
@@ -128,9 +128,9 @@
       ],
       "site": {
         "callee": "task_result_callback",
-        "file": "agents/compressor/planning.py",
+        "file": "orchestration/adapters/langgraph/compressor/planning.py",
         "function": "_emit_task_decision",
-        "line": 3558
+        "line": 1864
       },
       "source": {
         "dynamic_payload": true,
@@ -150,9 +150,9 @@
       ],
       "site": {
         "callee": "task_result_callback",
-        "file": "agents/compressor/planning.py",
+        "file": "orchestration/adapters/langgraph/compressor/planning.py",
         "function": "_rewrite_task_reference",
-        "line": 3631
+        "line": 1937
       },
       "source": {
         "fields": {
@@ -168,12 +168,12 @@
       }
     },
     {
-      "producer_contract": "engine_agent.agents.shared.callbacks._send_stream_token",
+      "producer_contract": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_stream_token",
       "site": {
         "callee": "callback",
-        "file": "agents/shared/callbacks.py",
+        "file": "orchestration/adapters/langgraph/shared/callbacks.py",
         "function": "_send_stream_token",
-        "line": 55
+        "line": 43
       },
       "source": {
         "fields": {
@@ -186,12 +186,12 @@
       }
     },
     {
-      "producer_contract": "engine_agent.agents.shared.callbacks._send_stream_start",
+      "producer_contract": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_stream_start",
       "site": {
         "callee": "callback",
-        "file": "agents/shared/callbacks.py",
+        "file": "orchestration/adapters/langgraph/shared/callbacks.py",
         "function": "_send_stream_start",
-        "line": 65
+        "line": 53
       },
       "source": {
         "fields": {
@@ -203,12 +203,12 @@
       }
     },
     {
-      "producer_contract": "engine_agent.agents.shared.callbacks._send_stream_end",
+      "producer_contract": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_stream_end",
       "site": {
         "callee": "callback",
-        "file": "agents/shared/callbacks.py",
+        "file": "orchestration/adapters/langgraph/shared/callbacks.py",
         "function": "_send_stream_end",
-        "line": 75
+        "line": 63
       },
       "source": {
         "fields": {
@@ -220,12 +220,12 @@
       }
     },
     {
-      "producer_contract": "engine_agent.agents.shared.callbacks._send_thinking",
+      "producer_contract": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_thinking",
       "site": {
         "callee": "callback",
-        "file": "agents/shared/callbacks.py",
+        "file": "orchestration/adapters/langgraph/shared/callbacks.py",
         "function": "_send_thinking",
-        "line": 91
+        "line": 79
       },
       "source": {
         "fields": {
@@ -239,12 +239,12 @@
       }
     },
     {
-      "producer_contract": "engine_agent.agents.shared.callbacks._send_task_result",
+      "producer_contract": "engine_agent.orchestration.adapters.langgraph.shared.callbacks._send_task_result",
       "site": {
-        "callee": "callback",
-        "file": "agents/shared/callbacks.py",
+        "callee": "emit_task_result",
+        "file": "orchestration/adapters/langgraph/shared/callbacks.py",
         "function": "_send_task_result",
-        "line": 146
+        "line": 133
       },
       "source": {
         "payload_kind": "name"
@@ -341,7 +341,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1078
+        "line": 1079
       },
       "source": {
         "event_names": [
@@ -371,7 +371,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1110
+        "line": 1111
       },
       "source": {
         "event_names": [
@@ -393,7 +393,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1120
+        "line": 1121
       },
       "source": {
         "event_names": [
@@ -416,7 +416,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1567
+        "line": 1554
       },
       "source": {
         "event_names": [
@@ -476,7 +476,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "report_characteristic",
-        "line": 1599
+        "line": 1586
       },
       "source": {
         "dynamic_payload": true,
@@ -499,7 +499,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1630
+        "line": 1617
       },
       "source": {
         "fields": {
@@ -522,7 +522,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1815
+        "line": 1801
       },
       "source": {
         "event_names": [
@@ -800,7 +800,7 @@
         "callee": "forward_engineering_event",
         "file": "web/services/callbacks.py",
         "function": "callback",
-        "line": 186
+        "line": 180
       },
       "source": {
         "payload_kind": "name"
@@ -812,7 +812,7 @@
         "callee": "forward_engineering_event",
         "file": "web/services/progress.py",
         "function": "emit",
-        "line": 25
+        "line": 26
       },
       "source": {
         "payload_kind": "call"
@@ -824,7 +824,7 @@
         "callee": "publish",
         "file": "web/services/progress.py",
         "function": "forward_engineering_event",
-        "line": 366
+        "line": 430
       },
       "source": {
         "payload_kind": "name"

@@ -11,17 +11,17 @@ from flask import request
 
 from engine_agent.agents.session import validate_session_id
 from engine_agent.agents.session.workspace import COMPONENT_IDS
-from engine_agent.agents.state import normalize_planning_mode
+from engine_agent.orchestration.adapters.langgraph.state import normalize_planning_mode
 from engine_agent.application.turns.commands import ChatTurnCommand
 from engine_agent.application.turns.responses import (
     invalid_request,
     unconfigured,
+    ChatTurnKind,
 )
 from engine_agent.platform.public_payload import sanitize_public_text
 from engine_agent.web.presenters.chat import present_chat_turn_response
 from engine_agent.web.services import get_web_services
 from engine_agent.web.services.chat_turn import (
-    _new_turn_id,
     build_chat_turn_use_case,
 )
 
@@ -38,7 +38,7 @@ def handle_chat():
     try:
         session_id = validate_session_id(data.get("session_id", "default"))
         raw_turn_id = data.get("turn_id")
-        turn_id = validate_session_id(raw_turn_id) if raw_turn_id is not None else _new_turn_id()
+        turn_id = validate_session_id(raw_turn_id) if raw_turn_id is not None else None
     except ValueError as exc:
         return present_chat_turn_response(invalid_request(sanitize_public_text(str(exc))))
     language = data.get("language", "zh")
@@ -59,10 +59,10 @@ def handle_chat():
         return present_chat_turn_response(
             invalid_request(
                 f"消息长度不能超过 {services.max_user_message_chars} 个字符",
-                status_code=413,
+                kind=ChatTurnKind.TOO_LARGE,
             )
         )
-    if language not in {"zh", "en"}:
+    if not isinstance(language, str) or language not in {"zh", "en"}:
         return present_chat_turn_response(invalid_request("language 只能是 zh 或 en"))
     if workspace_component_id not in COMPONENT_IDS:
         return present_chat_turn_response(

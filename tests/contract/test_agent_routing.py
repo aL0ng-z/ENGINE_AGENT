@@ -1011,6 +1011,9 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
             return {
                 "run_id": run_id,
                 "characteristic_executed": True,
+                "source_kind": "reference_map",
+                "solver_executed": False,
+                "eligible_for_acceptance": False,
                 "results_usable": True,
                 "source_map": "CompMap_WP100",
                 "rotation_speed_rpm": 61000.0,
@@ -1029,6 +1032,9 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
             return {
                 "run_id": run_id,
                 "characteristic_executed": True,
+                "source_kind": "reference_map",
+                "solver_executed": False,
+                "eligible_for_acceptance": False,
                 "results_usable": True,
                 "source_map": "TurbMap_WP100",
                 "rotation_speed_rpm": 61000.0,
@@ -1332,9 +1338,9 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
         OverallPipelineSummaryInput.model_validate(characteristic_summary_payload),
         summary_run_id="r_0000000000000098",
     )
-    assert "已完成压气机与涡轮 100% 转速特性计算" in characteristic_report
-    assert "数据来源：WP100" not in characteristic_report
-    assert "既有 CFD 特性数据" not in characteristic_report
+    assert "已整理参考特性图" in characteristic_report
+    assert "WP100" in characteristic_report
+    assert "不作为本次 CFD 验收证据" in characteristic_report
 
     calls.clear()
     structural_result = component_expert.component_expert_node(
@@ -2992,7 +2998,7 @@ def test_full_access_mode_runs_combustion_without_confirmation(monkeypatch):
     assert calls[0][1]["fuel_lower_heating_value_j_kg"] == 43_080_000.0
 
 
-def test_turbine_simulation_contract_defaults_to_selected_design_without_optimization():
+def test_turbine_simulation_contract_defaults_to_selected_design_without_optimization(tmp_path):
     from engine_agent.engineering.turbine.component import TurbineSimulationInput
     from engine_agent.engineering.turbine.config import PipelineSettings
     from engine_agent.engineering.turbine.design.parameter_space import load_parameter_space
@@ -3005,7 +3011,7 @@ def test_turbine_simulation_contract_defaults_to_selected_design_without_optimiz
     assert payload.params_66d == params
     assert payload.cores == 40
     assert payload.maximum_iterations == 30
-    pipeline_settings = PipelineSettings()
+    pipeline_settings = PipelineSettings(_env_file=tmp_path / ".env")
     assert pipeline_settings.minimum_iterations == 30
     assert pipeline_settings.maximum_iterations == 30
 

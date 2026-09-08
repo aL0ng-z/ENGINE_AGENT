@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from types import MappingProxyType
+from engine_agent.core.immutable import freeze
 from typing import Any, Mapping
 
 
@@ -53,7 +53,7 @@ class FailurePolicy(StrEnum):
 
 
 def _read_only_mapping(value: Mapping[str, Any] | None) -> Mapping[str, Any]:
-    return MappingProxyType(dict(value or {}))
+    return freeze(dict(value or {}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,9 +190,13 @@ class WorkflowOutcome:
         if not isinstance(self.plan, ExecutionPlan):
             raise TypeError("WorkflowOutcome.plan must be an ExecutionPlan")
         object.__setattr__(self, "stages", tuple(self.stages))
+        seen = set()
         for outcome in self.stages:
             if not isinstance(outcome, StageOutcome):
                 raise TypeError("WorkflowOutcome.stages must contain StageOutcome entries")
+            if outcome.stage_id in seen or outcome.stage_id not in self.plan.stage_ids:
+                raise ValueError(f"duplicate or unknown outcome stage: {outcome.stage_id}")
+            seen.add(outcome.stage_id)
             expected = self.plan.stage_by_id(outcome.stage_id)
             if (outcome.component, outcome.action) != (expected.component, expected.action):
                 raise ValueError(

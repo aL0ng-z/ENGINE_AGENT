@@ -8,14 +8,14 @@ from datetime import datetime, timezone
 import json
 from uuid import uuid4
 
-from engine_agent.agents.component_expert import resolve_component_intent
+from engine_agent.orchestration.adapters.langgraph.entries import resolve_component_intent
 from engine_agent.agents.session import use_session_registry
 from engine_agent.agents.session._utils import ensure_message_id as _ensure_message_id
 from engine_agent.agents.session.revision import RevisionTracker
 from engine_agent.agents.session.runner import run_multi_agent_workflow
 from engine_agent.agents.session.workspace import attach_component_workspace
-from engine_agent.agents.state import GRAPH_RECURSION_LIMIT
-from engine_agent.agents.tool_execution import new_execution_id
+from engine_agent.orchestration.adapters.langgraph.state import GRAPH_RECURSION_LIMIT
+from engine_agent.tooling.adapters.agent_execution import new_execution_id
 from engine_agent.application.ports.workflow_runner import WorkflowRunOutcome
 from engine_agent.application.turns.handle_chat_turn import HandleChatTurn
 from engine_agent.orchestration.adapters.langgraph.state_factory import build_accepted_state
@@ -275,8 +275,18 @@ class WebWorkflowRunner:
             recursion_limit=recursion_limit,
             revision_tracker=revision_tracker,
         )
+        from engine_agent.tooling.adapters.agent_execution import current_tool_execution
+
+        execution = current_tool_execution()
+        final_state = dict(result.state) if result.state is not None else None
+        if execution is not None and final_state is not None:
+            run_ids = list(final_state.get("_turn_run_ids") or [])
+            for run_id in execution.request_execution.run_ids:
+                if run_id not in run_ids:
+                    run_ids.append(run_id)
+            final_state["_turn_run_ids"] = run_ids
         return WorkflowRunOutcome(
-            state=result.state,
+            state=final_state,
             recovery_state=result.recovery_state,
             recovery_memory=result.recovery_memory,
             failed=result.failed,
@@ -289,11 +299,11 @@ class WebClock:
     def now(self) -> str:
         return _now()
 
+
+class WebIdGenerator:
     def new_turn_id(self) -> str:
         return _new_turn_id()
 
-
-class WebIdGenerator:
     def new_execution_id(self, prefix: str = "agent") -> str:
         return new_execution_id(prefix)
 

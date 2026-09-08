@@ -7,6 +7,7 @@
 """
 
 from __future__ import annotations
+from engine_agent.core.component_contracts import COMBUSTION_SECTOR_COUNT
 
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -273,3 +274,119 @@ __all__ = [
     "overall_plan_message",
     "unified_chat_plan_message",
 ]
+
+
+def _turbine_boundary_confirmation_message(
+    target: Mapping[str, Any],
+    boundaries: Mapping[str, Any],
+    component_state: Mapping[str, Any],
+    task_plan: list[str],
+    controls: Mapping[str, Any] | None = None,
+) -> str:
+    scheme = int(component_state.get("selected_scheme_index") or 1)
+    optimization = "是" if "optimize" in task_plan else "否"
+    cores = int((controls or {}).get("cores") or 40)
+    return (
+        "⚠️ **涡轮设计点仿真边界条件确认**\n\n"
+        f"当前方案：方案{scheme}\n\n"
+        "设计目标（用于方案生成与性能校核）：\n"
+        f"- 流量：{float(target['mass_flow_kg_s']):.6g} kg/s\n"
+        f"- 总压膨胀比：{float(target['expansion_ratio']):.6g}\n"
+        f"- 等熵效率：{float(target['isentropic_efficiency']) * 100:.4f}%\n\n"
+        "CFX设计点求解边界：\n"
+        f"- 入口总温：{float(boundaries['inlet_total_temperature_k']):.6f} K\n"
+        f"- 入口总压：{float(boundaries['inlet_total_pressure_pa']):.6f} Pa\n"
+        f"- 出口平均静压：{float(boundaries['outlet_static_pressure_pa']):.6f} Pa\n"
+        f"- 转速：{float(boundaries['rotation_speed_rpm']):.6f} rpm\n"
+        f"- 求解配置：{cores}核\n"
+        f"- 本次是否先优化：{optimization}\n"
+        "- 特性线：不执行\n\n"
+        "请回复“确认”开始；如需修改，请按 K、Pa、rpm 给出，例如："
+        "“入口总温改为1130 K，出口静压改为73500 Pa”。回复“取消”则不启动仿真。"
+    )
+
+
+def _combustion_boundary_confirmation_message(
+    target: Mapping[str, Any],
+    conditions: Mapping[str, Any],
+    component_state: Mapping[str, Any],
+) -> str:
+    scheme = int(component_state.get("selected_scheme_index") or 1)
+    return (
+        "⚠️ **燃烧室固定设计点仿真边界条件确认**\n\n"
+        f"当前方案：方案{scheme}\n\n"
+        "设计目标（用于方案生成与结果校核）：\n"
+        f"- 燃烧效率：{float(target['efficiency_target']) * 100:.4f}%\n"
+        f"- 总压损失目标：{float(target['pressure_loss_target_pct']):.6g}%\n"
+        f"- 温升目标：{float(target['temperature_rise_target_k']):.6g} K\n"
+        f"- 全环空气流量目标：{float(target['air_mass_flow_kg_s']):.6g} kg/s\n\n"
+        "Fluent 固定设计点求解边界：\n"
+        f"- 1/5 扇区空气质量流量：{float(conditions['air_mass_flow_kg_s']):.6g} kg/s\n"
+        f"- 1/5 扇区燃料质量流量：{float(conditions['fuel_mass_flow_kg_s']):.6g} kg/s\n"
+        f"- 折算全环空气质量流量：{float(conditions['air_mass_flow_kg_s']) * COMBUSTION_SECTOR_COUNT:.6g} kg/s\n"
+        f"- 折算全环燃料质量流量：{float(conditions['fuel_mass_flow_kg_s']) * COMBUSTION_SECTOR_COUNT:.6g} kg/s\n"
+        f"- 操作压力：{float(conditions['operating_pressure_pa']):.6f} Pa\n"
+        f"- 燃料入口温度：{float(conditions['fuel_temperature_k']):.6f} K\n"
+        f"- 空气入口温度：{float(conditions['air_temperature_k']):.6f} K\n"
+        f"- 燃料低热值：{float(conditions['fuel_lower_heating_value_j_kg']):.6g} J/kg\n"
+        f"- 求解配置：{int(conditions['cores'])}核\n"
+        "- 边界来源：总体全环空气流量按 5 个相同扇区分配后送入 Fluent；燃料低热值继承当前总体方案。\n\n"
+        "请回复“确认”开始；回复“取消”则不启动 Fluent。"
+    )
+
+
+def _component_workflow_completion_message(
+    component: str,
+    completed_actions: list[str],
+    *,
+    language: str,
+    failed: bool,
+) -> str:
+    labels = [component_action_label(component, action, language) for action in completed_actions]
+    route = " → ".join(labels)
+    if language == "en":
+        if failed:
+            return (
+                "⚠️ **The task sequence ended early**\n\n"
+                f"Executed: {route}. The detailed result for each step is shown above."
+            )
+        return (
+            "✅ **All tasks are complete**\n\n"
+            f"Completed {len(labels)} tasks: {route}.\n\n"
+            "The detailed result for each step is shown above."
+        )
+    if failed:
+        return "⚠️ **任务序列提前结束**\n\n" f"已执行：{route}。各步骤详细结果已在上方显示。"
+    return (
+        "✅ **所有任务已完成**\n\n"
+        f"已完成 {len(labels)} 个任务：{route}。\n\n"
+        "各步骤详细结果已在上方显示。"
+    )
+
+
+def _component_collaboration_action(
+    task_type: str,
+    *,
+    returning: bool,
+    language: str,
+) -> str:
+    if language == "en":
+        task_label = {
+            "design": "design",
+            "evaluate": "evaluation",
+            "optimize": "optimization",
+            "visualize": "visualization",
+            "simulate": "physics validation",
+            "chat": "chat",
+        }.get(task_type, task_type)
+        return f"Returning {task_label} result" if returning else f"Dispatching {task_label} task"
+    labels = {
+        "design": "设计",
+        "evaluate": "评估",
+        "optimize": "优化",
+        "visualize": "可视化",
+        "simulate": "仿真",
+        "chat": "对话",
+    }
+    label = labels.get(task_type, task_type)
+    return f"返回{label}结果" if returning else f"分派{label}任务"

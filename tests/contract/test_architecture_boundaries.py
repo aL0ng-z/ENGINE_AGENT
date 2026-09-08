@@ -59,25 +59,32 @@ def test_cfd_monitor_flask_implementation_is_owned_by_web_layer():
 
 
 def test_agent_nodes_do_not_import_workflow_backwards():
+    graph_root = PACKAGE_ROOT / "orchestration" / "adapters" / "langgraph"
     sources = [
-        *sorted((PACKAGE_ROOT / "agents" / "compressor").glob("*.py")),
-        *sorted((PACKAGE_ROOT / "agents" / "shared").glob("*.py")),
+        *sorted((graph_root / "compressor").glob("*.py")),
+        *sorted((graph_root / "shared").glob("*.py")),
     ]
     for source in sources:
         imports = _absolute_imports(source)
         assert "engine_agent.agents.workflow" not in imports
+        assert "engine_agent.orchestration.adapters.langgraph.graph" not in imports
         assert not any(value.startswith("engine_agent.engineering") for value in imports)
 
 
 def test_agent_workflow_uses_split_experts_without_legacy_monolith():
     agents_root = PACKAGE_ROOT / "agents"
-    workflow_path = agents_root / "workflow.py"
+    graph_root = PACKAGE_ROOT / "orchestration" / "adapters" / "langgraph"
+    workflow_path = graph_root / "graph.py"
     workflow = workflow_path.read_text(encoding="utf-8")
     assert not (agents_root / "legacy_nodes.py").exists()
     assert not (agents_root / "tools.py").exists()
     assert not (agents_root / "experts").exists()
-    assert "from .compressor import" in workflow
-    assert "from .shared import" in workflow
+    assert "from engine_agent.orchestration.adapters.langgraph.compressor import" in workflow
+    assert "from engine_agent.orchestration.adapters.langgraph.shared import" in workflow
+    assert not any(value.startswith("engine_agent.agents") for value in _absolute_imports(workflow_path))
+    from engine_agent.agents import workflow as legacy
+    from engine_agent.orchestration.adapters.langgraph import graph
+    assert legacy is graph
 
     # Phase 7：state/routing 的实际定义已迁至 orchestration/adapters/langgraph，
     # workflow.py 是薄 graph factory；旧 facade agents.state 不再被相对导入。
@@ -86,7 +93,7 @@ def test_agent_workflow_uses_split_experts_without_legacy_monolith():
         for node in ast.parse(workflow, filename=str(workflow_path)).body
         if isinstance(node, ast.ImportFrom) and node.level == 1
     }
-    assert relative_imports == {"compressor", "component_expert", "shared"}
+    assert relative_imports == set()
     # 路由与状态来自 langgraph adapter（同一实现，旧路径 re-export）。
     assert "from engine_agent.orchestration.adapters.langgraph.routing import" in workflow
     assert "from engine_agent.orchestration.adapters.langgraph.state import" in workflow
@@ -107,7 +114,7 @@ def test_agent_workflow_uses_split_experts_without_legacy_monolith():
 
     agent_source = "\n".join(
         path.read_text(encoding="utf-8")
-        for root in (agents_root / "compressor", agents_root / "shared")
+        for root in (graph_root / "compressor", graph_root / "shared")
         for path in root.glob("*.py")
     )
     assert "engine_agent.engineering" not in agent_source
@@ -130,7 +137,8 @@ def test_agent_workflow_uses_split_experts_without_legacy_monolith():
 def test_expert_tool_calls_are_routed_through_the_application_registry():
     registered_calls = []
     direct_invocations = []
-    roots = (PACKAGE_ROOT / "agents" / "compressor", PACKAGE_ROOT / "agents" / "shared")
+    graph_root = PACKAGE_ROOT / "orchestration" / "adapters" / "langgraph"
+    roots = (graph_root / "compressor", graph_root / "shared")
 
     for root in roots:
         for source in sorted(root.glob("*.py")):
@@ -169,7 +177,7 @@ def test_expert_tool_calls_are_routed_through_the_application_registry():
 
 
 def test_bootstrap_owns_agent_execution_context_composition():
-    bridge = (PACKAGE_ROOT / "agents" / "tool_execution.py").read_text(encoding="utf-8")
+    bridge = (PACKAGE_ROOT / "tooling" / "adapters" / "agent_execution.py").read_text(encoding="utf-8")
     bootstrap = (PACKAGE_ROOT / "bootstrap.py").read_text(encoding="utf-8")
     container = (PACKAGE_ROOT / "composition" / "container.py").read_text(encoding="utf-8")
     # Phase 9：chat turn 生命周期移出 blueprint；Web 适配器是唯一调用装配根
@@ -209,7 +217,8 @@ def test_cli_obtains_web_factory_without_global_app_module():
     assert "engine_agent.web.app" not in cli
     # web/app.py 保留 WSGI 合同：re-export + 模块级 app。
     assert "from .factory import create_app" in app
-    assert "app = create_app" in app
+    assert "app = LocalProxy(_get_application)" in app
+    assert "recover_runtime=True" in app
     # factory 只定义 create_app，无模块级 app（import 不创建容器）。
     assert "def create_app" in factory
     assert "app = create_app" not in factory
@@ -218,7 +227,7 @@ def test_cli_obtains_web_factory_without_global_app_module():
 def test_business_layers_do_not_resolve_deprecated_openai_aliases_themselves():
     deprecated = ("OPENAI_API_BASE", 'os.getenv("API_KEY")', 'os.getenv("BASE_URL")')
     offenders = []
-    for layer in ("agents", "engineering", "tooling"):
+    for layer in ("agents", "orchestration", "engineering", "tooling"):
         for source in _python_sources(PACKAGE_ROOT / layer):
             text = source.read_text(encoding="utf-8")
             if any(token in text for token in deprecated):

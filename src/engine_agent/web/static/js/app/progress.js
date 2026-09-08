@@ -463,8 +463,109 @@ function updateProgress(progress, stage, message) {
     console.log(`[进度条] 更新: ${Math.round(progress)}% - ${stage} - ${message}`);
 }
 
-// 完全关闭SSE连接
-function closeProgressStream() {
+let progressRecovery = null;
+let restoredProgressTurnId = null;
+
+function createProgressRecovery(turnId) {
+    return {sessionId, turnId, sequence: 0, attempt: 0, timer: null, needsSnapshot: false, needsFinalHistory: false, skipTokens: false, recovering: false, requestInterrupted: false};
+}
+
+function isCurrentProgressRecovery(recovery) {
+    return recovery === progressRecovery && recovery.sessionId === sessionId
+        && recovery.turnId === activeProgressTurnId;
+}
+
+function scheduleProgressReconnect(recovery, needsSnapshot = false) {
+    if (!isCurrentProgressRecovery(recovery)) return;
+    recovery.needsSnapshot ||= needsSnapshot;
+    if (progressEventSource) progressEventSource.close();
+    progressEventSource = null;
+    if (recovery.timer !== null) return;
+    const delay = Math.min(1000 * (2 ** Math.min(recovery.attempt++, 5)), 30000);
+    recovery.timer = setTimeout(() => {
+        recovery.timer = null;
+        if (!isCurrentProgressRecovery(recovery)) return;
+        if (recovery.needsSnapshot) recoverProgressSnapshot(recovery);
+        else connectProgressStream(recovery.turnId, true);
+    }, delay);
+}
+
+async function recoverProgressSnapshot(recovery) {
+    if (!isCurrentProgressRecovery(recovery) || recovery.recovering) return;
+    recovery.recovering = true;
+    try {
+        const response = await fetch(`/api/progress/${encodeURIComponent(recovery.sessionId)}/snapshot?turn_id=${encodeURIComponent(recovery.turnId)}`);
+        if (!isCurrentProgressRecovery(recovery)) return;
+        if (response.status === 404) {
+            closeProgressStream();
+            activeProgressTurnId = null;
+            hideProgress();
+            if (recovery.requestInterrupted) {
+                isProcessing = false;
+                sendButton.disabled = false;
+                sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
+                statusIndicator.className = 'status-indicator ready';
+                statusText.textContent = '尚未确认该轮请求已接收；请查看历史后决定是否重新提交。';
+            }
+            return;
+        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const snapshot = await response.json();
+        if (!isCurrentProgressRecovery(recovery)) return;
+        recovery.sequence = Number(snapshot.cursor) || 0;
+        recovery.needsSnapshot = false;
+        recovery.needsFinalHistory = true;
+        recovery.skipTokens = true;
+        if (typeof restoreConversationMessages === 'function') {
+            restoreConversationMessages(snapshot.conversation_history || []);
+        }
+        for (const [component, workspace] of Object.entries(snapshot.component_workspaces || {})) {
+            const update = {component_id: component, ...workspace};
+            if (typeof rememberLiveComponentWorkspace === 'function') rememberLiveComponentWorkspace(component, update);
+            if (typeof activeComponentId !== 'undefined' && component === activeComponentId
+                && typeof renderComponentDesignPreview === 'function') {
+                renderComponentDesignPreview(workspace.design_params, workspace.component_state || {});
+            }
+        }
+        if (typeof restoreSimulationRuns === 'function') restoreSimulationRuns(snapshot.simulation_runs || []);
+        const terminal = ['succeeded', 'failed', 'cancelled', 'interrupted', 'waiting'].includes(snapshot.turn_status);
+        if (terminal) {
+            restoredProgressTurnId = recovery.turnId;
+            if (typeof streamOutputCompleted !== 'undefined') streamOutputCompleted = true;
+            if (typeof finalizeAgentWorkflowStatus === 'function') {
+                finalizeAgentWorkflowStatus(snapshot.turn_status === 'succeeded' ? 'completed' : snapshot.turn_status === 'waiting' ? 'waiting_for_user' : 'failed');
+            }
+            closeProgressStream();
+            activeProgressTurnId = null;
+            hideProgress();
+            if (recovery.requestInterrupted) {
+                isProcessing = false;
+                sendButton.disabled = false;
+                sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
+                statusText.textContent = snapshot.turn_status === 'waiting' ? '等待您的回答...' : '任务状态已恢复，可以继续提问';
+                statusIndicator.className = snapshot.turn_status === 'waiting' ? 'status-indicator waiting' : 'status-indicator ready';
+            }
+        } else {
+            if (typeof streamOutputCompleted !== 'undefined') streamOutputCompleted = false;
+            if (typeof showAgentUpdateMessage === 'function') {
+                showAgentUpdateMessage('连接已恢复；缺失的实时片段不作为完整答复，任务结束后将恢复完整记录。', 'info', {turnId: recovery.turnId});
+            }
+            connectProgressStream(recovery.turnId, true);
+        }
+    } catch (error) {
+        if (isCurrentProgressRecovery(recovery)) scheduleProgressReconnect(recovery, true);
+    } finally {
+        recovery.recovering = false;
+    }
+}
+
+// 完全关闭 SSE，并使旧会话的重连/快照请求失效。
+function closeProgressStream(preserveRecovery = false) {
+    if (progressRecovery?.timer !== null && progressRecovery?.timer !== undefined) {
+        clearTimeout(progressRecovery.timer);
+        progressRecovery.timer = null;
+    }
+    if (!preserveRecovery) progressRecovery = null;
     console.log('[SSE] 关闭连接');
     if (progressEventSource) {
         try {
@@ -477,13 +578,17 @@ function closeProgressStream() {
 }
 
 // 建立SSE连接
-function connectProgressStream(turnId = null) {
+function connectProgressStream(turnId = null, resume = false) {
     // 先完全关闭之前的连接
-    closeProgressStream();
+    closeProgressStream(resume);
     activeProgressTurnId = turnId;
+    if (!resume || !progressRecovery || progressRecovery.sessionId !== sessionId || progressRecovery.turnId !== turnId) {
+        progressRecovery = createProgressRecovery(turnId);
+    }
+    const recovery = progressRecovery;
 
     const turnQuery = turnId ? `?turn_id=${encodeURIComponent(turnId)}` : '';
-    const progressUrl = `/api/progress/${encodeURIComponent(sessionId)}${turnQuery}`;
+    const progressUrl = `/api/progress/${encodeURIComponent(sessionId)}${turnQuery}${turnQuery ? '&' : '?'}after=${recovery.sequence}`;
     console.log('[SSE] 建立新连接:', progressUrl);
 
     try {
@@ -507,6 +612,29 @@ function connectProgressStream(turnId = null) {
                     return;
                 }
                 const data = JSON.parse(event.data);
+                if (data.type === 'resync_required') {
+                    scheduleProgressReconnect(recovery, true);
+                    return;
+                }
+                if (data.type === 'transport_error') {
+                    scheduleProgressReconnect(recovery);
+                    return;
+                }
+                if (Number.isSafeInteger(data.sequence)) {
+                    if (data.sequence <= recovery.sequence) return;
+                    if (data.sequence !== recovery.sequence + 1) {
+                        scheduleProgressReconnect(recovery, true);
+                        return;
+                    }
+                    recovery.sequence = data.sequence;
+                }
+                recovery.attempt = 0;
+                if (recovery.needsFinalHistory && ['complete', 'error'].includes(data.type)) {
+                    scheduleProgressReconnect(recovery, true);
+                    return;
+                }
+                if (data.stage === 'llm_stream_start') recovery.skipTokens = false;
+                if (recovery.skipTokens && ['llm_stream', 'llm_stream_end'].includes(data.stage)) return;
                 if (data.stage !== 'llm_stream' && data.type !== 'heartbeat') {
                     console.log('[SSE] 事件:', data.stage || data.type, 'progress:', data.progress);
                 }
@@ -1372,13 +1500,12 @@ function connectProgressStream(turnId = null) {
     eventSource.onerror = (error) => {
         if (progressEventSource !== eventSource || sessionId !== streamSessionId) return;
         console.error('[SSE] ❌ 连接错误:', error);
-        finalizeAgentUpdateGroup();
-        closeProgressStream();
-        hideProgress();  // SSE连接失败，隐藏进度条
+        scheduleProgressReconnect(recovery);
     };
 
     } catch (e) {
         console.error('[SSE] 创建连接失败:', e);
+        scheduleProgressReconnect(recovery);
     }
 }
 
@@ -1391,6 +1518,8 @@ async function sendMessage() {
     const message = userInput.value.trim();
     if (!message || isProcessing) return;
     let keepWaitingStatus = false;
+    let recoveringRequest = false;
+    let responseBodyInterrupted = false;
 
     // 上一轮仍在渐进展示时先补全，确保新一轮消息不会插入旧结果中间。
     flushTaskResultReveals();
@@ -1418,6 +1547,7 @@ async function sendMessage() {
 
     // ✅ 每次发送消息都建立SSE连接，准备接收可能的进度更新
     const turnId = createProgressTurnId();
+    const requestSessionId = sessionId;
     closeProgressStream();
     connectProgressStream(turnId);
 
@@ -1439,7 +1569,14 @@ async function sendMessage() {
             })
         });
 
-        const data = await response.json().catch(() => ({}));
+        const data = await response.json().catch(error => {
+            if (response.ok) {
+                responseBodyInterrupted = true;
+                throw error;
+            }
+            return {};
+        });
+        if (sessionId !== requestSessionId || (activeProgressTurnId && activeProgressTurnId !== turnId)) return;
         if (typeof ensureCollaborationStatusFromResponse === 'function') {
             ensureCollaborationStatusFromResponse(
                 data.collaboration_log,
@@ -1474,7 +1611,7 @@ async function sendMessage() {
             // 判断消息类型
             if (data.requires_user_input) {
                 // 反问用户
-                addMessage('question', data.message);
+                if (restoredProgressTurnId !== turnId) addMessage('question', data.message);
                 const isEnWait = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
                 statusText.textContent = isEnWait ? '💬 Waiting for your response...' : '💬 等待您的回答...';
                 statusIndicator.className = 'status-indicator waiting';
@@ -1628,15 +1765,22 @@ async function sendMessage() {
             // }
         }
     } catch (error) {
+        if (sessionId !== requestSessionId || (activeProgressTurnId && activeProgressTurnId !== turnId)) return;
         const rawError = String(error?.message || error || '');
-        const connectionInterrupted = /failed to fetch|networkerror|load failed/i.test(rawError);
+        const connectionInterrupted = responseBodyInterrupted || /failed to fetch|networkerror|load failed|terminated/i.test(rawError);
         if (connectionInterrupted && !userInput.value.trim()) {
             userInput.value = message;
         }
-        const errorMessage = connectionInterrupted
-            ? 'Web 服务连接中断，本次请求未完成。输入内容已保留，请在服务恢复后重新发送。'
-            : `网络错误：${rawError}`;
-        addMessage('assistant', '❌ ' + errorMessage);
+        if (connectionInterrupted) {
+            recoveringRequest = true;
+            if (!progressRecovery || progressRecovery.turnId !== turnId) progressRecovery = createProgressRecovery(turnId);
+            activeProgressTurnId = turnId;
+            progressRecovery.requestInterrupted = true;
+            statusText.textContent = '连接中断，正在查询已提交任务状态；不会自动重复执行。';
+            scheduleProgressReconnect(progressRecovery, true);
+            return;
+        }
+        addMessage('assistant', '❌ ' + `网络错误：${rawError}`);
         console.error('[网络错误]', error);
         // 网络错误时关闭连接并隐藏进度条
         finalizeAgentUpdateGroup();
@@ -1644,11 +1788,12 @@ async function sendMessage() {
         activeProgressTurnId = null;
         hideProgress();
     } finally {
-        isProcessing = false;
-        sendButton.disabled = false;
-        sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
-        if (!keepWaitingStatus) {
-            statusIndicator.className = 'status-indicator ready';
+        if (!recoveringRequest && sessionId === requestSessionId
+            && (!activeProgressTurnId || activeProgressTurnId === turnId)) {
+            isProcessing = false;
+            sendButton.disabled = false;
+            sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
+            if (!keepWaitingStatus) statusIndicator.className = 'status-indicator ready';
         }
         // 注意：不在这里隐藏进度条，因为进度条由SSE的complete信号控制
     }

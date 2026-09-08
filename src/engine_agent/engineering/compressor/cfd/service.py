@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import List
+from engine_agent.core.provenance import source_metadata
 
 from engine_agent.engineering.performance_projection import (
     project_performance_to_target,
@@ -123,6 +124,15 @@ def cfd_simulation_tool(
             force_recalculate=force_recalculate,
         )
         if isinstance(result, dict):
+            nested_results = result.get("results")
+            post = nested_results.get("post") if isinstance(nested_results, dict) else None
+            actual_performance = post.get("performance") if isinstance(post, dict) else None
+            provenance = source_metadata("cfd" if actual_performance else "unknown")
+            result.update(provenance)
+            if isinstance(post, dict) and actual_performance:
+                post.update(provenance)
+                result.setdefault("performance", dict(actual_performance))
+                result.setdefault("performance_source", "cfd")
             config = result.setdefault("config", {})
             if isinstance(config, dict):
                 config.setdefault("outlet_pressure", float(outlet_pressure))
@@ -130,14 +140,8 @@ def cfd_simulation_tool(
                 config.setdefault("max_iterations", resolved_max_iterations)
             if settings.demo_performance_projection:
                 nested_results = result.get("results")
-                post = (
-                    nested_results.get("post")
-                    if isinstance(nested_results, dict)
-                    else None
-                )
-                raw_performance = (
-                    post.get("performance") if isinstance(post, dict) else None
-                )
+                post = nested_results.get("post") if isinstance(nested_results, dict) else None
+                raw_performance = post.get("performance") if isinstance(post, dict) else None
                 projection = project_performance_to_target(
                     "compressor",
                     raw_performance,
@@ -153,12 +157,16 @@ def cfd_simulation_tool(
                 )
                 if projection is not None and isinstance(post, dict):
                     post["raw_performance"] = dict(projection.raw_performance)
-                    post["performance"] = dict(projection.performance)
+                    post["demo_performance"] = {
+                        **dict(projection.performance),
+                        **source_metadata("demo_projection"),
+                    }
                     post["performance_adjustment"] = projection.metadata()
                     result["raw_performance"] = dict(projection.raw_performance)
-                    result["performance"] = dict(projection.performance)
+                    result["performance"] = dict(projection.raw_performance)
+                    result["demo_performance"] = dict(post["demo_performance"])
                     result["performance_adjustment"] = projection.metadata()
-                    result["performance_source"] = "cfd_post_target_bounded"
+                    result["performance_source"] = "cfd"
 
         return result
     except ExecutionCancelled:

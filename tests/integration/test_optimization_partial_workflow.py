@@ -6,15 +6,19 @@ from langchain_core.messages import AIMessage
 import pytest
 
 from engine_agent.agents.compressor import optimization
+from engine_agent.agents.session.model import ConversationMemory
 from engine_agent.agents.compressor.design_state import DESIGN_PARAMETER_KEYS
 from engine_agent.engineering.compressor.contracts import BLADE_22D_BASELINE
 
 
-class _Memory:
+class _Memory(ConversationMemory):
+    # 下方替身主动注入写入故障，版本序列由 current_version 独立记录。
+    get_scheme_version_info = None
+
     def __init__(self, task_id: str, *, record_fail_attempts: int = 1) -> None:
+        super().__init__()
         self.task_id = task_id
         self.current_version = 1
-        self.current_state = {}
         self.version_records: list[dict] = []
         self.optimization_records: list[dict] = []
         self.record_attempts = 0

@@ -76,7 +76,11 @@ def test_wp100_characteristics_publish_exact_100_percent_speed_line(
     assert outputs.png_path.name == f"{component}_characteristic_speed_100.png"
     assert "wp100" not in outputs.png_path.name.casefold()
     public_metadata = json.loads(outputs.json_path.read_text(encoding="utf-8"))
-    assert "wp100" not in json.dumps(public_metadata, ensure_ascii=False).casefold()
+    assert public_metadata["source_kind"] == "reference_map"
+    assert public_metadata["solver_executed"] is False
+    assert public_metadata["eligible_for_acceptance"] is False
+    assert public_metadata["source_reference"]["name"] == map_name
+    assert public_metadata["source"]["type"] == "reference_map"
 
 
 @pytest.mark.unit

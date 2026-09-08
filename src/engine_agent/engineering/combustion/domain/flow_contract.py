@@ -10,7 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Mapping
 
-from engine_agent.engineering.combustion.common import COMBUSTION_SECTOR_COUNT
+from engine_agent.core.component_contracts import COMBUSTION_SECTOR_COUNT
 
 COMPONENT_ID = "combustion"
 

@@ -703,6 +703,7 @@ def test_numeca_validation_accepts_positive_block_mesh(tmp_path):
     assert step_support._numeca_block_count(output_base) == 9
 
 
+@pytest.mark.external_assets
 def test_main_mesh_pre_builds_private_three_domain_case_in_dry_run(tmp_path):
     assets = Path(__file__).resolve().parents[2] / "var" / "assets"
     complete_geometry = assets / "compressor" / "geometry" / "WP100_comp.geomTurbo"
@@ -749,6 +750,7 @@ def test_main_mesh_pre_builds_private_three_domain_case_in_dry_run(tmp_path):
     assert "Maximum Number of Iterations = 417" in ccl
 
 
+@pytest.mark.external_assets
 def test_main_mesh_pre_clamps_minimum_to_per_run_iteration_override(tmp_path):
     assets = Path(__file__).resolve().parents[2] / "var" / "assets"
     complete_geometry = assets / "compressor" / "geometry" / "WP100_comp.geomTurbo"
@@ -792,6 +794,7 @@ def test_main_mesh_pre_clamps_minimum_to_per_run_iteration_override(tmp_path):
     assert "Maximum Number of Iterations = 10" in ccl
 
 
+@pytest.mark.external_assets
 def test_mesh_pre_stops_on_numeca_zero_exit_intersection(monkeypatch, tmp_path):
     assets = Path(__file__).resolve().parents[2] / "var" / "assets"
     geometry = assets / "compressor" / "geometry" / "WP100_comp.geomTurbo"

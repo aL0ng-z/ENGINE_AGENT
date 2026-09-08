@@ -166,7 +166,10 @@ def test_sse_field_and_transport_golden():
             assert response.headers[name] == value
         frame = response.get_data(as_text=True).strip()
         assert frame.startswith(contract["frame_prefix"])
-        event = json.loads(frame[len(contract["frame_prefix"]) :])
+        id_line, data_line = frame.splitlines()
+        assert data_line.startswith(contract["data_prefix"])
+        event = json.loads(data_line[len(contract["data_prefix"]) :])
+        assert int(id_line[len(contract["frame_prefix"]) :]) == event["sequence"]
         assert set(event) == set(contract["core_fields"])
         assert {field: _json_type(event[field]) for field in contract["core_fields"]} == contract[
             "core_fields"

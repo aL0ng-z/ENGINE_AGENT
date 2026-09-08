@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from engine_agent.platform.maintenance import StorageMaintenance
+from engine_agent.platform.runtime_owner import RuntimeOwner
 
 
 class StartupCoordinator:
@@ -21,14 +22,17 @@ class StartupCoordinator:
         session_repository: Any,
         *,
         run_manager: Any,
+        owner: RuntimeOwner,
     ) -> None:
         self.runtime_paths = runtime_paths
         self.session_repository = session_repository
         self.run_manager = run_manager
+        self.owner = owner
 
     def recover(self) -> None:
         """把 Web 进程的活动运行标为中断并 reconcile 一次。"""
 
+        self.owner.assert_owned(self.runtime_paths.data_dir)
         self.session_repository.mark_running_interrupted()
         StorageMaintenance(
             self.runtime_paths,

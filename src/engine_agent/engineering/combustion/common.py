@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Mapping, Sequence
 
-
 CSV_HEADERS = (
     "CASE_ID",
     "GEOMETRY_ID",
@@ -28,7 +27,8 @@ CSV_HEADERS = (
 )
 GEOMETRY_IDS = tuple(f"scheme_{index:02d}" for index in range(1, 11))
 GEOMETRY_ID_SET = frozenset(GEOMETRY_IDS)
-COMBUSTION_SECTOR_COUNT = 5
+from engine_agent.core.component_contracts import COMBUSTION_SECTOR_COUNT
+
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 ASSET_ROOT = PROJECT_ROOT / "var" / "assets" / "combustion"
 DEFAULT_CATALOG_PATH = ASSET_ROOT / "geometry" / "geometry_catalog.json"
@@ -126,9 +126,7 @@ def _validate_case_id(value: object, context: str) -> str:
 
 def _validate_geometry_id(value: object, context: str) -> str:
     if not isinstance(value, str) or value not in GEOMETRY_ID_SET:
-        raise ValidationError(
-            f"{context}的 GEOMETRY_ID 必须是 scheme_01～scheme_10：{value!r}"
-        )
+        raise ValidationError(f"{context}的 GEOMETRY_ID 必须是 scheme_01～scheme_10：{value!r}")
     return value
 
 
@@ -166,20 +164,14 @@ class CaseSpec:
     def __post_init__(self) -> None:
         context = f"工况 {self.case_id!r}"
         object.__setattr__(self, "case_id", _validate_case_id(self.case_id, context))
-        object.__setattr__(
-            self, "geometry_id", _validate_geometry_id(self.geometry_id, context)
-        )
+        object.__setattr__(self, "geometry_id", _validate_geometry_id(self.geometry_id, context))
         object.__setattr__(self, "mfr_a", _positive_float(self.mfr_a, "MFR_A", context))
         object.__setattr__(self, "mfr_f", _positive_float(self.mfr_f, "MFR_F", context))
         object.__setattr__(self, "p0", _positive_float(self.p0, "P0", context))
         object.__setattr__(self, "t_f", _positive_float(self.t_f, "T_F", context))
         object.__setattr__(self, "t_a", _positive_float(self.t_a, "T_A", context))
-        object.__setattr__(
-            self, "fuel_lhv", _positive_float(self.fuel_lhv, "FUEL_LHV", context)
-        )
-        object.__setattr__(
-            self, "iterations", _positive_integer(self.iterations, "ITS", context)
-        )
+        object.__setattr__(self, "fuel_lhv", _positive_float(self.fuel_lhv, "FUEL_LHV", context))
+        object.__setattr__(self, "iterations", _positive_integer(self.iterations, "ITS", context))
         object.__setattr__(self, "out", _validate_output_name(self.out, context))
 
     def parameters(self) -> dict[str, object]:
@@ -250,9 +242,7 @@ def _validate_unique_cases(cases: Sequence[CaseSpec], context: str) -> None:
                 f"{context}的 CASE_ID 按 Windows 大小写不敏感规则重复：{case.case_id!r}"
             )
         if output_key in seen_outputs:
-            raise ValidationError(
-                f"{context}的 OUT 按 Windows 大小写不敏感规则重复：{case.out!r}"
-            )
+            raise ValidationError(f"{context}的 OUT 按 Windows 大小写不敏感规则重复：{case.out!r}")
         seen_ids.add(case_key)
         seen_outputs.add(output_key)
 
@@ -276,8 +266,7 @@ def parse_input(path: Path | str) -> list[CaseSpec]:
                 raise ValidationError(f"{source} 为空") from exc
             if tuple(header) != CSV_HEADERS:
                 raise ValidationError(
-                    "CSV 表头必须完整且顺序固定；"
-                    f"期望 {list(CSV_HEADERS)!r}，实际 {header!r}"
+                    "CSV 表头必须完整且顺序固定；" f"期望 {list(CSV_HEADERS)!r}，实际 {header!r}"
                 )
             for row_number, row in enumerate(reader, start=2):
                 if len(row) != len(CSV_HEADERS):
@@ -299,19 +288,13 @@ def parse_input(path: Path | str) -> list[CaseSpec]:
     return cases
 
 
-def _nonempty_regular_file(
-    path: Path, *, label: str, allowed_root: Path
-) -> Path:
+def _nonempty_regular_file(path: Path, *, label: str, allowed_root: Path) -> Path:
     """检查普通非空文件，并拒绝解析后逃逸指定根目录的链接。"""
 
     try:
         resolved = path.resolve(strict=True)
         root = allowed_root.resolve(strict=True)
-        valid = (
-            resolved.is_relative_to(root)
-            and resolved.is_file()
-            and resolved.stat().st_size > 0
-        )
+        valid = resolved.is_relative_to(root) and resolved.is_file() and resolved.stat().st_size > 0
     except OSError:
         valid = False
         resolved = path.resolve(strict=False)
@@ -342,9 +325,7 @@ def load_geometry_catalog(
     if len(identifiers) != len(set(identifiers)):
         raise ValidationError(f"几何目录 {source} 含重复 geometry_id")
     if len(records) != 10 or set(identifiers) != GEOMETRY_ID_SET:
-        raise ValidationError(
-            f"几何目录 {source} 必须恰好包含 scheme_01～scheme_10"
-        )
+        raise ValidationError(f"几何目录 {source} 必须恰好包含 scheme_01～scheme_10")
 
     assets_root = source.resolve().parent
     validated: dict[str, dict[str, object]] = {}
@@ -375,9 +356,7 @@ def load_geometry_catalog(
                 row_required = {"diameter_mm", "reference_center_xyz_mm", "count"}
                 row_missing = sorted(row_required - set(row))
                 if row_missing:
-                    raise ValidationError(
-                        f"{row_context} 缺少字段：{', '.join(row_missing)}"
-                    )
+                    raise ValidationError(f"{row_context} 缺少字段：{', '.join(row_missing)}")
                 _positive_float(row["diameter_mm"], "diameter_mm", row_context)
                 _positive_integer(row["count"], "count", row_context)
                 center = row["reference_center_xyz_mm"]
@@ -431,9 +410,7 @@ def load_geometry_catalog(
                 or relative.suffix != suffix
                 or relative != expected
             ):
-                raise ValidationError(
-                    f"{context}的 {field} 必须恰为 {expected.as_posix()}"
-                )
+                raise ValidationError(f"{context}的 {field} 必须恰为 {expected.as_posix()}")
             _nonempty_regular_file(
                 assets_root.joinpath(*relative.parts),
                 label=f"{geometry_id} {field}",

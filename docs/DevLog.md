@@ -1,4 +1,103 @@
 # 开发日志
+## 2026-09-08：清理过期文档并整理提交
+
+- 删除空白 `docs/BUGS.md`，缺陷统一记录到 `docs/BugLog.md`。
+- 按用户补充要求删除多用户部署需求、两份 BS 端文档、Agent 响应分析、Viewer 流场实现说明及两份历史代码评审；这些内容不再作为当前项目文档维护。
+- 新增 `docs/README.md` 文档索引，仅保留计划、开发日志、统一 BugLog 和架构验收记录。此前日志中的旧文档名称作为历史记载保留，当前未解决事项已在架构验收文档中记录。
+- 本次只改文档，复用上一轮代码验证结果；提交前检查删除文件引用、暂存范围及 diff 空白错误。按用户要求提交本轮代码、测试和文档，不包含 `.env`、机器资产或运行数据。
+
+## 2026-09-08：Phase 22 完成本轮非外部验收与文档收口
+
+- 使用现有 turbo-agent 完整运行一次 `pytest -q --ignore=tests/external`（另加 UTF-8 和 45 秒诊断栈输出），实际为 1862 passed / 11 failed / 3 deselected / 1 warning，108.42s。7 个本轮失败为路径/SSE/canonical JSON/恢复文案断言漂移，已修正并通过定向复测；没有第二次重复全量。
+- 补齐整机汇总来源：所选性能与来源同取一个结果；CFD 缺失后回退代理值不再借用 CFD 来源，真实不达标值和 accepted=False 保留，demo_performance 分开保存；历史无来源的聊天摘要不默认写成 CFD。真实整机图的两个分支及历史展示回归通过。
+- 进度与协作的既有生产出口使用 ProgressObserver/CollaborationRecorder，保留原事件和日志字段，不增加重复事件；单部件动作选择改为显式 handler 表，未知部件不会落入涡轮分支。36 个 event census 出口按原 source 逐项迁移。
+- 最后受影响组合 257 passed / 1 warning（18.83s）：真实 HTTP/LangGraph/registry/checkpoint、路由、SSE、observer、规划、七任务、优化故障、参数扫描。此前新增来源测试和 7 个历史断言修复均已验证，无未解决的本轮新增失败。
+- 最终 wheel 使用临时当前源副本执行 `pip wheel --no-deps --no-build-isolation --no-index`，`scripts/audit_wheel.py` 通过（558 entries）；产物在 `%TEMP%/engine-agent-final-wheel-21kapxt1/wheel/engine_agent-0.3.0-py3-none-any.whl`。未安装 wheel、未改动已有 package；语法打包检查及 `git diff --check` 通过。
+- 更新 PLAN、README、架构图、生产接线和新增工具说明；BugLog 按组件记录本轮缺陷。4 项历史失败（Backup 目录、CFX 阈值断言、pymoo ISRES dtype、pyvista FutureWarning）、3 项真实资产测试与外部工程验收逐项留档；LangChain/PyTorch 版本风险未消除。
+- 未读取真实 `.env`，未改 `var/assets` 或用户运行数据，未启动真实 LLM/模型/商业求解器，未创建 commit/push。旧 Phase 0–13 和两份评审保留。
+
+## 2026-09-08：Phase 21 完成生产接线，开始 Phase 22 验收
+
+- 总体、燃烧室、涡轮正式工具接入真实 StageExecutor/resolver/Catalog；跨部件独立循环改用 ExecuteCrossComponentPlan，整机 dispatcher 改为逐阶段输入声明并交给 ExecuteWholeEnginePlan。三个用例共用 ExecutePlan，恢复参数同样贯通。
+- LangGraph 图、六专家和共享回调实现迁入 orchestration；旧叶模块转发到同一模块对象，保留导入和 monkeypatch 合同。压气机队列编译 ExecutionPlan，阶段结果保留任务身份与真实工具状态，恢复不重放完成阶段。
+- 归一化、快速规划、特性参数、优化算法与条件判断移入纯 planning，特性默认值移入 domain。正式入口复现“设计压气机1个方案”被快速模式当作问答，补齐明确设计动词规则。
+- 旧优化测试替身补齐真实 Memory 的注册能力，并明确它们自管版本、不支持制品恢复扫描；四个历史失败通过。扫描测试改用真实模块并检查新增工作区字段，移除全局模块伪造。
+- 规划/路由组合 214 passed，唯一扫描历史断言补齐后通过。正式 HTTP＋LangGraph＋SQLite＋registry 的各路径逐项通过；涡轮替身使用正式 66 维范围中点，工程 I/O 使用 fake。整机验证 14 次工具调用，压气机验证完成阶段不重放和错误身份拒绝。
+- 36 处事件出口逐项比对原 source，相同字段只更新位置；扫描范围包含 orchestration。全量非外部测试正在执行，最终数字和剩余事项将在 Phase 22 补录。
+
+
+## 2026-09-08：Phase 21A 开始接入总体独立设计
+
+- composition 装配真实 StageExecutor/resolver 与 ComponentCatalog；LangGraph adapter 使用已绑定的请求 scope 调 ExecuteComponentPlan。旧直接节点入口的显式调用者仅在 compatibility 适配，不作为 Web 生产接线依据。
+- 将总体设计输入编译收敛到 planning，移除旧分派中的重复 seed/payload/候选激活逻辑；通过真实入口对照后更新状态。
+- 原路由 162 passed；真实 HTTP → 原生产节点 → 新用例 → 真实 executor/registry 的 fake handler 验证通过，并禁止使用无 scope 的兼容 invoker。暴露并修复局部 state patch 丢失 run ID：RequestToolExecution 保留请求级 run_ids，Web runner 在终态合并；生命周期/恢复组合 20 passed，修复失败恢复 state=None 的处理后对应 1 项通过。
+
+## 2026-09-08：Phase 20 收尾应用与组件边界
+
+- 应用响应改为类型化分类，由 Web presenter 映射 HTTP；轮次 ID 生成归 IdGenerator，Clock 仅提供时间。随后处理反向依赖、组件 I/O、observer/规划展示与兼容副本。
+- 每个子批次保持工具、路由与持久化合同，按实际触及路径验证后补记结果。
+- validate_session_id 下移 core 并同对象兼容导出；平台 settings 导入不再拖入 langchain_core。扇区/整环流量常量下移 core 共享接口，领域不再反向依赖 combustion/common 的 I/O。
+- 涡轮 B2B 移出 component；CFX 后处理、结构命令/结果整理经注入 engineering_io 端口；PipelineSettings 使用传入 environment，不再读取另一份机器 .env。压气机 runtime handler/precondition 归 run_lifecycle；组件仅装配。原生结构 I/O 使用 fake solver 验证 argv、事件顺序和仅发布耐久结果。
+- 节点的目标/动作/确认解析下移 planning，跨部件判断同步保留；边界确认/完成文本及需求渲染归 presentation。纯工作区函数返回 patch，只有 LangGraph adapter 应用 patch。进度通道迁移 orchestration，旧 Agent 复用同一 ContextVar；observer 补齐 result/index/total/图片字段，修复 action/capability 名词不匹配，清理重复 state 字段和 facade 死副本。
+- 验证：HTTP/ID 子批 102 passed；turbine/来源 27 passed；规划/领域边界等 111 passed；路由与工作区 167 passed；装配/生命周期 37 passed。最终相关组合 179 passed / 2 个迁移位置断言失败，按原 source 相等迁移 census 并更新 invocation_files 后，对应 2 项通过（9.31s）。
+- 压气机六专家与生产执行循环仍按 Phase 21 迁移，未把准备好的用例视为已生产接线。
+
+## 2026-09-08：Phase 19 补齐真实计划执行合同
+
+- 新回归使用真实 PerformanceStageExecutor、ToolRegistry 和请求 checkpoint，覆盖解析 payload、自定义 stage ID、滚动上下文/工作区、恢复不重放及嵌套隔离；不以专用 fake executor 掩盖真实签名。
+- Phase 18 的 package contract/audit_wheel 单元合同共 15 passed；实际 wheel 审计已通过。当前阶段尚未生产接线。
+- 统一 ComponentExecutor/Catalog/三个真实执行器/registry adapter 的三参入口；删除未接线执行器的重复便捷方法，把默认 payload 生成收敛到输入 resolver。阶段 ID 原样保留，显式未知 resolver 拒绝、未知动作返回失败且不调用工具。
+- RequestToolExecution.bind 将可变框架 state 留在 tooling adapter，检查 session/turn/execution 身份并复用原 checkpoint 生命周期；LangGraph state mapper 只回写阶段快照，使下一 before_tool 与终态持久化可见一致工作区。
+- ExecutePlan 每阶段更新 completed/workspace 并返回 PlanExecutionResult；恢复结果校验身份，WAITING 保持暂停，typed WorkflowOutcome 恢复检查原 plan。core 递归冻结真实容器，工具/JSON 边界显式 thaw，不复制 runtime/tensor/句柄；重复/未知 outcome 拒绝。
+- 回归先行 5 failed；修复后 5 passed。core/application/tooling/engineering 组合首次 103 passed / 15 个旧内部接口断言失败；按声明阶段 ID 和统一入口迁移测试后 engineering 41 passed。真实 HTTP/SQLite checkpoint、生命周期/路由/架构组合 203 passed / 1 个旧导入期 app 断言失败；该断言替换为惰性入口合同后，新恢复/容器隔离与对应架构测试 11 passed（4.10s）。Black、compileall、git diff --check 通过。
+
+## 2026-09-08：Phase 18 按现有环境对齐声明
+
+- 现有 turbo-agent 的 pip check 返回 No broken requirements found；不升级或安装任何包。仅把源项目的 Pillow 声明改为 12.3.0，setuptools 构建依赖改为 82.0.1。
+- 使用现有 pip/setuptools/wheel，执行 `pip wheel --no-deps --no-build-isolation --no-index`。首次根目录构建被 wheel 审计检出 build/ 中历史残留的三个旧模型模块；保留现有构建目录，改用仅含当前 src/pyproject/README 的临时源副本重新构建，审计通过（518 entries）。产物位于系统临时目录，不进入仓库。
+- 消息、checkpoint、工具 schema 和 fake turn 已由 Phase 14/15/17 的现有环境测试覆盖；依赖版本未改变，不重复数值/模型测试。LangChain/PyTorch 公告版本风险保留，未宣称修复；未修改 weights_only 策略或模型资产。
+
+## 2026-09-08：Phase 17B 完成有序 SSE 续传与只读恢复
+
+- 同一 broker 锁内编号、写 backlog 和非阻塞投递；慢队列明确 resync，终态单独保留，无订阅终态通道在后续活动中按 300 秒过期。新增 SSE id、after/Last-Event-ID 及只读 snapshot API，不调用 restore 或重复提交 chat。
+- 前端按 turn 保存游标，1/2/4 秒至最高 30 秒退避；过期游标通过持久化历史/工作区/运行快照恢复，缺失的 token 片段不伪装完整答复。聊天响应连接中断也只查询既有 turn；会话切换与终态使旧 timer/请求失效。
+- 先行回归 5 failed（顺序不一致、无游标/快照、无序号）；实现后 5 passed。真实 progress.js 的 Node/EventSource/HTTP 替身测试验证去重、重连、快照、跨会话失效及仅一次 POST，通过。
+- 相关组合初测 173 passed / 29 failed（26.46s）；失败主要是新增 id/sequence、transport_error 和 snapshot 路由的合同未同步，以及两个既有前端测试债务。同步 SSE 帧解析、独立 transport 字段、只读路由矩阵；补齐既有 image 字段/固定 component_id 合同，36 处 producer census 仅更新行号且逐项断言原 source 相等。
+- 复查 119 passed / 1 failed（22.77s）；最后一项为固定 component_id 已转入 base fields 后仍留在 dynamic_fields，收敛后动态 builder 与 census 2 passed（9.71s）。新来源/状态行为未通过删字段或关闭校验规避验证。
+- 修正隔离脚本解析 Windows Node -e 引号的问题；对原始 HEAD 的 JavaScript 重放 6 个原失败测试函数，全部通过，证明这 6 项为隔离误判。真实 Phase 14 基线修正为 1791 passed、14 failed、3 项外部资产排除，详见架构文档。
+
+## 2026-09-08：Phase 17A 为 Fluent 增加有界生命周期
+
+- 针对静默管道、日志结束但进程不退出、probe 挂起、取消和日志写失败建立 fake process 回归；不启动 Fluent。
+- platform/process 增加固定容量队列的流读取，控制线程检查 deadline/取消并等待进程；Popen/终止树移到 combustion outbound。停止事件覆盖主进程/probe 间隙，scope 负责唯一登记清理；默认主求解 14400 秒、probe 300 秒，配置独立于短命令超时。燃烧室结果补齐 CFD 来源与来源 JSON。
+- 相关组合 262 passed / 1 failed（7.02s），唯一失败为新增测试试图 monkeypatch slots 实例方法；改为类方法注入后，生命周期与正式停止入口全部 9 passed（3.33s）。覆盖取消前后、probe 超时、日志失败及登记清理，既有 process/settings/路由合同通过。
+
+## 2026-09-08：Phase 17B 开始补齐 SSE 游标与只读恢复
+
+- 并发发布用 Event 控制交错；新增游标续传、过期游标、慢消费者、终态保存和只读快照回归。后续记录真实结果。
+
+## 2026-09-08：Phase 16 修正参考图与演示投影来源
+
+- 为压气机演示投影、涡轮真实 CFD 不达标及参考特性图补充/修正可执行验收；原隐藏 WP100 来源的测试改为要求明确源数据身份。
+- 使用正式 ToolRegistry 入口注入 fake turbine pipeline，验证真实 accepted 不被演示数值提升；真实模型与求解器不执行。
+- 修复：压气机/涡轮保留真实 performance/accepted，演示数据进入 demo_performance；WP100 JSON、图标题、进度/聊天及整机报告明确参考来源；0D 结果标记 reduced_order_model，来源缺失的历史数据解释为 unknown。来源字段保留到阶段工作区与 SQLite 会话恢复；涡轮发布 result_source.json，压气机既有 result.json 保留新字段。
+- 验证：首次相关组合（投影、特性绘图、bootstrap、路由、工程 golden）207 passed / 1 failed（8.80s），唯一失败为旧报告强制声称参考数据已执行特性计算。修正 fake 来源与该误导性断言后，补测来源/会话 round-trip、CFD 演示开关/发布 JSON 与对应整机入口，共 13 passed。未重复执行无关已通过测试。Black、compileall、git diff --check 通过。
+- 为 CFD provenance 测试注入空配置文件读取替身，防止涡轮旧配置构造器读取真实 .env；此配置 I/O 边界在 Phase 20 收敛。未改变数值模型或参考数据文件，未运行真实求解器。
+
+## 2026-09-08：Phase 15 修复当前入口所有权与公开错误
+
+- 回归先行：新增当前 HTTP/WSGI/恢复入口测试，修复前 15 failed / 5 passed；确认 busy restore 替换 memory、JSON 类型异常和第二次恢复未拒绝。
+- restore 的同一执行锁覆盖加载、投影及返回；JSON 对象及 language 类型在副作用前校验；Viewer 启动异常改为稳定 error_code/message，详细异常仅进入日志。
+- 默认容器不恢复；显式 recover_runtime=True 在数据库恢复前取得操作系统文件锁，恢复要求 owner；WSGI 与 Viewer 全局 app 惰性化，CLI finally 关闭容器并释放 owner。同步测试的显式恢复调用与关闭接口。
+- 验证：test_runtime_entry_reliability、test_bootstrap、test_web_services、test_web_packaging、test_web_api_matrix、test_chat_checkpoint_recovery_regressions 共 172 passed（20.25s），覆盖 Windows 跨进程 owner 互斥和子进程退出释放；历史 session_restore_busy 失败消除。Black、compileall、git diff --check 通过。未调用商业求解器或真实模型、LLM。
+
+## 2026-09-08：Phase 14 开始重建隔离验收基线
+
+- 起始 HEAD 为 86e3609；保留用户未跟踪的新评审文档，未改写历史评审。
+- 在测试收集前隔离默认容器，新增临时 Settings/真实 SQLite fixture，并阻断真实 .env/var、网络和商业程序调用；保留已有 Python/Node 进程合同测试。
+- 补建缺失架构文档、问题去重/反证表，并在 PLAN 中追加已授权的 Phase 14–22。
+- 首次完整非外部验证 50 failed / 1758 passed（87.05s）；修正隔离对 Windows executable=None 的本地进程处理、给涡轮参数测试注入临时 env_file 后，仅复查原失败集合，20 failed / 27 passed / 3 deselected（24.09s）。合并覆盖为 1785 passed、20 failed、3 项机器资产排除；不是第二次完整执行结果。完整失败清单登记在架构文档。
+- 三项直接读取 var/assets 的 geometry/template 用例标记 external_assets，明确排除。未启动真实模型、LLM 或商业求解器，未修改真实运行数据。
 
 ## 2026-09-08：新增 docs/CodeReview.md（全量代码审查与 PLAN.md 对照报告）
 

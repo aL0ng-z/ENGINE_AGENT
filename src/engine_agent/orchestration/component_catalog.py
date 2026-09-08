@@ -8,7 +8,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Mapping, Protocol
+from typing import Callable, Mapping
+from engine_agent.application.ports.component_executor import (
+    ComponentExecutor as ComponentStageExecutor,
+)
 
 from engine_agent.core.workflow.model import (
     Action,
@@ -16,16 +19,6 @@ from engine_agent.core.workflow.model import (
     StageOutcome,
 )
 from engine_agent.core.workflow.model import StageSpec as _StageSpec
-
-
-class ComponentStageExecutor(Protocol):
-    """Catalog 中组件执行器的最小合同（与应用端口 ComponentExecutor 兼容）。"""
-
-    def execute(
-        self,
-        stage: _StageSpec,
-        context: object,
-    ) -> StageOutcome: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +48,23 @@ class ComponentDescriptor:
         return capability in self.capabilities
 
     def supports_action(self, action: Action) -> bool:
-        return self.supports(str(action.value))
+        supported = getattr(self.executor, "supported_actions", None)
+        if supported is not None:
+            return action in supported
+        capability = {
+            Action.DESIGN: "design",
+            Action.EVALUATE: "evaluation",
+            Action.REPORT: "evaluation",
+            Action.OPTIMIZE: "optimization",
+            Action.VISUALIZE: "visualization",
+            Action.POSTPROCESS: "visualization",
+            Action.SIMULATE: "simulation",
+            Action.CHARACTERISTIC: "simulation",
+            Action.STATUS: "simulation",
+            Action.STOP: "simulation",
+            Action.STRUCTURAL: "structural",
+        }.get(action)
+        return capability is not None and self.supports(capability)
 
 
 _DISPLAY_NAMES: dict[ComponentId, tuple[str, str]] = {

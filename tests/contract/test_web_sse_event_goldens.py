@@ -31,7 +31,7 @@ CENSUS_GOLDEN = json.loads(
 )
 SCHEMAS = {schema["id"]: schema for schema in GOLDEN["event_schemas"]}
 SOURCE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
-EVENT_SOURCE_DIRS = tuple(SOURCE_ROOT / child for child in ("agents", "engineering", "web"))
+EVENT_SOURCE_DIRS = tuple(SOURCE_ROOT / child for child in ("agents", "orchestration", "engineering", "web"))
 PRODUCER_DEFINITIONS = {
     (
         contract["callable"].rsplit(".", 1)[0].removeprefix("engine_agent.").replace(".", "/")
@@ -75,7 +75,11 @@ def _assert_schema(event, schema_id: str) -> None:
     required = schema["required_fields"]
     optional = dict(schema["optional_fields"])
     if schema["transport"] == "progress_sse" and schema_id != "heartbeat":
-        optional = {**GOLDEN["common_progress_optional_fields"], **optional}
+        optional = {
+            **GOLDEN["common_progress_optional_fields"],
+            **GOLDEN["progress_transport_fields"],
+            **optional,
+        }
     assert set(required) <= set(event)
     assert set(event) <= set(required) | set(optional)
     for field, expected in required.items():
@@ -89,8 +93,9 @@ def _sse_events(response):
     prefix = GOLDEN["transports"]["progress_sse"]["frame_prefix"]
     frames = []
     for frame in response.get_data(as_text=True).strip().split("\n\n"):
-        assert frame.startswith(prefix)
-        frames.append(json.loads(frame[len(prefix) :]))
+        data = [line[len(prefix) :] for line in frame.splitlines() if line.startswith(prefix)]
+        assert data
+        frames.append(json.loads("\n".join(data)))
     return frames
 
 
@@ -402,10 +407,25 @@ def test_heartbeat_and_subscription_error_variants_use_real_sse_endpoint(tmp_pat
         f"/api/progress/{limited_session}", buffered=True
     )
     try:
-        _assert_schema(_sse_events(limited_response)[0], "error")
+        _assert_schema(_sse_events(limited_response)[0], "transport_error")
     finally:
         limited_response.close()
         services.progress.remove(limited_session)
+
+    for number in range(105):
+        services.progress.publish(
+            "golden-gap", {"type": "progress", "message": str(number)}, turn_id="turn-gap"
+        )
+    gap = application.test_client().get(
+        "/api/progress/golden-gap?turn_id=turn-gap&after=0", buffered=False
+    )
+    try:
+        frame = next(iter(gap.response)).decode("utf-8")
+        data = next(line[6:] for line in frame.splitlines() if line.startswith("data: "))
+        _assert_schema(json.loads(data), "resync_required")
+    finally:
+        gap.close()
+        services.progress.remove("golden-gap")
 
 
 class _ChatWorkflow:
@@ -747,7 +767,7 @@ def test_golden_common_optional_fields_match_progress_adapter_source():
         "chat_stream_json",
         "progress_sse",
     }
-    assert len(GOLDEN["event_schemas"]) == 22
+    assert len(GOLDEN["event_schemas"]) == 24
 
 
 def _static_payload_contract(function):
@@ -946,7 +966,12 @@ def _event_exit_census() -> list[dict]:
                         break
                 relative = path.relative_to(SOURCE_ROOT).as_posix()
                 definition = (relative, owner)
-                is_scoped_callback = callee == "callback" and definition in PRODUCER_DEFINITIONS
+                is_scoped_callback = (
+                    callee == "callback" and definition in PRODUCER_DEFINITIONS
+                ) or (
+                    callee == "emit_task_result"
+                    and definition == ("orchestration/adapters/langgraph/shared/callbacks.py", "_send_task_result")
+                )
                 is_scoped_report = callee == "report" and (
                     definition in PRODUCER_DEFINITIONS or definition in DIRECT_ENGINEERING_REPORTERS
                 )

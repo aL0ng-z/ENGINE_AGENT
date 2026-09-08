@@ -146,6 +146,29 @@ async function persistedSessionExists(savedSessionId) {
     }
 }
 
+function restoreConversationMessages(messages) {
+    if (typeof cancelTaskResultReveals === 'function') cancelTaskResultReveals();
+    if (typeof resetAgentUpdateGroup === 'function') resetAgentUpdateGroup();
+    if (typeof endLLMStream === 'function') endLLMStream();
+    chatContainer.replaceChildren();
+    let restoredCount = 0;
+    const restoredAgentUpdateTurns = new Set();
+    for (const msg of messages || []) {
+        if (msg.role === 'user' || msg.role === 'assistant') {
+            addMessage(msg.role, msg.content);
+            restoredCount++;
+        } else if (msg.role === 'system' && typeof restoreAgentUpdateEvent === 'function' && restoreAgentUpdateEvent(msg)) {
+            const key = String(msg.turn_id || msg.timestamp || 'legacy');
+            if (!restoredAgentUpdateTurns.has(key)) {
+                restoredAgentUpdateTurns.add(key);
+                restoredCount++;
+            }
+        }
+    }
+    if (typeof finalizeAgentUpdateGroup === 'function') finalizeAgentUpdateGroup();
+    return restoredCount;
+}
+
 async function tryRestoreSession(requestedSessionId = null, options = {}) {
     const savedSessionId = requestedSessionId
         || sessionStorage.getItem(componentSessionStorageKey())
@@ -204,27 +227,7 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
             console.log('[Session] Restore:', savedSessionId, 'msgs:', (data.conversation_history || []).length);
 
             // 恢复对话记录到界面
-            let restoredCount = 0;
-            const restoredAgentUpdateTurns = new Set();
-            for (const msg of (restoreConversation ? (data.conversation_history || []) : [])) {
-                if (msg.role === 'user') {
-                    addMessage('user', msg.content);
-                    restoredCount++;
-                } else if (msg.role === 'assistant') {
-                    addMessage('assistant', msg.content);
-                    restoredCount++;
-                } else if (
-                    msg.role === 'system'
-                    && typeof restoreAgentUpdateEvent === 'function'
-                    && restoreAgentUpdateEvent(msg)
-                ) {
-                    const groupKey = String(msg.turn_id || msg.timestamp || 'legacy');
-                    if (!restoredAgentUpdateTurns.has(groupKey)) {
-                        restoredAgentUpdateTurns.add(groupKey);
-                        restoredCount++;
-                    }
-                }
-            }
+            const restoredCount = restoreConversation ? restoreConversationMessages(data.conversation_history || []) : 0;
             if (typeof finalizeAgentUpdateGroup === 'function') finalizeAgentUpdateGroup();
 
             // 恢复仅在聊天区展示的流场云图；这些图片不进入几何图库。

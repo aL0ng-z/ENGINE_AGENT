@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import Any, Mapping
+from engine_agent.core.provenance import result_provenance
 
 from engine_agent.engineering.performance.adapters.inbound.tool_specs import (
     OverallPipelineSummaryInput,
@@ -56,6 +57,10 @@ def _build_whole_engine_design_report(
     evaluations = document["component_evaluations"]
     artifacts = document["component_artifacts"]
     characteristics = document["characteristic_results"]
+    reference_characteristics = any(
+        isinstance(item, Mapping) and item.get("source_kind") == "reference_map"
+        for item in characteristics.values()
+    )
     weak_coupling = document["weak_coupling"]
     status_names = {"success": "完成", "partial": "部分完成", "failed": "失败"}
     extended_scope = (
@@ -132,7 +137,7 @@ def _build_whole_engine_design_report(
         )
     lines.extend(
         [
-            f"| 100% 转速特性 | {'已执行' if document['characteristic_executed'] else '按要求未执行'} |",
+            f"| 100% 转速特性 | {'内置参考图整理，未执行当前几何 CFD' if reference_characteristics else '已处理，来源见部件结果' if document['characteristic_executed'] else '按要求未执行'} |",
             f"| 总体 0D 弱耦合 | {'已执行' if document['weak_coupling_executed'] else '按要求未执行'} |",
             f"| 结构强度 | {'已执行' if policy.get('structural_enabled') else '按要求未执行'} |",
             "",
@@ -313,7 +318,15 @@ def _build_whole_engine_design_report(
                 lines.append(str(optimization.get("error") or "当前方案无需启动优化。"))
         actual = performances.get(component)
         if isinstance(actual, Mapping) and actual:
-            lines.extend(["", "### 设计点实际性能/后处理", ""])
+            provenance = result_provenance(actual)
+            lines.extend(
+                [
+                    "",
+                    "### 设计点性能/后处理",
+                    "",
+                    f"结果来源：`{provenance['source_kind']}`；可用于当前 CFD 验收：{'是' if provenance['eligible_for_acceptance'] else '否'}。",
+                ]
+            )
             actual_values = (
                 actual.get("metrics") if isinstance(actual.get("metrics"), Mapping) else actual
             )
@@ -326,6 +339,10 @@ def _build_whole_engine_design_report(
                 )
         characteristic = characteristics.get(component)
         characteristic = characteristic if isinstance(characteristic, Mapping) else {}
+        if characteristic.get("source_kind") == "reference_map":
+            lines.extend(
+                ["", "特性数据来自内置 WP100 参考图；未对当前几何求解，不作为本次 CFD 验收证据。"]
+            )
         points = characteristic.get("characteristic_points")
         if isinstance(points, list) and points:
             lines.extend(
@@ -388,9 +405,13 @@ def _build_whole_engine_design_report(
             "- 本次 CFD 仅执行用户指定的短迭代设计点验证；实际性能应结合残差与性能历史判断，不能等同于充分收敛结果。",
             "- 燃烧室当前对多个几何方案进行目标驱动选择，但 CFD 使用固定设计点网格与可修改工况边界。",
             (
-                "- 已完成压气机与涡轮 100% 转速特性计算，并生成对应特性图与工况表。"
-                if document["characteristic_executed"]
-                else "- 本次未执行压气机与涡轮特性计算。"
+                "- 已整理参考特性图；参考图不证明当前几何通过 CFD 验收。"
+                if reference_characteristics
+                else (
+                    "- 已完成压气机与涡轮 100% 转速特性数据处理；求解来源以各部件记录为准。"
+                    if document["characteristic_executed"]
+                    else "- 本次未执行压气机与涡轮特性计算。"
+                )
             ),
             (
                 "- 总体弱耦合调用本机 0D 求解器，并以压气机、涡轮特性参与部件匹配。"

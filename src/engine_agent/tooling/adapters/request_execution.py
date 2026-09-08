@@ -17,6 +17,8 @@ from collections.abc import Mapping, MutableMapping
 from typing import Any, Protocol
 
 from engine_agent.core.identifiers import validate_run_id
+from engine_agent.core.immutable import thaw
+from engine_agent.application.ports.component_executor import ExecutionScope
 from engine_agent.core.results import TaskResult
 from engine_agent.tooling.contracts import ExecutionContext
 from engine_agent.tooling.registry import ToolRegistry
@@ -37,17 +39,22 @@ class RequestToolExecution:
     与业务用例不直接读写 ``_turn_run_ids`` 或 checkpoint，仅经此入口产生副作用。
     """
 
-    __slots__ = ("registry", "context", "_planned", "_state_lock")
+    __slots__ = ("registry", "context", "_planned", "_state_lock", "_run_ids", "_tool_statuses")
 
     def __init__(self, registry: ToolRegistry, context: ExecutionContext) -> None:
         self.registry = registry
         self.context = context
         self._planned = False
+        self._run_ids: list[str] = []
+        self._tool_statuses = []
         from threading import RLock
 
         self._state_lock = RLock()
 
     # -- checkpoint lifecycle -------------------------------------------------
+
+    def bind(self, state: MutableMapping[str, Any]) -> BoundToolExecution:
+        return BoundToolExecution(self, state)
 
     def _before_tool(
         self,
@@ -69,6 +76,16 @@ class RequestToolExecution:
         callback("after_tool", state, summary)
 
     # -- run id collection ----------------------------------------------------
+
+    @property
+    def run_ids(self) -> tuple[str, ...]:
+        with self._state_lock:
+            return tuple(self._run_ids)
+
+    @property
+    def tool_statuses(self):
+        with self._state_lock:
+            return tuple(self._tool_statuses)
 
     def append_turn_run_id(
         self,
@@ -97,6 +114,8 @@ class RequestToolExecution:
                         normalized.append(safe_item)
             if run_id not in normalized:
                 normalized.append(run_id)
+            if run_id not in self._run_ids:
+                self._run_ids.append(run_id)
             state["_turn_run_ids"] = normalized
 
     # -- formal entry point ---------------------------------------------------
@@ -158,6 +177,8 @@ class RequestToolExecution:
             raise
 
         self.append_turn_run_id(state, result.data)
+        with self._state_lock:
+            self._tool_statuses.append(result.status)
         if checkpoint_callback is not None:
             self._after_tool(
                 checkpoint_callback,
@@ -168,6 +189,27 @@ class RequestToolExecution:
                 },
             )
         return result
+
+
+class BoundToolExecution:
+    """保留同一 RequestToolExecution 生命周期，把框架 state 留在 adapter。"""
+
+    def __init__(self, execution: RequestToolExecution, state: MutableMapping[str, Any]):
+        if not isinstance(state, MutableMapping):
+            raise TypeError("bound tool execution requires a mutable request state")
+        for name in ("session_id", "turn_id", "execution_id"):
+            if name in state and state[name] != getattr(execution.context, name):
+                raise ValueError(f"request state identity mismatch: {name}")
+        self._execution = execution
+        self._state = state
+
+    def invoke(
+        self, component: str, tool_name: str, payload: Mapping[str, Any], *, scope: ExecutionScope
+    ) -> TaskResult:
+        for name in ("session_id", "turn_id", "execution_id"):
+            if getattr(scope, name) != getattr(self._execution.context, name):
+                raise ValueError(f"execution scope identity mismatch: {name}")
+        return self._execution.invoke_tool(component, tool_name, thaw(payload), state=self._state)
 
 
 def invoke_registered_tool_as_result(
@@ -186,5 +228,6 @@ def invoke_registered_tool_as_result(
 __all__ = [
     "CheckpointCallback",
     "RequestToolExecution",
+    "BoundToolExecution",
     "invoke_registered_tool_as_result",
 ]

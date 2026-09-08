@@ -103,7 +103,7 @@ def test_executor_binding_is_injected_after_registration():
     catalog.register(ComponentId.PERFORMANCE, capabilities=frozenset({"design"}))
 
     class _Executor:
-        def execute(self, stage, context):
+        def execute(self, stage, context, resolved_payload):
             return StageOutcome(
                 stage_id=stage.stage_id,
                 component=stage.component,
@@ -144,7 +144,7 @@ def test_descriptor_supports_action():
         component_id=ComponentId.COMPRESSOR,
         display_name_zh="压气机",
         display_name_en="Compressor",
-        capabilities=frozenset({"design", "simulate"}),
+        capabilities=frozenset({"design", "simulation"}),
     )
     assert descriptor.supports_action(Action.DESIGN)
     assert descriptor.supports_action(Action.SIMULATE)

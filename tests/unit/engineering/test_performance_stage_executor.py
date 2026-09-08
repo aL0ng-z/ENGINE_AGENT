@@ -17,6 +17,29 @@ from engine_agent.tooling.contracts import ExecutionContext, ToolSpec
 from engine_agent.tooling.registry import ToolRegistry
 
 
+from engine_agent.application.workflows.context import ExecutionScopeSnapshot, StageContextSnapshot
+from engine_agent.engineering.performance.application.stage_executor import (
+    PerformanceStageInputResolver,
+)
+
+
+def _execute(request, *, stage=None, action=None, parameters=None, state=None, stage_id=None):
+    stage = stage or StageSpec(
+        stage_id or f"performance.{action.value}",
+        ComponentId.PERFORMANCE,
+        action,
+        "test",
+        parameters=parameters or {},
+    )
+    identity = request.context
+    context = StageContextSnapshot(
+        ExecutionScopeSnapshot(identity.session_id, identity.turn_id, identity.execution_id)
+    )
+    executor = PerformanceStageExecutor(request.bind({} if state is None else state))
+    payload = PerformanceStageInputResolver().resolve(stage, context)
+    return executor.execute(stage, context, payload)
+
+
 class OverallDesignInput(BaseModel):
     altitude_m: float = 10000.0
     mach: float = 0.8
@@ -81,7 +104,6 @@ def _context(metadata: Mapping[str, Any] | None = None) -> ExecutionContext:
 def test_design_payload_matches_legacy_tool_request_shape():
     captured: dict[str, Any] = {}
     request = RequestToolExecution(_registry(captured), _context())
-    executor = PerformanceStageExecutor(request)
     target = {
         "altitude_m": 10000.0,
         "mach": 0.8,
@@ -89,11 +111,15 @@ def test_design_payload_matches_legacy_tool_request_shape():
         "target_thrust_n": 413.10980797848873,
         "compressor_inlet_actual_mass_flow_kg_s": 0.88,
     }
-    outcome = executor.execute_design(
-        target=dict(target),
-        candidate_count=5,
-        generation_sequence=2,
-        request_include_parameters=False,
+    outcome = _execute(
+        request,
+        action=Action.DESIGN,
+        parameters={
+            **(dict(target)),
+            "candidate_count": 5,
+            "generation_sequence": 2,
+            "request_include_parameters": False,
+        },
         state={"session_id": "session-perf-exec"},
     )
 
@@ -127,7 +153,6 @@ def test_design_payload_matches_legacy_tool_request_shape():
 def test_component_executor_protocol_entry_resolves_stage_parameters():
     captured: dict[str, Any] = {}
     request = RequestToolExecution(_registry(captured), _context())
-    executor = PerformanceStageExecutor(request)
     stage = StageSpec(
         stage_id="overall.design",
         component=ComponentId.PERFORMANCE,
@@ -144,7 +169,7 @@ def test_component_executor_protocol_entry_resolves_stage_parameters():
             "request_include_parameters": False,
         },
     )
-    outcome = executor.execute(stage, None)
+    outcome = _execute(request, stage=stage)
     assert isinstance(outcome, StageOutcome)
     assert captured["payload"]["seed"] == 20260830
     assert outcome.stage_id == "overall.design"
@@ -161,19 +186,24 @@ def test_checkpoint_lifecycle_flows_through_the_formal_entry():
         _registry(captured),
         _context({"checkpoint_callback": checkpoint}),
     )
-    executor = PerformanceStageExecutor(request)
     state = {"session_id": "session-perf-exec"}
-    executor.execute_design(
-        target={
-            "altitude_m": 10000.0,
-            "mach": 0.8,
-            "fuel_type": "RP3",
-            "target_thrust_n": 413.10980797848873,
-            "compressor_inlet_actual_mass_flow_kg_s": 0.88,
+    _execute(
+        request,
+        action=Action.DESIGN,
+        parameters={
+            **(
+                {
+                    "altitude_m": 10000.0,
+                    "mach": 0.8,
+                    "fuel_type": "RP3",
+                    "target_thrust_n": 413.10980797848873,
+                    "compressor_inlet_actual_mass_flow_kg_s": 0.88,
+                }
+            ),
+            "candidate_count": 5,
+            "generation_sequence": 1,
+            "request_include_parameters": False,
         },
-        candidate_count=5,
-        generation_sequence=1,
-        request_include_parameters=False,
         state=state,
     )
     assert [stage for stage, _ in events] == ["planned", "before_tool", "after_tool"]
@@ -236,7 +266,6 @@ def _multi_tool_registry(captured: dict[str, Any]) -> ToolRegistry:
 def test_visualize_routes_to_overall_visualization_tool():
     captured: dict[str, Any] = {}
     request = RequestToolExecution(_multi_tool_registry(captured), _context())
-    executor = PerformanceStageExecutor(request)
     payload = {
         "overall_run_id": "r_4444444444444444",
         "overall_scheme_index": 1,
@@ -247,7 +276,13 @@ def test_visualize_routes_to_overall_visualization_tool():
         "combustion_image_artifact_id": "a_5555555555555555",
         "turbine_image_artifact_id": "a_6666666666666666",
     }
-    outcome = executor.execute_visualization(payload=payload, state={"session_id": "s"})
+    outcome = _execute(
+        request,
+        stage_id="overall.visualization",
+        action=Action.VISUALIZE,
+        parameters=payload,
+        state={"session_id": "session-perf-exec"},
+    )
     assert outcome.stage_id == "overall.visualization"
     assert outcome.action is Action.VISUALIZE
     assert captured["overall_visualization_tool"]["overall_run_id"] == "r_4444444444444444"
@@ -256,7 +291,6 @@ def test_visualize_routes_to_overall_visualization_tool():
 def test_weak_coupling_routes_to_overall_weak_coupling_tool():
     captured: dict[str, Any] = {}
     request = RequestToolExecution(_multi_tool_registry(captured), _context())
-    executor = PerformanceStageExecutor(request)
     payload = {
         "overall_run_id": "r_4444444444444444",
         "candidate_id": 1,
@@ -265,7 +299,13 @@ def test_weak_coupling_routes_to_overall_weak_coupling_tool():
         "shaft_speed_rpm": 61000.0,
         "control_steps": 5,
     }
-    outcome = executor.execute_weak_coupling(payload=payload, state=None)
+    outcome = _execute(
+        request,
+        stage_id="overall.weak_coupling",
+        action=Action.SIMULATE,
+        parameters=payload,
+        state=None,
+    )
     assert outcome.stage_id == "overall.weak_coupling"
     assert outcome.action is Action.SIMULATE
     assert captured["overall_weak_coupling_tool"]["control_steps"] == 5
@@ -274,9 +314,11 @@ def test_weak_coupling_routes_to_overall_weak_coupling_tool():
 def test_pipeline_summary_routes_to_summary_tool():
     captured: dict[str, Any] = {}
     request = RequestToolExecution(_multi_tool_registry(captured), _context())
-    executor = PerformanceStageExecutor(request)
-    outcome = executor.execute_pipeline_summary(
-        payload={"component_performance": {"overall": {"Actual_Thrust": 413.0}}},
+    outcome = _execute(
+        request,
+        stage_id="overall.summary",
+        action=Action.REPORT,
+        parameters={"component_performance": {"overall": {"Actual_Thrust": 413.0}}},
         state=None,
     )
     assert outcome.stage_id == "overall.summary"
@@ -289,7 +331,6 @@ def test_pipeline_summary_routes_to_summary_tool():
 def test_protocol_entry_routes_each_action_to_its_tool():
     captured: dict[str, Any] = {}
     request = RequestToolExecution(_multi_tool_registry(captured), _context())
-    executor = PerformanceStageExecutor(request)
     stage = StageSpec(
         stage_id="overall.visualization",
         component=ComponentId.PERFORMANCE,
@@ -306,6 +347,6 @@ def test_protocol_entry_routes_each_action_to_its_tool():
             "turbine_image_artifact_id": "a_6666666666666666",
         },
     )
-    outcome = executor.execute(stage, None)
+    outcome = _execute(request, stage=stage)
     assert outcome.stage_id == "overall.visualization"
     assert "overall_visualization_tool" in captured

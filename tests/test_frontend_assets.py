@@ -635,7 +635,7 @@ def test_interrupted_web_request_preserves_input_and_hides_raw_fetch_error():
     ).read_text(encoding="utf-8")
 
     assert "userInput.value = message" in progress
-    assert "Web 服务连接中断，本次请求未完成。输入内容已保留" in progress
+    assert "连接中断，正在查询已提交任务状态；不会自动重复执行。" in progress
     assert "网络错误：' + error.message" not in progress
 
 

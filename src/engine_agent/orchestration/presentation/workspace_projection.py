@@ -10,6 +10,7 @@
 """
 
 from __future__ import annotations
+from engine_agent.core.provenance import SOURCE_FIELDS
 
 from collections.abc import Mapping
 from copy import deepcopy
@@ -98,19 +99,21 @@ def component_action_label(component: str, action: str, language: str = "zh") ->
     return labels[1] if language == "en" else labels[0]
 
 
-def checkpoint_pipeline(
+def pipeline_state_projection(
     state: Mapping[str, Any],
     component_state: Mapping[str, Any],
     pipeline: Mapping[str, Any],
 ) -> None:
-    state["component_state"] = {
-        **deepcopy(dict(component_state)),
-        "whole_engine_pipeline": deepcopy(dict(pipeline)),
-        "last_action": "integrated",
+    return {
+        "component_state": {
+            **deepcopy(dict(component_state)),
+            "whole_engine_pipeline": deepcopy(dict(pipeline)),
+            "last_action": "integrated",
+        }
     }
 
 
-def component_stage_workspace_update(
+def component_stage_workspace_projection(
     state: Mapping[str, Any],
     component: str,
     component_state: Mapping[str, Any],
@@ -128,15 +131,14 @@ def component_stage_workspace_update(
     if isinstance(target, Mapping):
         workspace["performance_targets"] = deepcopy(dict(target))
     workspaces[component] = workspace
-    state["component_workspaces"] = workspaces
-    return {
+    return {"component_workspaces": workspaces}, {
         "component_id": component,
         "component_state": snapshot,
         "design_params": deepcopy(workspace.get("design_params")),
     }
 
 
-def pipeline_stage_workspace_update(
+def pipeline_stage_workspace_projection(
     state: Mapping[str, Any],
     pipeline: Mapping[str, Any],
     *,
@@ -410,12 +412,14 @@ def pipeline_stage_workspace_update(
                 workspace[key] = result[key]
 
     child_state["last_action"] = action
+    for key in (*SOURCE_FIELDS, "demo_performance", "performance_adjustment", "raw_performance"):
+        if key in result:
+            child_state[key] = deepcopy(result[key])
     workspace["component_state"] = child_state
     if isinstance(target, Mapping):
         workspace["performance_targets"] = deepcopy(dict(target))
     workspaces[component] = workspace
-    state["component_workspaces"] = workspaces
-    return {
+    return {"component_workspaces": workspaces}, {
         "component_id": component,
         "component_state": deepcopy(child_state),
         "design_params": deepcopy(workspace.get("design_params")),
@@ -559,9 +563,9 @@ __all__ = [
     "ACTION_LABELS",
     "component_name",
     "component_action_label",
-    "checkpoint_pipeline",
-    "component_stage_workspace_update",
-    "pipeline_stage_workspace_update",
+    "pipeline_state_projection",
+    "component_stage_workspace_projection",
+    "pipeline_stage_workspace_projection",
     "pipeline_stage_summary",
     "project_performance_by_scheme",
     "propagate_overall_requirements",

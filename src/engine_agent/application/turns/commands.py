@@ -14,7 +14,7 @@ class ChatTurnCommand:
     """
 
     session_id: str
-    turn_id: str
+    turn_id: str | None
     user_message: str
     language: str
     workspace_component_id: str

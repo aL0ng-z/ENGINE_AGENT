@@ -1,8 +1,8 @@
 """服务装配（Phase 3/6）。
 
 由 composition（可导入全部层）把 orchestration 计划编译注入应用用例；
-新应用代码不直接导入 ``compatibility`` 或 ``orchestration``。完整容器
-拆分在 Phase 10。
+新应用代码不直接导入 ``compatibility`` 或 ``orchestration``。三个工作流
+用例复用统一执行和恢复入口，不再注入旧 dispatcher。
 """
 
 from __future__ import annotations
@@ -11,6 +11,12 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from engine_agent.application.ports.execution_policy import ExecutionPolicy
+from engine_agent.application.ports.component_executor import (
+    ComponentExecutor,
+    StageInputResolver,
+    WorkflowObserver,
+)
+from engine_agent.application.workspaces.projector import WorkspaceProjector
 from engine_agent.application.workflows.execute_cross_component_plan import (
     ExecuteCrossComponentPlan,
 )
@@ -153,35 +159,33 @@ def build_whole_engine_plan(
 
 def build_cross_component_use_case(
     *,
-    compressor_plan: Callable[..., Any],
-    combustion_plan: Callable[..., Any],
-    turbine_plan: Callable[..., Any],
-    dispatcher: Callable[..., Any],
-    workspace_writer: Callable[..., Any],
-    event_sink: Callable[..., Any] | None = None,
+    executor: ComponentExecutor,
+    resolvers: Mapping[str, StageInputResolver] | None = None,
+    observers: tuple[WorkflowObserver, ...] = (),
+    projector: WorkspaceProjector | None = None,
 ) -> ExecuteCrossComponentPlan:
     return ExecuteCrossComponentPlan(
-        stage_planner=build_cross_component_stage_planner(
-            compressor_plan=compressor_plan,
-            combustion_plan=combustion_plan,
-            turbine_plan=turbine_plan,
-        ),
-        dispatcher=dispatcher,
-        workspace_writer=workspace_writer,
-        event_sink=event_sink,
+        executor=executor,
+        policy=build_execution_policy(),
+        resolvers=resolvers,
+        observers=observers,
+        projector=projector,
     )
 
 
 def build_whole_engine_use_case(
     *,
-    stage_dispatcher: Callable[..., Any],
-    compressor_default_iterations: int = 30,
+    executor: ComponentExecutor,
+    resolvers: Mapping[str, StageInputResolver] | None = None,
+    observers: tuple[WorkflowObserver, ...] = (),
+    projector: WorkspaceProjector | None = None,
 ) -> ExecuteWholeEnginePlan:
     return ExecuteWholeEnginePlan(
-        plan_builder=build_whole_engine_plan(
-            compressor_default_iterations=compressor_default_iterations,
-        ),
-        stage_dispatcher=stage_dispatcher,
+        executor=executor,
+        policy=build_execution_policy(),
+        resolvers=resolvers,
+        observers=observers,
+        projector=projector,
     )
 
 

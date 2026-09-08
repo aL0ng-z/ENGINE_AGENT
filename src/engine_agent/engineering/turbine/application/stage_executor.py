@@ -9,11 +9,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
-
-from engine_agent.core.results import TaskResult
-from engine_agent.core.workflow.model import Action, ComponentId, StageOutcome, StageStatus
-from engine_agent.core.workflow.status_policy import task_status_to_stage_status
-from engine_agent.tooling.adapters.request_execution import RequestToolExecution
+from engine_agent.application.ports.component_executor import StageExecutionContext
+from engine_agent.application.ports.tool_invoker import ToolInvoker
+from engine_agent.core.immutable import thaw
+from engine_agent.core.workflow.model import (
+    Action,
+    ComponentId,
+    StageSpec,
+    StageOutcome,
+    StageStatus,
+)
+from engine_agent.core.workflow.status_policy import task_result_to_stage_outcome
 
 _TOOL_BY_ACTION = {
     Action.DESIGN: "turbine_design_tool",
@@ -27,97 +33,39 @@ _TOOL_BY_ACTION = {
     Action.STOP: "turbine_solve_stop_tool",
     Action.POSTPROCESS: "turbine_visualization_tool",
 }
-_STAGE_ID_BY_ACTION = {
-    Action.DESIGN: "turbine.design",
-    Action.EVALUATE: "turbine.evaluation",
-    Action.OPTIMIZE: "turbine.optimization",
-    Action.VISUALIZE: "turbine.visualization",
-    Action.SIMULATE: "turbine.pipeline",
-    Action.CHARACTERISTIC: "turbine.characteristic",
-    Action.STRUCTURAL: "turbine.structural",
-    Action.STATUS: "turbine.status",
-    Action.STOP: "turbine.stop",
-    Action.POSTPROCESS: "turbine.postprocess",
-}
 
 
 class TurbineStageExecutor:
-    """涡轮阶段执行器：独立动作统一经正式入口，真实状态完整保留。"""
+    supported_actions = frozenset(_TOOL_BY_ACTION)
 
-    __slots__ = ("_request_execution",)
-
-    def __init__(self, request_execution: RequestToolExecution) -> None:
-        self._request_execution = request_execution
+    def __init__(self, tools: ToolInvoker):
+        self._tools = tools
 
     def execute(
-        self,
-        stage: Any,
-        context: Any,
+        self, stage: StageSpec, context: StageExecutionContext, resolved_payload: Mapping[str, Any]
     ) -> StageOutcome:
-        del context
-        tool_name = _TOOL_BY_ACTION.get(stage.action)
-        if tool_name is None:
+        if stage.component is not ComponentId.TURBINE:
+            raise ValueError("executor component identity mismatch")
+        if stage.action not in _TOOL_BY_ACTION:
             return StageOutcome(
-                stage_id=stage.stage_id,
-                component=ComponentId.TURBINE,
-                action=stage.action,
-                status=StageStatus.FAILED,
+                stage.stage_id,
+                stage.component,
+                stage.action,
+                StageStatus.FAILED,
                 message=f"unsupported turbine action: {stage.action}",
             )
-        result = self._request_execution.invoke_tool(
-            "turbine",
-            tool_name,
-            dict(stage.parameters),
-            state=None,
+        result = self._tools.invoke(
+            "turbine", _TOOL_BY_ACTION[stage.action], resolved_payload, scope=context.scope
         )
-        return _to_outcome(stage.action, result)
-
-    def execute_design(
-        self,
-        *,
-        target: Mapping[str, Any],
-        candidate_count: int,
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        result = self._request_execution.invoke_tool(
-            "turbine",
-            "turbine_design_tool",
-            {
-                **target,
-                "candidate_count": candidate_count,
-                "batch_size": 200,
-                "sampling_steps": 200,
-                "seed": 42,
-            },
-            state=state,
-        )
-        return _to_outcome(Action.DESIGN, result)
-
-    def execute_evaluation(
-        self,
-        *,
-        params_66d: list[float],
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        result = self._request_execution.invoke_tool(
-            "turbine",
-            "turbine_performance_evaluation_tool",
-            {"params_66d": params_66d},
-            state=state,
-        )
-        return _to_outcome(Action.EVALUATE, result)
+        return task_result_to_stage_outcome(stage, result)
 
 
-def _to_outcome(action: Action, result: TaskResult) -> StageOutcome:
-    return StageOutcome(
-        stage_id=_STAGE_ID_BY_ACTION.get(action, "turbine"),
-        component=ComponentId.TURBINE,
-        action=action,
-        status=task_status_to_stage_status(result.status),
-        message=result.message,
-        data=dict(result.data),
-        artifacts=dict(result.artifacts),
-    )
+class TurbineStageInputResolver:
+    def resolve(self, stage: StageSpec, context: StageExecutionContext) -> Mapping[str, Any]:
+        payload = thaw(stage.parameters)
+        if stage.action is Action.DESIGN:
+            payload = {"batch_size": 200, "sampling_steps": 200, "seed": 42, **payload}
+        return payload
 
 
-__all__ = ["TurbineStageExecutor"]
+__all__ = ["TurbineStageExecutor", "TurbineStageInputResolver"]

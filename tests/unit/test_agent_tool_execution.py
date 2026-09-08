@@ -494,7 +494,9 @@ def test_simulation_parallel_executor_explicitly_propagates_contextvars():
         Path(__file__).resolve().parents[2]
         / "src"
         / "engine_agent"
-        / "agents"
+        / "orchestration"
+        / "adapters"
+        / "langgraph"
         / "compressor"
         / "simulation.py"
     ).read_text(encoding="utf-8")

@@ -201,6 +201,14 @@ def summary_message(
         policy = pipeline.get("solver_policy") if isinstance(pipeline, Mapping) else {}
         policy = policy if isinstance(policy, Mapping) else {}
         compressor_policy = policy.get("compressor")
+        characteristics = result.get("characteristic_results") or {}
+        if any(
+            isinstance(item, Mapping) and item.get("source_kind") == "reference_map"
+            for item in characteristics.values()
+        ):
+            lines.append(
+                "- 特性数据包含内置 WP100 参考图；未对当前几何求解，不能作为本次 CFD 验收证据。"
+            )
         compressor_policy = compressor_policy if isinstance(compressor_policy, Mapping) else {}
         cores = int(compressor_policy.get("cores") or 0)
         if cores:
@@ -235,6 +243,18 @@ def summary_message(
     lines = [f"{name}{labels.get(action, '任务完成')}。"]
     metrics = result_performance(result)
     lines.extend(metrics_lines(metrics or None))
+    demo = result.get("demo_performance")
+    if isinstance(demo, Mapping):
+        lines.append("演示数据（不参与 CFD 验收）：")
+        lines.extend(
+            metrics_lines(
+                {
+                    key: value
+                    for key, value in demo.items()
+                    if isinstance(value, (int, float)) and not isinstance(value, bool)
+                }
+            )
+        )
     if result.get("geometry_id"):
         lines.append(f"- 几何方案：{result['geometry_id']}")
     if result.get("run_id"):

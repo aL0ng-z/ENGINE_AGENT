@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import threading
 import time
+import math
+import queue
 from typing import Callable, Mapping, Sequence
 
 
@@ -521,7 +523,75 @@ class CommandRunner:
             )
 
 
+def iter_process_output(process, *, timeout_seconds, check_cancelled, terminate):
+    """有界消费 stdout，并在同一 deadline 内等待进程结束。
+
+    管道读取在单独线程进行；控制线程持续检查取消和超时，队列容量固定。
+    调用方因日志写失败关闭迭代器时，也必须先结束进程再释放读取线程。
+    """
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be finite and positive")
+    events = queue.Queue(maxsize=128)
+    stop = threading.Event()
+    deadline = time.monotonic() + timeout_seconds
+
+    def put(kind, value=None):
+        while not stop.is_set():
+            try:
+                events.put((kind, value), timeout=0.05)
+                return
+            except queue.Full:
+                pass
+
+    def read():
+        try:
+            for line in process.stdout:
+                if stop.is_set():
+                    return
+                put("line", line)
+        except BaseException as exc:
+            put("error", exc)
+        finally:
+            put("eof")
+
+    def check():
+        if check_cancelled is not None:
+            check_cancelled()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("process output/wait timeout")
+
+    reader = threading.Thread(target=read, name="engine-agent-process-output", daemon=True)
+    reader.start()
+    completed = False
+    try:
+        while True:
+            check()
+            try:
+                kind, value = events.get(timeout=min(0.05, max(0.001, deadline - time.monotonic())))
+            except queue.Empty:
+                continue
+            if kind == "eof":
+                break
+            if kind == "error":
+                raise value
+            yield value
+        while process.poll() is None:
+            check()
+            stop.wait(0.02)
+        check()
+        process.wait(timeout=max(0.001, deadline - time.monotonic()))
+        completed = True
+    finally:
+        try:
+            if not completed and process.poll() is None:
+                terminate(process)
+        finally:
+            stop.set()
+            reader.join(timeout=1)
+
+
 __all__ = [
+    "iter_process_output",
     "CommandExecutionError",
     "CommandResult",
     "CommandRunner",

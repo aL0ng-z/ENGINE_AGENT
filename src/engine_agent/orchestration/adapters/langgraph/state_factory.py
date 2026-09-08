@@ -13,7 +13,7 @@ from copy import deepcopy
 
 from langchain_core.messages import HumanMessage
 
-from engine_agent.agents.pending_actions import (
+from engine_agent.orchestration.parsing.pending import (
     normalize_cfd_acceptance_decision,
     normalize_pending_action,
 )
@@ -102,6 +102,7 @@ def build_initial_state(
         "_task_dispatches": [],
         "_task_decisions": [],
         "_turn_run_ids": [],
+        "_compressor_stage_outcomes": {},
         "_is_followup_response": False,
         "_followup_agent": None,
         "_sweep_context": None,

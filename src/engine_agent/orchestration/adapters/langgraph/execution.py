@@ -11,6 +11,25 @@
 """
 
 from __future__ import annotations
+from engine_agent.orchestration.adapters.langgraph.linear_execution import run_stage_sequence
+from engine_agent.application.workflows.execute_cross_component_plan import (
+    ExecuteCrossComponentPlan,
+)
+from engine_agent.core.workflow.model import (
+    StageSpec,
+    StageOutcome,
+    StageStatus,
+    ComponentId,
+    Action,
+)
+
+from engine_agent.orchestration.adapters.langgraph.plan_execution import (
+    execute_component_action,
+    execute_registered_action,
+)
+from engine_agent.orchestration.planning.performance import overall_design_parameters
+from engine_agent.orchestration.parsing.field_images import combustion_field_image_request
+from engine_agent.core.provenance import result_provenance, source_metadata
 
 import re
 from collections.abc import Callable, Mapping
@@ -55,7 +74,7 @@ from engine_agent.orchestration.planning.whole_engine import (
     whole_engine_execution_options,
 )
 from engine_agent.orchestration.presentation.action_summary import summary_message
-from engine_agent.orchestration.presentation.common import result_performance
+from engine_agent.orchestration.presentation.common import result_performance, sourced_performance
 from engine_agent.orchestration.presentation.pipeline_projection import ARTIFACT_ID
 from engine_agent.orchestration.presentation.pipeline_projection import (
     artifact_id_from_url,
@@ -77,13 +96,15 @@ from engine_agent.orchestration.presentation.scheme_selection import (
     turbine_candidate_for_scheme,
 )
 from engine_agent.orchestration.presentation.workspace_projection import (
-    checkpoint_pipeline,
     component_action_label,
     component_name,
-    component_stage_workspace_update,
     pipeline_stage_summary,
-    pipeline_stage_workspace_update,
     propagate_overall_requirements,
+)
+from engine_agent.orchestration.adapters.langgraph.workspace_state import (
+    checkpoint_pipeline,
+    component_stage_workspace_update,
+    pipeline_stage_workspace_update,
 )
 from engine_agent.platform.design_identity import design_task_id_for_execution
 from engine_agent.platform.settings import load_settings
@@ -253,1543 +274,6 @@ def record_pipeline_stage(
         )
         send_thinking(decision, "warning")
     return normalized
-
-
-def pipeline_call(
-    state: MultiAgentState,
-    component_state: Mapping[str, Any],
-    pipeline: dict[str, Any],
-    *,
-    stage: str,
-    component: str,
-    tool: str,
-    payload: Mapping[str, Any],
-    invoke: Callable[..., Any],
-    send_thinking: Callable[..., None],
-    send_task_result: Callable[..., None],
-) -> dict[str, Any]:
-    stage_order = list(pipeline.get("stage_order") or WHOLE_ENGINE_STAGE_ORDER)
-    stage_index = stage_order.index(stage) + 1 if stage in stage_order else len(stage_order)
-    action = WHOLE_ENGINE_STAGE_ACTIONS.get(stage, "simulate")
-    expert_agent = component_agent_for_action(action)
-    original_component = state.get("component_id")
-    state["component_id"] = component
-    state["current_task_index"] = max(stage_index - 1, 0)
-    label = component_action_label(component, action)
-    log_collaboration(
-        state,
-        AgentNames.COORDINATOR,
-        expert_agent,
-        f"分派阶段 {stage_index}/{len(stage_order)}：{label}",
-        {"component_id": component, "pipeline_stage": stage},
-    )
-    send_thinking(
-        f"正在执行阶段 {stage_index}/{len(stage_order)}："
-        f"{component_agent_label(component, action)} · {label}",
-        "dispatch",
-    )
-    try:
-        result = invoke(component, tool, payload, state)
-    except ExecutionCancelled:
-        raise
-    except Exception as exc:
-        result = {"error": str(exc), "exception_type": type(exc).__name__}
-    try:
-        recorded = record_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage=stage,
-            component=component,
-            tool=tool,
-            result=result,
-        )
-        log_collaboration(
-            state,
-            expert_agent,
-            AgentNames.COORDINATOR,
-            f"返回阶段 {stage_index}/{len(stage_order)}：{label}",
-            {
-                "component_id": component,
-                "pipeline_stage": stage,
-                "status": stage_status(recorded),
-                "run_id": recorded.get("run_id"),
-            },
-        )
-        return recorded
-    finally:
-        state["component_id"] = original_component
-
-
-def skipped_pipeline_stage(
-    state: MultiAgentState,
-    component_state: Mapping[str, Any],
-    pipeline: dict[str, Any],
-    *,
-    stage: str,
-    component: str,
-    tool: str,
-    reason: str,
-    send_task_result: Callable[..., None],
-    send_thinking: Callable[..., None],
-) -> dict[str, Any]:
-    return record_pipeline_stage(
-        state,
-        component_state,
-        pipeline,
-        send_task_result=send_task_result,
-        send_thinking=send_thinking,
-        stage=stage,
-        component=component,
-        tool=tool,
-        result={"error": reason, "skipped": True},
-    )
-
-
-def run_whole_engine_pipeline(
-    target: Mapping[str, Any],
-    component_state: dict[str, Any],
-    state: MultiAgentState,
-    *,
-    request_text: str = "",
-    invoke: Callable[..., Any],
-    invoke_operation: Callable[..., Any],
-    send_thinking: Callable[..., None],
-    send_task_result: Callable[..., None],
-    emit_task_plan: Callable[..., None],
-) -> dict[str, Any]:
-    options = whole_engine_execution_options(request_text)
-    requested_cores = options["requested_cores"]
-    requested_iterations = options["requested_iterations"]
-    structural_enabled = bool(options["structural_enabled"])
-    optimization_enabled = bool(options["optimization_enabled"])
-    characteristic_enabled = bool(options["characteristic_enabled"])
-    weak_coupling_enabled = bool(options["weak_coupling_enabled"])
-    stage_order = [
-        stage
-        for stage in WHOLE_ENGINE_STAGE_ORDER
-        if (structural_enabled or not stage.endswith(".structural"))
-        and (characteristic_enabled or not stage.endswith(".characteristic"))
-        and (weak_coupling_enabled or stage != "overall.weak_coupling")
-        and (
-            optimization_enabled
-            or stage
-            not in {
-                "compressor.optimization",
-                "compressor.optimized_evaluation",
-                "turbine.optimization",
-                "turbine.optimized_evaluation",
-            }
-        )
-    ]
-    stage_actions = [WHOLE_ENGINE_STAGE_ACTIONS[stage] for stage in stage_order]
-    stage_task_ids, stage_task_subtypes, _ = normalized_component_tasks(stage_actions)
-    stage_task_id_map = dict(zip(stage_order, stage_task_ids, strict=True))
-    state["task_queue"] = list(stage_task_ids)
-    state["task_subtypes"] = dict(stage_task_subtypes)
-    state["current_task_index"] = 0
-    emit_task_plan(
-        state,
-        "performance",
-        stage_task_ids,
-    )
-    compressor_default_iterations = load_settings().cfx_max_iterations
-    pipeline: dict[str, Any] = {
-        "pipeline_version": "whole-engine-pipeline-v1",
-        "stage_order": stage_order,
-        "stage_task_ids": stage_task_id_map,
-        "task_subtypes": dict(stage_task_subtypes),
-        "target": dict(target),
-        "stages": {},
-        "characteristic_executed": False,
-        "weak_coupling_executed": False,
-        "solver_policy": {
-            "overall_candidate_count": options["overall_candidate_count"],
-            "component_candidate_count": options["component_candidate_count"],
-            "compressor": {
-                "cores": requested_cores or 20,
-                "maximum_iterations": (requested_iterations or compressor_default_iterations),
-            },
-            "turbine": {
-                "cores": requested_cores or 40,
-                "maximum_iterations": requested_iterations or 30,
-            },
-            "combustion": {
-                "cores": requested_cores or 24,
-                "iterations": requested_iterations or 50,
-            },
-            "conditional_optimization": {
-                "enabled": optimization_enabled,
-                "target_source": "overall_selected_design",
-                "relative_error_tolerance": options["optimization_tolerance"],
-                "population_size": options["optimization_population_size"],
-                "generations": options["optimization_generations"],
-                "compressor_algorithm": "ga",
-                "turbine_algorithm": "pso",
-            },
-            "structural_enabled": structural_enabled,
-            "characteristic_requested": characteristic_enabled,
-            "characteristic_speed_fraction": 1.0,
-            "characteristic_source": "precomputed_cfd_characteristic_map",
-            "weak_coupling_requested": weak_coupling_enabled,
-            "commercial_solver_license_precheck": False,
-            "real_characteristic_line": False,
-        },
-    }
-    overall = pipeline_call(
-        state,
-        component_state,
-        pipeline,
-        invoke=invoke,
-        send_thinking=send_thinking,
-        send_task_result=send_task_result,
-        stage="overall.design",
-        component="performance",
-        tool="overall_design_tool",
-        payload={
-            **target,
-            "candidate_count": options["overall_candidate_count"],
-            "top_k": min(int(options["overall_candidate_count"]), 20),
-            "batch_size": 200,
-            "sampling_steps": 200,
-            "seed": 20260830,
-        },
-    )
-    best = overall.get("best_design")
-    if overall.get("error") or not isinstance(best, Mapping):
-        return {
-            "component_id": "performance",
-            "pipeline_version": pipeline["pipeline_version"],
-            "pipeline_status": "failed",
-            "error": overall.get("error") or "总体设计没有形成可传递的最佳方案。",
-            "whole_engine_pipeline": pipeline,
-            "results_usable": False,
-            "characteristic_executed": False,
-        }
-
-    try:
-        bridge = invoke_operation("performance", "derive_component_targets", best)
-    except Exception as exc:
-        return {
-            "component_id": "performance",
-            "pipeline_version": pipeline["pipeline_version"],
-            "pipeline_status": "failed",
-            "error": f"总体—部件目标桥接失败：{exc}",
-            "whole_engine_pipeline": pipeline,
-            "results_usable": False,
-            "characteristic_executed": False,
-        }
-    pipeline["target_bridge"] = bridge
-    performance_workspace = (state.get("component_workspaces") or {}).get("performance") or {}
-    performance_child = (
-        performance_workspace.get("component_state")
-        if isinstance(performance_workspace, Mapping)
-        else {}
-    )
-    propagated_overall_state = {
-        **(deepcopy(dict(performance_child)) if isinstance(performance_child, Mapping) else {}),
-        "target_bridge": deepcopy(dict(bridge)),
-        "last_design_run_id": overall.get("run_id"),
-        "overall_run_id": overall.get("run_id"),
-        "selected_scheme_index": int(best.get("rank") or 1),
-    }
-    state["component_workspaces"] = propagate_overall_requirements(
-        state,
-        propagated_overall_state,
-    )
-    checkpoint_pipeline(state, component_state, pipeline)
-    simulation_boundaries = bridge.get("component_simulation_boundaries")
-    simulation_boundaries = (
-        simulation_boundaries if isinstance(simulation_boundaries, Mapping) else {}
-    )
-    compressor_boundaries = simulation_boundaries.get("compressor")
-    compressor_boundaries = (
-        compressor_boundaries if isinstance(compressor_boundaries, Mapping) else {}
-    )
-    turbine_boundaries = simulation_boundaries.get("turbine")
-    turbine_boundaries = turbine_boundaries if isinstance(turbine_boundaries, Mapping) else {}
-
-    compressor_target = dict(bridge["compressor"])
-    compressor_design_task_id = design_task_id_for_execution(
-        str(state.get("execution_id") or ""),
-        1,
-    )
-    compressor_design = pipeline_call(
-        state,
-        component_state,
-        pipeline,
-        invoke=invoke,
-        send_thinking=send_thinking,
-        send_task_result=send_task_result,
-        stage="compressor.design",
-        component="compressor",
-        tool="blade_design_tool",
-        payload={
-            **compressor_target,
-            "top_k": options["component_candidate_count"],
-            "batch_size": 200,
-            "timesteps": 200,
-            "design_task_id": compressor_design_task_id,
-            "random_seed": 42,
-        },
-    )
-    compressor_designs = compressor_design.get("designs")
-    active_compressor_task_id = compressor_design.get("task_id") or compressor_design_task_id
-    selected_compressor = (
-        compressor_designs[0]
-        if isinstance(compressor_designs, list)
-        and compressor_designs
-        and isinstance(compressor_designs[0], Mapping)
-        else None
-    )
-    compressor_design_version = 1
-    compressor_optimization: dict[str, Any] = {}
-    compressor_optimized_evaluation: dict[str, Any] = {}
-    compressor_characteristic: dict[str, Any] = {}
-    if selected_compressor is None or compressor_design.get("error"):
-        reason = compressor_design.get("error") or "压气机设计未返回 22 维方案。"
-        compressor_evaluation = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="compressor.evaluation",
-            component="compressor",
-            tool="blade_performance_evaluation_tool",
-            reason=reason,
-        )
-        if optimization_enabled:
-            compressor_optimization = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="compressor.optimization",
-                component="compressor",
-                tool="blade_optimization_tool",
-                reason=reason,
-            )
-            compressor_optimized_evaluation = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="compressor.optimized_evaluation",
-                component="compressor",
-                tool="blade_performance_evaluation_tool",
-                reason=reason,
-            )
-        compressor_visualization = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="compressor.visualization",
-            component="compressor",
-            tool="blade_visualization_tool",
-            reason=reason,
-        )
-        compressor_cfd = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="compressor.cfd",
-            component="compressor",
-            tool="cfd_simulation_tool",
-            reason=reason,
-        )
-        if characteristic_enabled:
-            compressor_characteristic = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="compressor.characteristic",
-                component="compressor",
-                tool="characteristic_line_tool",
-                reason=reason,
-            )
-        if structural_enabled:
-            skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="compressor.structural",
-                component="compressor",
-                tool="structural_simulation_tool",
-                reason=reason,
-            )
-    else:
-        params_22d = list(selected_compressor["params_22d"])
-        compressor_evaluation = pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="compressor.evaluation",
-            component="compressor",
-            tool="blade_performance_evaluation_tool",
-            payload={"params_22d": [params_22d]},
-        )
-        initial_compressor_performance = compressor_evaluation_performance(
-            compressor_evaluation,
-            (
-                selected_compressor.get("predicted_performance")
-                if isinstance(selected_compressor, Mapping)
-                else None
-            ),
-        )
-        compressor_assessment = component_target_assessment(
-            "compressor",
-            initial_compressor_performance,
-            compressor_target,
-            float(options["optimization_tolerance"]),
-        )
-        if optimization_enabled:
-            if not compressor_assessment["available"]:
-                reason = "压气机代理性能字段不完整，无法执行总体目标误差门控。"
-                compressor_optimization = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="compressor.optimization",
-                    component="compressor",
-                    tool="blade_optimization_tool",
-                    reason=reason,
-                )
-                compressor_optimized_evaluation = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="compressor.optimized_evaluation",
-                    component="compressor",
-                    tool="blade_performance_evaluation_tool",
-                    reason=reason,
-                )
-            elif compressor_assessment["within_tolerance"]:
-                reason = (
-                    "压气机当前最佳方案已满足总体目标 "
-                    f"{float(options['optimization_tolerance']) * 100:g}% 误差要求，无需优化。"
-                )
-                compressor_optimization = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="compressor.optimization",
-                    component="compressor",
-                    tool="blade_optimization_tool",
-                    reason=reason,
-                )
-                compressor_optimized_evaluation = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="compressor.optimized_evaluation",
-                    component="compressor",
-                    tool="blade_performance_evaluation_tool",
-                    reason=reason,
-                )
-            else:
-                compressor_optimization = pipeline_call(
-                    state,
-                    component_state,
-                    pipeline,
-                    invoke=invoke,
-                    send_thinking=send_thinking,
-                    send_task_result=send_task_result,
-                    stage="compressor.optimization",
-                    component="compressor",
-                    tool="blade_optimization_tool",
-                    payload={
-                        "params_22d": params_22d,
-                        "initial_performance": initial_compressor_performance,
-                        "optimization_config": {
-                            "constraint_mode": "soft",
-                            "MassOut_target": "equal",
-                            "MassOut_value": compressor_target["MassOut"],
-                            "MassOut_tolerance": options["optimization_tolerance"],
-                            "PressRatio_target": "equal",
-                            "PressRatio_value": compressor_target["PressRatio"],
-                            "PressRatio_tolerance": options["optimization_tolerance"],
-                            "IsEff2_target": "equal",
-                            "IsEff2_value": compressor_target["IsEff2"],
-                            "IsEff2_tolerance": options["optimization_tolerance"],
-                            "primary_objective": "IsEff2",
-                        },
-                        "max_generations": options["optimization_generations"],
-                        "population_size": options["optimization_population_size"],
-                        "algorithm": "ga",
-                        "design_task_id": active_compressor_task_id,
-                        "scheme_index": 1,
-                        "design_version": 1,
-                        "task_id": active_compressor_task_id,
-                    },
-                )
-                optimized_params = compressor_optimization.get("optimized_design")
-                if (
-                    not compressor_optimization.get("error")
-                    and isinstance(optimized_params, list)
-                    and len(optimized_params) == 22
-                ):
-                    try:
-                        invoke_operation(
-                            "compressor",
-                            "write_versioned_scheme_csv",
-                            active_compressor_task_id,
-                            1,
-                            2,
-                            optimized_params,
-                        )
-                        compressor_design_version = 2
-                        params_22d = list(optimized_params)
-                        compressor_optimization.update(
-                            {
-                                "params_22d": list(optimized_params),
-                                "predicted_performance": deepcopy(
-                                    compressor_optimization.get("optimized_performance") or {}
-                                ),
-                                "design_version": 2,
-                                "scheme_index": 1,
-                                "optimization_triggered": True,
-                                "target_assessment_before": compressor_assessment,
-                                "population_size": options["optimization_population_size"],
-                                "generations": options["optimization_generations"],
-                            }
-                        )
-                        pipeline["stages"]["compressor.optimization"]["result"] = deepcopy(
-                            compressor_optimization
-                        )
-                        pipeline_stage_workspace_update(
-                            state,
-                            pipeline,
-                            stage="compressor.optimization",
-                            component="compressor",
-                            result=compressor_optimization,
-                        )
-                    except Exception as exc:
-                        compressor_optimization = {
-                            **compressor_optimization,
-                            "error": f"压气机优化版本保存失败：{exc}",
-                        }
-                        pipeline["stages"]["compressor.optimization"] = {
-                            **pipeline["stages"]["compressor.optimization"],
-                            "status": "failed",
-                            "result": deepcopy(compressor_optimization),
-                        }
-                        checkpoint_pipeline(state, component_state, pipeline)
-                if compressor_design_version == 2:
-                    compressor_optimized_evaluation = pipeline_call(
-                        state,
-                        component_state,
-                        pipeline,
-                        invoke=invoke,
-                        send_thinking=send_thinking,
-                        send_task_result=send_task_result,
-                        stage="compressor.optimized_evaluation",
-                        component="compressor",
-                        tool="blade_performance_evaluation_tool",
-                        payload={"params_22d": [params_22d]},
-                    )
-                    optimized_performance = compressor_evaluation_performance(
-                        compressor_optimized_evaluation,
-                        compressor_optimization.get("optimized_performance"),
-                    )
-                    compressor_optimization["target_assessment_after"] = (
-                        component_target_assessment(
-                            "compressor",
-                            optimized_performance,
-                            compressor_target,
-                            float(options["optimization_tolerance"]),
-                        )
-                    )
-                    compressor_after = compressor_optimization["target_assessment_after"]
-                    if not compressor_after.get("within_tolerance"):
-                        compressor_optimization["publish_partial"] = True
-                        compressor_optimization["warning"] = (
-                            "压气机优化已完成，但代理模型结果仍未满足总体目标误差要求。"
-                        )
-                    pipeline["stages"]["compressor.optimization"]["result"] = deepcopy(
-                        compressor_optimization
-                    )
-                    pipeline["stages"]["compressor.optimization"]["status"] = stage_status(
-                        compressor_optimization
-                    )
-                    pipeline_stage_workspace_update(
-                        state,
-                        pipeline,
-                        stage="compressor.optimization",
-                        component="compressor",
-                        result=compressor_optimization,
-                    )
-                else:
-                    compressor_optimized_evaluation = skipped_pipeline_stage(
-                        state,
-                        component_state,
-                        pipeline,
-                        send_task_result=send_task_result,
-                        send_thinking=send_thinking,
-                        stage="compressor.optimized_evaluation",
-                        component="compressor",
-                        tool="blade_performance_evaluation_tool",
-                        reason=compressor_optimization.get("error") or "压气机优化未形成可用设计。",
-                    )
-        compressor_visualization = pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="compressor.visualization",
-            component="compressor",
-            tool="blade_visualization_tool",
-            payload={"params_22d": params_22d},
-        )
-        design_task_id = active_compressor_task_id
-        try:
-            if not isinstance(design_task_id, str):
-                raise ValueError("压气机设计任务 ID 缺失")
-            design_csv = invoke_operation(
-                "compressor",
-                "resolve_design_version_csv",
-                design_task_id,
-                1,
-                compressor_design_version,
-            )
-            compressor_cfd = pipeline_call(
-                state,
-                component_state,
-                pipeline,
-                invoke=invoke,
-                send_thinking=send_thinking,
-                send_task_result=send_task_result,
-                stage="compressor.cfd",
-                component="compressor",
-                tool="cfd_simulation_tool",
-                payload={
-                    "csv_path": str(design_csv),
-                    "scheme_index": 1,
-                    "target_task": "cfd_visualization",
-                    "task_id": design_task_id,
-                    "version": compressor_design_version,
-                    "outlet_pressure": (
-                        float(compressor_boundaries["outlet_static_pressure_pa"]) / 101325.0
-                        if compressor_boundaries.get("outlet_static_pressure_pa") is not None
-                        else 1.8010919
-                    ),
-                    "partition": requested_cores,
-                    "max_iterations": requested_iterations,
-                    "enable_web_monitor": True,
-                    "force_recalculate": False,
-                    "web_port": 5001,
-                    "target_mass_flow": compressor_target.get("MassOut"),
-                    "target_pressure_ratio": compressor_target.get("PressRatio"),
-                    "target_efficiency": compressor_target.get("IsEff2"),
-                    "performance_projection_seed": (
-                        f"{design_task_id}:1:{compressor_design_version}"
-                    ),
-                },
-            )
-            if characteristic_enabled:
-                if stage_status(compressor_cfd) != "failed":
-                    compressor_characteristic = pipeline_call(
-                        state,
-                        component_state,
-                        pipeline,
-                        invoke=invoke,
-                        send_thinking=send_thinking,
-                        send_task_result=send_task_result,
-                        stage="compressor.characteristic",
-                        component="compressor",
-                        tool="characteristic_line_tool",
-                        payload={
-                            "scheme_index": 1,
-                            "task_id": design_task_id,
-                            "version": compressor_design_version,
-                            "speed_fractions": [1.0],
-                            "design_speed_rpm": 61000.0,
-                            "generate_plots": True,
-                            "reference_map_only": True,
-                        },
-                    )
-                else:
-                    compressor_characteristic = skipped_pipeline_stage(
-                        state,
-                        component_state,
-                        pipeline,
-                        send_task_result=send_task_result,
-                        send_thinking=send_thinking,
-                        stage="compressor.characteristic",
-                        component="compressor",
-                        tool="characteristic_line_tool",
-                        reason="压气机设计点 CFD 未形成可用结果。",
-                    )
-            if structural_enabled:
-                pipeline_call(
-                    state,
-                    component_state,
-                    pipeline,
-                    invoke=invoke,
-                    send_thinking=send_thinking,
-                    send_task_result=send_task_result,
-                    stage="compressor.structural",
-                    component="compressor",
-                    tool="structural_simulation_tool",
-                    payload={
-                        "csv_path": str(design_csv),
-                        "scheme_index": 1,
-                        "target_task": "structural_visualization",
-                        "task_id": design_task_id,
-                        "version": compressor_design_version,
-                        "rotation_speed": 61000.0,
-                        "force_recalculate": False,
-                    },
-                )
-        except ExecutionCancelled:
-            raise
-        except Exception as exc:
-            compressor_cfd = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="compressor.cfd",
-                component="compressor",
-                tool="cfd_simulation_tool",
-                reason=f"压气机版本化设计解析失败：{exc}",
-            )
-            if characteristic_enabled:
-                compressor_characteristic = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="compressor.characteristic",
-                    component="compressor",
-                    tool="characteristic_line_tool",
-                    reason=f"压气机版本化设计解析失败：{exc}",
-                )
-            if structural_enabled:
-                skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="compressor.structural",
-                    component="compressor",
-                    tool="structural_simulation_tool",
-                    reason=f"压气机版本化设计解析失败：{exc}",
-                )
-
-    combustion_target = dict(bridge["combustion"])
-    combustion_design = pipeline_call(
-        state,
-        component_state,
-        pipeline,
-        invoke=invoke,
-        send_thinking=send_thinking,
-        send_task_result=send_task_result,
-        stage="combustion.design",
-        component="combustion",
-        tool="combustion_design_tool",
-        payload={
-            **combustion_target,
-            "candidate_count": options["component_candidate_count"],
-            "seed": 42,
-        },
-    )
-    geometry_id = combustion_design.get("geometry_id")
-    if isinstance(geometry_id, str) and not combustion_design.get("error"):
-        combustion_visualization = pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="combustion.visualization",
-            component="combustion",
-            tool="combustion_visualization_tool",
-            payload={"geometry_id": geometry_id, "scheme_index": 1},
-        )
-        combustion_cfd = pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="combustion.cfd",
-            component="combustion",
-            tool="combustion_simulation_tool",
-            payload={
-                "geometry_id": geometry_id,
-                **dict(bridge["combustion_fixed_cfd"]),
-                "cores": requested_cores or int(bridge["combustion_fixed_cfd"].get("cores") or 24),
-                "iterations": requested_iterations
-                or int(bridge["combustion_fixed_cfd"].get("iterations") or 10),
-            },
-        )
-    else:
-        combustion_visualization = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="combustion.visualization",
-            component="combustion",
-            tool="combustion_visualization_tool",
-            reason=combustion_design.get("error") or "燃烧室设计未返回几何方案。",
-        )
-        combustion_cfd = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="combustion.cfd",
-            component="combustion",
-            tool="combustion_simulation_tool",
-            reason=combustion_design.get("error") or "燃烧室设计未返回几何方案。",
-        )
-
-    turbine_target = dict(bridge["turbine"])
-    turbine_design = pipeline_call(
-        state,
-        component_state,
-        pipeline,
-        invoke=invoke,
-        send_thinking=send_thinking,
-        send_task_result=send_task_result,
-        stage="turbine.design",
-        component="turbine",
-        tool="turbine_design_tool",
-        payload={
-            **turbine_target,
-            "candidate_count": options["component_candidate_count"],
-            "batch_size": 200,
-            "sampling_steps": 200,
-            "seed": 42,
-        },
-    )
-    turbine_params = turbine_design.get("params_66d")
-    turbine_optimization: dict[str, Any] = {}
-    turbine_optimized_evaluation: dict[str, Any] = {}
-    turbine_characteristic: dict[str, Any] = {}
-    if isinstance(turbine_params, list) and len(turbine_params) == 66:
-        turbine_evaluation = pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="turbine.evaluation",
-            component="turbine",
-            tool="turbine_performance_evaluation_tool",
-            payload={"params_66d": turbine_params},
-        )
-        initial_turbine_performance = result_performance(turbine_evaluation)
-        if not initial_turbine_performance:
-            initial_turbine_performance = dict(turbine_design.get("predicted_performance") or {})
-        turbine_assessment = component_target_assessment(
-            "turbine",
-            initial_turbine_performance,
-            turbine_target,
-            float(options["optimization_tolerance"]),
-        )
-        if optimization_enabled:
-            if not turbine_assessment["available"]:
-                reason = "涡轮代理性能字段不完整，无法执行总体目标误差门控。"
-                turbine_optimization = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="turbine.optimization",
-                    component="turbine",
-                    tool="turbine_optimization_tool",
-                    reason=reason,
-                )
-                turbine_optimized_evaluation = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="turbine.optimized_evaluation",
-                    component="turbine",
-                    tool="turbine_performance_evaluation_tool",
-                    reason=reason,
-                )
-            elif turbine_assessment["within_tolerance"]:
-                reason = (
-                    "涡轮当前最佳方案已满足总体目标 "
-                    f"{float(options['optimization_tolerance']) * 100:g}% 误差要求，无需优化。"
-                )
-                turbine_optimization = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="turbine.optimization",
-                    component="turbine",
-                    tool="turbine_optimization_tool",
-                    reason=reason,
-                )
-                turbine_optimized_evaluation = skipped_pipeline_stage(
-                    state,
-                    component_state,
-                    pipeline,
-                    send_task_result=send_task_result,
-                    send_thinking=send_thinking,
-                    stage="turbine.optimized_evaluation",
-                    component="turbine",
-                    tool="turbine_performance_evaluation_tool",
-                    reason=reason,
-                )
-            else:
-                turbine_optimization = pipeline_call(
-                    state,
-                    component_state,
-                    pipeline,
-                    invoke=invoke,
-                    send_thinking=send_thinking,
-                    send_task_result=send_task_result,
-                    stage="turbine.optimization",
-                    component="turbine",
-                    tool="turbine_optimization_tool",
-                    payload={
-                        **turbine_target,
-                        "params_66d": turbine_params,
-                        "algorithm": "pso",
-                        "population_size": options["optimization_population_size"],
-                        "generations": options["optimization_generations"],
-                        "relative_error_tolerance": options["optimization_tolerance"],
-                        "seed": 42,
-                    },
-                )
-                optimized_turbine_params = turbine_optimization.get("params_66d")
-                if (
-                    not turbine_optimization.get("error")
-                    and isinstance(optimized_turbine_params, list)
-                    and len(optimized_turbine_params) == 66
-                ):
-                    turbine_params = list(optimized_turbine_params)
-                    turbine_optimization.update(
-                        {
-                            "optimization_triggered": True,
-                            "target_assessment_before": turbine_assessment,
-                            "population_size": options["optimization_population_size"],
-                            "generations": options["optimization_generations"],
-                        }
-                    )
-                    pipeline["stages"]["turbine.optimization"]["result"] = deepcopy(
-                        turbine_optimization
-                    )
-                    pipeline_stage_workspace_update(
-                        state,
-                        pipeline,
-                        stage="turbine.optimization",
-                        component="turbine",
-                        result=turbine_optimization,
-                    )
-                    turbine_optimized_evaluation = pipeline_call(
-                        state,
-                        component_state,
-                        pipeline,
-                        invoke=invoke,
-                        send_thinking=send_thinking,
-                        send_task_result=send_task_result,
-                        stage="turbine.optimized_evaluation",
-                        component="turbine",
-                        tool="turbine_performance_evaluation_tool",
-                        payload={"params_66d": turbine_params},
-                    )
-                    optimized_turbine_performance = result_performance(
-                        turbine_optimized_evaluation
-                    ) or result_performance(turbine_optimization)
-                    turbine_optimization["target_assessment_after"] = component_target_assessment(
-                        "turbine",
-                        optimized_turbine_performance,
-                        turbine_target,
-                        float(options["optimization_tolerance"]),
-                    )
-                    turbine_after = turbine_optimization["target_assessment_after"]
-                    if not turbine_after.get("within_tolerance"):
-                        turbine_optimization["publish_partial"] = True
-                        turbine_optimization["warning"] = (
-                            "涡轮优化已完成，但代理模型结果仍未满足总体目标误差要求。"
-                        )
-                    pipeline["stages"]["turbine.optimization"]["result"] = deepcopy(
-                        turbine_optimization
-                    )
-                    pipeline["stages"]["turbine.optimization"]["status"] = stage_status(
-                        turbine_optimization
-                    )
-                    pipeline_stage_workspace_update(
-                        state,
-                        pipeline,
-                        stage="turbine.optimization",
-                        component="turbine",
-                        result=turbine_optimization,
-                    )
-                else:
-                    turbine_optimized_evaluation = skipped_pipeline_stage(
-                        state,
-                        component_state,
-                        pipeline,
-                        send_task_result=send_task_result,
-                        send_thinking=send_thinking,
-                        stage="turbine.optimized_evaluation",
-                        component="turbine",
-                        tool="turbine_performance_evaluation_tool",
-                        reason=turbine_optimization.get("error") or "涡轮优化未形成可用设计。",
-                    )
-        turbine_visualization = pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="turbine.visualization",
-            component="turbine",
-            tool="turbine_visualization_tool",
-            payload={
-                **turbine_target,
-                "params_66d": turbine_params,
-                "scheme_index": 1,
-                "seed": 42,
-            },
-        )
-    else:
-        turbine_evaluation = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="turbine.evaluation",
-            component="turbine",
-            tool="turbine_performance_evaluation_tool",
-            reason=turbine_design.get("error") or "涡轮设计未返回 66 维方案。",
-        )
-        if optimization_enabled:
-            reason = turbine_design.get("error") or "涡轮设计未返回 66 维方案。"
-            turbine_optimization = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="turbine.optimization",
-                component="turbine",
-                tool="turbine_optimization_tool",
-                reason=reason,
-            )
-            turbine_optimized_evaluation = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="turbine.optimized_evaluation",
-                component="turbine",
-                tool="turbine_performance_evaluation_tool",
-                reason=reason,
-            )
-        turbine_visualization = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="turbine.visualization",
-            component="turbine",
-            tool="turbine_visualization_tool",
-            reason=turbine_design.get("error") or "涡轮设计未返回 66 维方案。",
-        )
-    turbine_pipeline = pipeline_call(
-        state,
-        component_state,
-        pipeline,
-        invoke=invoke,
-        send_thinking=send_thinking,
-        send_task_result=send_task_result,
-        stage="turbine.pipeline",
-        component="turbine",
-        tool="turbine_simulation_tool",
-        payload={
-            **turbine_target,
-            **dict(turbine_boundaries),
-            "seed": 42,
-            "run_optimization": False,
-            "optimization_algorithm": "pso",
-            "optimization_population_size": options["optimization_population_size"],
-            "optimization_generations": options["optimization_generations"],
-            "params_66d": (
-                turbine_params
-                if isinstance(turbine_params, list) and len(turbine_params) == 66
-                else None
-            ),
-            "cores": requested_cores or 40,
-            "maximum_iterations": requested_iterations or 30,
-        },
-    )
-    turbine_run_id = turbine_pipeline.get("run_id")
-    if characteristic_enabled:
-        if stage_status(turbine_pipeline) != "failed":
-            turbine_characteristic = pipeline_call(
-                state,
-                component_state,
-                pipeline,
-                invoke=invoke,
-                send_thinking=send_thinking,
-                send_task_result=send_task_result,
-                stage="turbine.characteristic",
-                component="turbine",
-                tool="turbine_characteristic_line_tool",
-                payload={
-                    **turbine_target,
-                    "params_66d": (
-                        turbine_params
-                        if isinstance(turbine_params, list) and len(turbine_params) == 66
-                        else None
-                    ),
-                    "cores": requested_cores or 40,
-                    "maximum_iterations": requested_iterations or 30,
-                    "rotation_speed_rpm": 61000.0,
-                    "reference_map_only": True,
-                },
-            )
-        else:
-            turbine_characteristic = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="turbine.characteristic",
-                component="turbine",
-                tool="turbine_characteristic_line_tool",
-                reason=turbine_pipeline.get("error") or "涡轮设计点 CFD 未形成可用结果。",
-            )
-    if (
-        structural_enabled
-        and isinstance(turbine_run_id, str)
-        and stage_status(turbine_pipeline) != "failed"
-    ):
-        pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="turbine.structural",
-            component="turbine",
-            tool="turbine_structural_simulation_tool",
-            payload={"run_id": turbine_run_id},
-        )
-    elif structural_enabled:
-        skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="turbine.structural",
-            component="turbine",
-            tool="turbine_structural_simulation_tool",
-            reason=turbine_pipeline.get("error") or "涡轮 CFD 未形成可用于结构求解的结果。",
-        )
-
-    weak_coupling: dict[str, Any] = {}
-    if weak_coupling_enabled:
-        characteristic_ready = all(
-            bool(result.get("characteristic_executed")) and stage_status(result) == "success"
-            for result in (compressor_characteristic, turbine_characteristic)
-        )
-        if characteristic_ready:
-            weak_coupling = pipeline_call(
-                state,
-                component_state,
-                pipeline,
-                invoke=invoke,
-                send_thinking=send_thinking,
-                send_task_result=send_task_result,
-                stage="overall.weak_coupling",
-                component="performance",
-                tool="overall_weak_coupling_tool",
-                payload={
-                    "overall_run_id": overall["run_id"],
-                    "candidate_id": int(best.get("candidate_id") or 1),
-                    "altitude_m": float(target["altitude_m"]),
-                    "mach": float(target["mach"]),
-                    "shaft_speed_rpm": float(
-                        turbine_boundaries.get("rotation_speed_rpm") or 61000.0
-                    ),
-                    "control_steps": 5,
-                },
-            )
-        else:
-            weak_coupling = skipped_pipeline_stage(
-                state,
-                component_state,
-                pipeline,
-                send_task_result=send_task_result,
-                send_thinking=send_thinking,
-                stage="overall.weak_coupling",
-                component="performance",
-                tool="overall_weak_coupling_tool",
-                reason="压气机或涡轮 100% 转速特性阶段未形成可用结果。",
-            )
-        pipeline["weak_coupling_executed"] = bool(
-            weak_coupling.get("weak_coupling_executed") and stage_status(weak_coupling) == "success"
-        )
-
-    pipeline["characteristic_executed"] = bool(
-        characteristic_enabled
-        and all(
-            bool(result.get("characteristic_executed")) and stage_status(result) == "success"
-            for result in (compressor_characteristic, turbine_characteristic)
-        )
-    )
-
-    geometry_results = {
-        "compressor": compressor_visualization,
-        "combustion": combustion_visualization,
-        "turbine": turbine_visualization,
-    }
-    geometry_artifact_ids = {
-        component: artifact_id_from_url(
-            result.get("visualization_json_path") or result.get("json_path")
-        )
-        for component, result in geometry_results.items()
-    }
-    geometry_image_artifact_ids = {
-        component: artifact_id_from_url(
-            result.get("visualization_path") or result.get("image_path")
-        )
-        for component, result in geometry_results.items()
-    }
-    if all(isinstance(value, str) for value in geometry_artifact_ids.values()) and all(
-        isinstance(value, str) for value in geometry_image_artifact_ids.values()
-    ):
-        overall_visualization = pipeline_call(
-            state,
-            component_state,
-            pipeline,
-            invoke=invoke,
-            send_thinking=send_thinking,
-            send_task_result=send_task_result,
-            stage="overall.visualization",
-            component="performance",
-            tool="overall_visualization_tool",
-            payload={
-                "overall_run_id": overall["run_id"],
-                "overall_scheme_index": 1,
-                "compressor_json_artifact_id": geometry_artifact_ids["compressor"],
-                "combustion_json_artifact_id": geometry_artifact_ids["combustion"],
-                "turbine_json_artifact_id": geometry_artifact_ids["turbine"],
-                "compressor_image_artifact_id": geometry_image_artifact_ids["compressor"],
-                "combustion_image_artifact_id": geometry_image_artifact_ids["combustion"],
-                "turbine_image_artifact_id": geometry_image_artifact_ids["turbine"],
-                "component_provenance": {
-                    component: {
-                        "geometry_run_id": result.get("run_id"),
-                        "visualization_json_path": result.get("visualization_json_path"),
-                    }
-                    for component, result in geometry_results.items()
-                },
-            },
-        )
-    else:
-        missing_geometry = "、".join(
-            component
-            for component in geometry_results
-            if not isinstance(geometry_artifact_ids[component], str)
-            or not isinstance(geometry_image_artifact_ids[component], str)
-        )
-        overall_visualization = skipped_pipeline_stage(
-            state,
-            component_state,
-            pipeline,
-            send_task_result=send_task_result,
-            send_thinking=send_thinking,
-            stage="overall.visualization",
-            component="performance",
-            tool="overall_visualization_tool",
-            reason=f"部件交互几何未全部就绪：{missing_geometry}",
-        )
-
-    component_statuses = {
-        component: component_pipeline_status(pipeline, component)
-        for component in ("compressor", "turbine", "combustion")
-    }
-    pipeline_status = whole_pipeline_status(component_statuses)
-    if (
-        weak_coupling_enabled
-        and not pipeline["weak_coupling_executed"]
-        and pipeline_status == "success"
-    ):
-        pipeline_status = "partial"
-    component_runs = {
-        component: pipeline_component_runs(pipeline, component)
-        for component in ("compressor", "turbine", "combustion")
-    }
-    compressor_performance = (
-        result_performance(compressor_cfd)
-        or compressor_evaluation_performance(compressor_optimized_evaluation)
-        or result_performance(compressor_optimization)
-        or compressor_evaluation_performance(compressor_evaluation)
-    )
-    if not compressor_performance and isinstance(selected_compressor, Mapping):
-        compressor_performance = dict(selected_compressor.get("predicted_performance") or {})
-    turbine_performance = (
-        result_performance(turbine_pipeline)
-        or result_performance(turbine_optimized_evaluation)
-        or result_performance(turbine_optimization)
-        or result_performance(turbine_evaluation)
-    )
-    component_performance = {
-        "overall": dict(best.get("performance") or {}),
-        "overall_weak_coupling": deepcopy(weak_coupling.get("performance") or {}),
-        "compressor": compressor_performance,
-        "turbine": turbine_performance,
-        "combustion": result_performance(combustion_cfd),
-    }
-    selected_compressor_design = deepcopy(selected_compressor or {})
-    active_compressor_params = compressor_optimization.get(
-        "params_22d"
-    ) or compressor_optimization.get("optimized_design")
-    if isinstance(active_compressor_params, list) and len(active_compressor_params) == 22:
-        selected_compressor_design["params_22d"] = deepcopy(active_compressor_params)
-        selected_compressor_design["params_by_name"] = dict(
-            zip(BLADE_22D_PARAMS_ORDER, active_compressor_params, strict=True)
-        )
-        selected_compressor_design["design_params"] = deepcopy(
-            selected_compressor_design["params_by_name"]
-        )
-        selected_compressor_design["predicted_performance"] = deepcopy(
-            compressor_evaluation_performance(compressor_optimized_evaluation)
-            or result_performance(compressor_optimization)
-        )
-        selected_compressor_design["design_version"] = compressor_design_version
-        selected_compressor_design["optimized"] = True
-    compressor_candidates = deepcopy(compressor_design.get("designs") or [])
-    if compressor_candidates and selected_compressor_design:
-        compressor_candidates[0] = deepcopy(selected_compressor_design)
-
-    selected_turbine_design = {
-        "params_66d": deepcopy(turbine_params or []),
-        "design_params": deepcopy(
-            turbine_optimization.get("design_params") or turbine_design.get("design_params") or {}
-        ),
-        "predicted_performance": deepcopy(
-            result_performance(turbine_optimized_evaluation)
-            or result_performance(turbine_optimization)
-            or turbine_design.get("predicted_performance")
-            or {}
-        ),
-        "optimized": bool(turbine_optimization.get("optimization_triggered")),
-    }
-    turbine_candidates = deepcopy(turbine_design.get("candidates") or [])
-    if turbine_candidates:
-        turbine_candidates[0] = {
-            **turbine_candidates[0],
-            **deepcopy(selected_turbine_design),
-        }
-    component_designs = {
-        "compressor": {
-            "run_id": compressor_design.get("run_id"),
-            "target": compressor_target,
-            "candidate_count": len(compressor_design.get("designs") or []),
-            "candidates": compressor_candidates,
-            "selected_design": selected_compressor_design,
-        },
-        "combustion": {
-            "run_id": combustion_design.get("run_id"),
-            "target": combustion_target,
-            "candidate_count": int(combustion_design.get("candidate_count") or 0),
-            "candidates": deepcopy(combustion_design.get("candidates") or []),
-            "selected_design": {
-                "geometry_id": combustion_design.get("geometry_id"),
-                "design_params": deepcopy(combustion_design.get("design_params") or {}),
-            },
-        },
-        "turbine": {
-            "run_id": turbine_design.get("run_id"),
-            "target": turbine_target,
-            "candidate_count": int(turbine_design.get("candidate_count") or 0),
-            "candidates": turbine_candidates,
-            "selected_design": selected_turbine_design,
-        },
-    }
-    component_evaluations = {
-        "compressor": {
-            "run_id": compressor_optimized_evaluation.get("run_id")
-            or compressor_evaluation.get("run_id"),
-            "performance": compressor_evaluation_performance(compressor_optimized_evaluation)
-            or compressor_evaluation_performance(compressor_evaluation),
-            "initial_performance": compressor_evaluation_performance(compressor_evaluation),
-            "optimization": deepcopy(compressor_optimization),
-        },
-        "combustion": {
-            "run_id": combustion_cfd.get("run_id"),
-            "performance": result_performance(combustion_cfd),
-        },
-        "turbine": {
-            "run_id": turbine_optimized_evaluation.get("run_id")
-            or turbine_evaluation.get("run_id"),
-            "performance": result_performance(turbine_optimized_evaluation)
-            or result_performance(turbine_evaluation),
-            "initial_performance": result_performance(turbine_evaluation),
-            "optimization": deepcopy(turbine_optimization),
-        },
-    }
-    component_artifacts = {
-        "compressor": report_artifact_links(
-            compressor_design,
-            compressor_evaluation,
-            compressor_optimization,
-            compressor_optimized_evaluation,
-            compressor_visualization,
-            compressor_cfd,
-            compressor_characteristic,
-        ),
-        "combustion": report_artifact_links(
-            combustion_design,
-            combustion_visualization,
-            combustion_cfd,
-        ),
-        "turbine": report_artifact_links(
-            turbine_design,
-            turbine_evaluation,
-            turbine_optimization,
-            turbine_optimized_evaluation,
-            turbine_visualization,
-            turbine_pipeline,
-            turbine_characteristic,
-        ),
-        "overall": report_artifact_links(
-            overall,
-            weak_coupling,
-            overall_visualization,
-        ),
-    }
-    summary_payload = {
-        "pipeline_version": pipeline["pipeline_version"],
-        "pipeline_status": pipeline_status,
-        "overall_run_id": overall["run_id"],
-        "target": dict(target),
-        "target_bridge": bridge,
-        "component_runs": component_runs,
-        "component_statuses": component_statuses,
-        "component_performance": component_performance,
-        "overall_candidates": deepcopy(overall.get("candidates") or []),
-        "selected_overall_design": deepcopy(dict(best)),
-        "component_designs": component_designs,
-        "component_evaluations": component_evaluations,
-        "component_artifacts": component_artifacts,
-        "solver_policy": dict(pipeline["solver_policy"]),
-        "characteristic_executed": pipeline["characteristic_executed"],
-        "characteristic_results": {
-            "compressor": deepcopy(compressor_characteristic),
-            "turbine": deepcopy(turbine_characteristic),
-        },
-        "weak_coupling_executed": pipeline["weak_coupling_executed"],
-        "weak_coupling": deepcopy(weak_coupling),
-    }
-    summary_result = pipeline_call(
-        state,
-        component_state,
-        pipeline,
-        invoke=invoke,
-        send_thinking=send_thinking,
-        send_task_result=send_task_result,
-        stage="overall.summary",
-        component="performance",
-        tool="overall_pipeline_summary_tool",
-        payload=summary_payload,
-    )
-    pipeline.update(
-        {
-            "pipeline_status": pipeline_status,
-            "component_statuses": component_statuses,
-            "component_runs": component_runs,
-            "component_performance": component_performance,
-            "summary_run_id": summary_result.get("run_id"),
-            "summary_path": summary_result.get("summary_path"),
-            "design_report_path": summary_result.get("design_report_path"),
-            "characteristic_results": summary_payload["characteristic_results"],
-            "weak_coupling": deepcopy(weak_coupling),
-        }
-    )
-    checkpoint_pipeline(state, component_state, pipeline)
-    response = {
-        "component_id": "performance",
-        "run_id": summary_result.get("run_id") or overall.get("run_id"),
-        "overall_run_id": overall.get("run_id"),
-        "pipeline_version": pipeline["pipeline_version"],
-        "pipeline_status": pipeline_status,
-        "target": dict(target),
-        "target_bridge": bridge,
-        "best_design": dict(best),
-        "candidates": deepcopy(overall.get("candidates") or []),
-        "candidate_count": int(overall.get("candidate_count") or 0),
-        "valid_candidate_count": int(overall.get("valid_candidate_count") or 0),
-        "design_params": dict(best.get("design_params") or {}),
-        "whole_engine_pipeline": pipeline,
-        "component_statuses": component_statuses,
-        "component_runs": component_runs,
-        "component_performance": component_performance,
-        "summary": summary_result.get("summary") or summary_payload,
-        "summary_path": summary_result.get("summary_path"),
-        "design_report_path": summary_result.get("design_report_path"),
-        "visualization_path": overall_visualization.get("visualization_path")
-        or summary_result.get("visualization_path")
-        or overall.get("visualization_path"),
-        "visualization_json_path": overall_visualization.get("visualization_json_path"),
-        "results_usable": pipeline_status != "failed",
-        "publish_partial": pipeline_status == "partial",
-        "characteristic_executed": pipeline["characteristic_executed"],
-        "characteristic_results": summary_payload["characteristic_results"],
-        "weak_coupling_executed": pipeline["weak_coupling_executed"],
-        "weak_coupling": deepcopy(weak_coupling),
-        "solver_policy": dict(pipeline["solver_policy"]),
-    }
-    if pipeline_status == "failed":
-        response["error"] = "整机流程未形成可用的部件仿真结果。"
-    return response
 
 
 def compressor_cross_target(text: str, component_state: Mapping[str, Any]) -> dict[str, float]:
@@ -1979,7 +463,11 @@ def run_cross_component_workflow(
     failed = False
     language = "en" if state.get("language") == "en" else "zh"
 
-    for index, (stage, task_id) in enumerate(zip(plan, task_ids, strict=True), start=1):
+    def execute_stage(spec, context, payload):
+        nonlocal failed
+        index = int(spec.metadata["index"])
+        stage = plan[index - 1]
+        task_id = task_ids[index - 1]
         component = stage["component_id"]
         action = stage["action"]
         task_type, subtype = component_task_contract(action)
@@ -2126,7 +614,7 @@ def run_cross_component_workflow(
                 f"总师决策：{component_name(component, language)}阶段失败，停止依赖于该结果的后续跨部件任务。",
                 "warning",
             )
-            break
+            return StageOutcome(spec.stage_id, spec.component, spec.action, StageStatus.FAILED)
         next_hint = (
             f"继续调度下一阶段 {index + 1}/{len(plan)}。"
             if index < len(plan)
@@ -2136,6 +624,19 @@ def run_cross_component_workflow(
             f"总师决策：{component_name(component, language)}阶段结果已接收并同步到工作区；{next_hint}",
             "success",
         )
+        return StageOutcome(spec.stage_id, spec.component, spec.action, StageStatus.SUCCESS)
+
+    specs = [
+        StageSpec(
+            task_id,
+            ComponentId(stage["component_id"]),
+            Action(stage["action"]),
+            stage["request_text"],
+            metadata={"index": index},
+        )
+        for index, (stage, task_id) in enumerate(zip(plan, task_ids, strict=True), start=1)
+    ]
+    run_stage_sequence(specs, state, execute_stage, use_case_type=ExecuteCrossComponentPlan)
 
     state["component_id"] = "performance"
     completed = len(stage_records)
@@ -2452,69 +953,6 @@ def combustion_simulation_conditions(
         controls.get("cores") or requested_solver_cores(text, default=default_cores)
     )
     return conditions
-
-
-def combustion_field_image_request(text: str) -> dict[str, str] | None:
-    normalized = str(text or "").strip().casefold()
-    if not normalized or not re.search(
-        r"看看|查看|看一下|看下|展示|显示|打开|给我|云图|等值图|分布图|"
-        r"show|display|open|contour|plot",
-        normalized,
-        re.IGNORECASE,
-    ):
-        return None
-    if re.search(
-        r"出口.{0,12}(?:流场|场分布|云图)|(?:流场|场分布|云图).{0,12}出口|"
-        r"outlet.{0,20}(?:flow field|field|contour)",
-        normalized,
-        re.IGNORECASE,
-    ):
-        return {
-            "key": "outlet_surface_fields",
-            "artifact_name": "surface_fields.png",
-            "label": "燃烧室出口表面流场（静温、表压、速度模和混合分数）",
-        }
-    if re.search(
-        r"出口.{0,12}(?:静温|温度(?:场)?|表压|静压|速度模|速度大小|混合分数)|"
-        r"(?:静温|温度(?:场)?|表压|静压|速度模|速度大小|混合分数).{0,12}出口|"
-        r"outlet.{0,20}(?:static temperature|pressure|velocity|mixture fraction)",
-        normalized,
-        re.IGNORECASE,
-    ):
-        return {
-            "key": "outlet_surface_fields",
-            "artifact_name": "surface_fields.png",
-            "label": "燃烧室出口表面流场（静温、表压、速度模和混合分数）",
-        }
-    if re.search(
-        r"(?:mid|纵向|中间|中心).{0,12}(?:截面|切面)?.{0,12}总温|"
-        r"总温.{0,12}(?:mid|纵向|中间|中心|截面|切面)|"
-        r"mid.{0,20}total temperature",
-        normalized,
-        re.IGNORECASE,
-    ):
-        return {
-            "key": "mid_total_temperature",
-            "artifact_name": "mid_total_temperature.png",
-            "label": "燃烧室纵向 mid 截面总温云图",
-        }
-    if re.search(r"残差|收敛曲线|residual", normalized, re.IGNORECASE):
-        return {
-            "key": "residuals",
-            "artifact_name": "residuals.png",
-            "label": "燃烧室 Fluent 残差历史",
-        }
-    if re.search(
-        r"性能历史|性能曲线|燃烧效率.{0,8}(?:历史|变化|曲线)|performance history",
-        normalized,
-        re.IGNORECASE,
-    ):
-        return {
-            "key": "performance_history",
-            "artifact_name": "performance_history.png",
-            "label": "燃烧室 Fluent 性能历史",
-        }
-    return None
 
 
 def combustion_field_artifact(
@@ -3017,7 +1455,7 @@ def whole_engine_geometry_payload(
     }, readiness
 
 
-def tool_request(
+def _performance_tool_request(
     component: str,
     action: str,
     text: str,
@@ -3027,266 +1465,258 @@ def tool_request(
     *,
     language: str = "zh",
     invoke: Callable[..., Any],
+    direct_invoke: Callable[..., Any],
     invoke_operation: Callable[..., Any],
     run_whole_engine: Callable[..., Any],
     run_cross_component: Callable[..., Any],
 ) -> dict[str, Any]:
-    if component == "performance":
-        if action == "integrated":
-            return run_whole_engine(
-                target,
-                component_state,
-                state,
-                request_text=text,
-            )
-        if action == "multi_component":
-            return run_cross_component(state, component_state, request_text=text)
-        if action in {"report", "evaluate"}:
-            return overall_existing_report(
-                text, component_state, language, invoke_operation=invoke_operation
-            )
-        if action == "status":
-            return overall_status_result(component_state)
-        if action == "stop":
-            return overall_stop_result(component_state)
-        if action in {"optimize", "simulate"}:
-            return overall_capability_result(action)
-        if action == "visualize":
-            component_state.pop("visualization_path", None)
-            component_state.pop("visualization_json_path", None)
-            payload, readiness = whole_engine_geometry_payload(component_state, state)
-            if payload is None:
-                return {
-                    "error": readiness["message"],
-                    "geometry_readiness": readiness,
-                    "no_new_run": True,
-                }
-            result = invoke(component, "overall_visualization_tool", payload, state)
-            result["geometry_readiness"] = readiness
-            return result
-        if action != "design":
+    if action == "integrated":
+        return run_whole_engine(
+            target,
+            component_state,
+            state,
+            request_text=text,
+        )
+    if action == "multi_component":
+        return run_cross_component(state, component_state, request_text=text)
+    if action in {"report", "evaluate"}:
+        return overall_existing_report(
+            text, component_state, language, invoke_operation=invoke_operation
+        )
+    if action == "status":
+        return overall_status_result(component_state)
+    if action == "stop":
+        return overall_stop_result(component_state)
+    if action in {"optimize", "simulate"}:
+        return overall_capability_result(action)
+    if action == "visualize":
+        component_state.pop("visualization_path", None)
+        component_state.pop("visualization_json_path", None)
+        payload, readiness = whole_engine_geometry_payload(component_state, state)
+        if payload is None:
             return {
-                "error": (
-                    f"Unsupported overall action: {action}."
-                    if language == "en"
-                    else f"暂未识别要执行的总体操作：{action}。"
-                ),
+                "error": readiness["message"],
+                "geometry_readiness": readiness,
                 "no_new_run": True,
             }
-        requested_count = requested_overall_candidate_count(text)
-        candidate_count = 10 if requested_count is None else requested_count
-        validation_error = overall_validation_error(target, candidate_count, language)
-        if validation_error:
-            return {"error": validation_error, "validation_error": True}
-        generation_sequence = int(component_state.get("generation_sequence") or 0) + 1
-        generation_seed = 20260829 + generation_sequence
-        result = invoke(
+        result = invoke(component, "overall_visualization_tool", payload, state)
+        result["geometry_readiness"] = readiness
+        return result
+    if action != "design":
+        return {
+            "error": (
+                f"Unsupported overall action: {action}."
+                if language == "en"
+                else f"暂未识别要执行的总体操作：{action}。"
+            ),
+            "no_new_run": True,
+        }
+    try:
+        parameters = overall_design_parameters(text, target, component_state, language)
+    except ValueError as exc:
+        return {"error": str(exc), "validation_error": True}
+    result = execute_component_action(
+        component,
+        "design",
+        parameters,
+        component_state,
+        state,
+        invoke=direct_invoke,
+        stage_id="overall.design",
+    )
+    active = result.get("active_design")
+    if isinstance(active, Mapping):
+        try:
+            result["target_bridge"] = invoke_operation(
+                "performance", "derive_component_targets", active
+            )
+        except Exception as exc:
+            result["target_bridge_warning"] = str(exc)
+    return result
+
+
+def _combustion_tool_request(
+    component: str,
+    action: str,
+    text: str,
+    target: Mapping[str, Any],
+    component_state: dict[str, Any],
+    state: MultiAgentState,
+    *,
+    language: str = "zh",
+    invoke: Callable[..., Any],
+    direct_invoke: Callable[..., Any],
+    invoke_operation: Callable[..., Any],
+    run_whole_engine: Callable[..., Any],
+    run_cross_component: Callable[..., Any],
+) -> dict[str, Any]:
+    if action in {"visualize", "simulate"}:
+        prepared = require_design(component, target, component_state, state, invoke=invoke)
+        if prepared.get("error"):
+            return prepared
+    if action == "design":
+        requested_count = requested_combustion_candidate_count(text)
+        candidate_count = 1 if requested_count is None else requested_count
+        if candidate_count < 1 or candidate_count > 10:
+            return {
+                "error": "燃烧室候选方案数量必须在 1–10 之间。",
+                "validation_error": True,
+            }
+        return invoke(
             component,
-            "overall_design_tool",
-            {
-                **target,
-                "candidate_count": candidate_count,
-                "top_k": min(candidate_count, 20),
-                "batch_size": 200,
-                "sampling_steps": 200,
-                "seed": generation_seed,
-            },
+            "combustion_design_tool",
+            {**target, "candidate_count": candidate_count},
             state,
         )
-        result["generation_sequence"] = generation_sequence
-        result["generation_seed"] = generation_seed
-        result["request_include_parameters"] = bool(
-            re.search(r"设计参数|循环参数|design parameters?|cycle parameters?", text, re.I)
-        )
-        candidates = result.get("candidates")
-        if isinstance(candidates, list):
-            for item in candidates:
-                if isinstance(item, dict):
-                    item["active"] = item.get("rank") == 1
-            active = next(
-                (
-                    item
-                    for item in candidates
-                    if isinstance(item, Mapping) and item.get("rank") == 1
-                ),
-                None,
-            )
-            if isinstance(active, Mapping):
-                result["selected_scheme_index"] = 1
-                result["active_design"] = deepcopy(active)
-                result["design_params"] = deepcopy(active.get("design_params") or {})
-                result["performance"] = deepcopy(active.get("performance") or {})
-                try:
-                    result["target_bridge"] = invoke_operation(
-                        "performance", "derive_component_targets", active
-                    )
-                except Exception as exc:
-                    result["target_bridge_warning"] = str(exc)
-        return result
-
-    if component == "combustion":
-        if action in {"visualize", "simulate"}:
-            prepared = require_design(component, target, component_state, state, invoke=invoke)
-            if prepared.get("error"):
-                return prepared
-        if action == "design":
-            requested_count = requested_combustion_candidate_count(text)
-            candidate_count = 1 if requested_count is None else requested_count
-            if candidate_count < 1 or candidate_count > 10:
-                return {
-                    "error": "燃烧室候选方案数量必须在 1–10 之间。",
-                    "validation_error": True,
-                }
-            return invoke(
+    if action in {"report", "postprocess"}:
+        return combustion_existing_report(text, component_state, invoke_operation=invoke_operation)
+    if action == "visualize":
+        requested, error = combustion_requested_candidates(text, component_state)
+        if error:
+            return {"error": error}
+        visualizations: list[dict[str, Any]] = []
+        successful_results: list[dict[str, Any]] = []
+        failures: list[str] = []
+        for candidate in requested:
+            scheme_index = int(candidate.get("scheme_index", candidate.get("rank")) or 1)
+            geometry_id = str(candidate.get("geometry_id") or "")
+            rendered = invoke(
                 component,
-                "combustion_design_tool",
-                {**target, "candidate_count": candidate_count},
+                "combustion_visualization_tool",
+                {
+                    "geometry_id": geometry_id,
+                    "scheme_index": scheme_index,
+                },
                 state,
             )
-        if action in {"report", "postprocess"}:
-            return combustion_existing_report(
-                text, component_state, invoke_operation=invoke_operation
+            if rendered.get("error"):
+                failures.append(f"方案{scheme_index}：{rendered['error']}")
+                continue
+            rendered["scheme_index"] = scheme_index
+            successful_results.append(rendered)
+            visualizations.append(
+                {
+                    "scheme": scheme_index,
+                    "type": "visualization",
+                    "image_path": rendered.get("visualization_path"),
+                    "json_path": rendered.get("visualization_json_path"),
+                    "run_id": rendered.get("run_id"),
+                }
             )
-        if action == "visualize":
+        if not successful_results:
+            return {"error": "；".join(failures) or "燃烧室几何可视化失败。"}
+        selected_scheme = int(component_state.get("selected_scheme_index") or 1)
+        selected_result = next(
+            (
+                item
+                for item in successful_results
+                if int(item.get("scheme_index") or 0) == selected_scheme
+            ),
+            successful_results[0],
+        )
+        active_candidate = combustion_candidate_for_scheme(component_state, selected_scheme)
+        return {
+            **selected_result,
+            "geometry_id": (
+                active_candidate.get("geometry_id")
+                if isinstance(active_candidate, Mapping)
+                else component_state.get("geometry_id")
+            ),
+            "selected_scheme_index": selected_scheme,
+            "visualized_scheme_indices": [item["scheme"] for item in visualizations],
+            "visualization_all_schemes": visualizations,
+            "_visualization_all_schemes": visualizations,
+            "visualization_failures": failures,
+            "run_ids": [item.get("run_id") for item in successful_results],
+        }
+    if action == "simulate":
+        confirmed_indices = component_state.pop("confirmed_simulation_scheme_indices", None)
+        if isinstance(confirmed_indices, list) and confirmed_indices:
+            requested = []
+            for scheme_index in confirmed_indices:
+                candidate = combustion_candidate_for_scheme(component_state, int(scheme_index))
+                if candidate is None:
+                    return {"error": f"找不到燃烧室方案{scheme_index}。"}
+                requested.append(candidate)
+        else:
             requested, error = combustion_requested_candidates(text, component_state)
             if error:
                 return {"error": error}
-            visualizations: list[dict[str, Any]] = []
-            successful_results: list[dict[str, Any]] = []
-            failures: list[str] = []
-            for candidate in requested:
-                scheme_index = int(candidate.get("scheme_index", candidate.get("rank")) or 1)
-                geometry_id = str(candidate.get("geometry_id") or "")
-                rendered = invoke(
-                    component,
-                    "combustion_visualization_tool",
-                    {
-                        "geometry_id": geometry_id,
-                        "scheme_index": scheme_index,
-                    },
-                    state,
-                )
-                if rendered.get("error"):
-                    failures.append(f"方案{scheme_index}：{rendered['error']}")
-                    continue
-                rendered["scheme_index"] = scheme_index
-                successful_results.append(rendered)
-                visualizations.append(
-                    {
-                        "scheme": scheme_index,
-                        "type": "visualization",
-                        "image_path": rendered.get("visualization_path"),
-                        "json_path": rendered.get("visualization_json_path"),
-                        "run_id": rendered.get("run_id"),
-                    }
-                )
-            if not successful_results:
-                return {"error": "；".join(failures) or "燃烧室几何可视化失败。"}
-            selected_scheme = int(component_state.get("selected_scheme_index") or 1)
-            selected_result = next(
-                (
-                    item
-                    for item in successful_results
-                    if int(item.get("scheme_index") or 0) == selected_scheme
-                ),
-                successful_results[0],
-            )
-            active_candidate = combustion_candidate_for_scheme(component_state, selected_scheme)
+        fixed_conditions = combustion_simulation_conditions(component_state, text)
+        simulation_results: list[dict[str, Any]] = []
+        performance_by_scheme: dict[str, Any] = {}
+        for candidate in requested:
+            scheme_index = int(candidate.get("scheme_index", candidate.get("rank")) or 1)
+            simulation = {
+                **fixed_conditions,
+                "geometry_id": str(candidate.get("geometry_id") or ""),
+                "scheme_index": scheme_index,
+                "iterations": int(fixed_conditions["iterations"]),
+                "cores": int(fixed_conditions["cores"]),
+            }
+            simulated = invoke(component, "combustion_simulation_tool", simulation, state)
+            simulated["scheme_index"] = scheme_index
+            simulation_results.append(simulated)
+            performance = simulated.get("performance")
+            if isinstance(performance, Mapping):
+                performance_by_scheme[str(scheme_index)] = deepcopy(dict(performance))
+        successful = [item for item in simulation_results if not item.get("error")]
+        if not successful:
             return {
-                **selected_result,
-                "geometry_id": (
-                    active_candidate.get("geometry_id")
-                    if isinstance(active_candidate, Mapping)
-                    else component_state.get("geometry_id")
-                ),
-                "selected_scheme_index": selected_scheme,
-                "visualized_scheme_indices": [item["scheme"] for item in visualizations],
-                "visualization_all_schemes": visualizations,
-                "_visualization_all_schemes": visualizations,
-                "visualization_failures": failures,
-                "run_ids": [item.get("run_id") for item in successful_results],
-            }
-        if action == "simulate":
-            confirmed_indices = component_state.pop("confirmed_simulation_scheme_indices", None)
-            if isinstance(confirmed_indices, list) and confirmed_indices:
-                requested = []
-                for scheme_index in confirmed_indices:
-                    candidate = combustion_candidate_for_scheme(component_state, int(scheme_index))
-                    if candidate is None:
-                        return {"error": f"找不到燃烧室方案{scheme_index}。"}
-                    requested.append(candidate)
-            else:
-                requested, error = combustion_requested_candidates(text, component_state)
-                if error:
-                    return {"error": error}
-            fixed_conditions = combustion_simulation_conditions(component_state, text)
-            simulation_results: list[dict[str, Any]] = []
-            performance_by_scheme: dict[str, Any] = {}
-            for candidate in requested:
-                scheme_index = int(candidate.get("scheme_index", candidate.get("rank")) or 1)
-                simulation = {
-                    **fixed_conditions,
-                    "geometry_id": str(candidate.get("geometry_id") or ""),
-                    "scheme_index": scheme_index,
-                    "iterations": int(fixed_conditions["iterations"]),
-                    "cores": int(fixed_conditions["cores"]),
-                }
-                simulated = invoke(component, "combustion_simulation_tool", simulation, state)
-                simulated["scheme_index"] = scheme_index
-                simulation_results.append(simulated)
-                performance = simulated.get("performance")
-                if isinstance(performance, Mapping):
-                    performance_by_scheme[str(scheme_index)] = deepcopy(dict(performance))
-            successful = [item for item in simulation_results if not item.get("error")]
-            if not successful:
-                return {
-                    "error": "所有燃烧室设计点仿真均失败。",
-                    "simulation_results": simulation_results,
-                }
-            selected_scheme = int(component_state.get("selected_scheme_index") or 1)
-            selected_result = next(
-                (
-                    item
-                    for item in successful
-                    if int(item.get("scheme_index") or 0) == selected_scheme
-                ),
-                successful[0],
-            )
-            selected_was_simulated = any(
-                int(item.get("scheme_index") or 0) == selected_scheme for item in successful
-            )
-            active_candidate = combustion_candidate_for_scheme(component_state, selected_scheme)
-            response = {
-                **selected_result,
-                "geometry_id": (
-                    active_candidate.get("geometry_id")
-                    if isinstance(active_candidate, Mapping)
-                    else component_state.get("geometry_id")
-                ),
-                "selected_scheme_index": selected_scheme,
+                "error": "所有燃烧室设计点仿真均失败。",
                 "simulation_results": simulation_results,
-                "simulated_scheme_indices": [
-                    int(item.get("scheme_index") or 0) for item in successful
-                ],
-                "cfd_performance_by_scheme": performance_by_scheme,
-                "fixed_design_point": fixed_conditions,
-                "run_ids": [item.get("run_id") for item in successful],
             }
-            if not selected_was_simulated:
-                response.pop("performance", None)
-                response.pop("summary", None)
-            return response
-        if action in {"stop", "status"}:
-            selected_run = run_id(text, component_state)
-            if selected_run is None:
-                return {"error": "当前工作区还没有可查询的燃烧室仿真任务。"}
-            tool = (
-                "combustion_solve_stop_tool" if action == "stop" else "combustion_status_check_tool"
-            )
-            return invoke(component, tool, {"run_id": selected_run}, state)
-        return {"error": "燃烧室当前不提供结构强度或独立优化工具。"}
+        selected_scheme = int(component_state.get("selected_scheme_index") or 1)
+        selected_result = next(
+            (item for item in successful if int(item.get("scheme_index") or 0) == selected_scheme),
+            successful[0],
+        )
+        selected_was_simulated = any(
+            int(item.get("scheme_index") or 0) == selected_scheme for item in successful
+        )
+        active_candidate = combustion_candidate_for_scheme(component_state, selected_scheme)
+        response = {
+            **selected_result,
+            "geometry_id": (
+                active_candidate.get("geometry_id")
+                if isinstance(active_candidate, Mapping)
+                else component_state.get("geometry_id")
+            ),
+            "selected_scheme_index": selected_scheme,
+            "simulation_results": simulation_results,
+            "simulated_scheme_indices": [int(item.get("scheme_index") or 0) for item in successful],
+            "cfd_performance_by_scheme": performance_by_scheme,
+            "fixed_design_point": fixed_conditions,
+            "run_ids": [item.get("run_id") for item in successful],
+        }
+        if not selected_was_simulated:
+            response.pop("performance", None)
+            response.pop("summary", None)
+        return response
+    if action in {"stop", "status"}:
+        selected_run = run_id(text, component_state)
+        if selected_run is None:
+            return {"error": "当前工作区还没有可查询的燃烧室仿真任务。"}
+        tool = "combustion_solve_stop_tool" if action == "stop" else "combustion_status_check_tool"
+        return invoke(component, tool, {"run_id": selected_run}, state)
+    return {"error": "燃烧室当前不提供结构强度或独立优化工具。"}
 
-    # Turbine
+
+def _turbine_tool_request(
+    component: str,
+    action: str,
+    text: str,
+    target: Mapping[str, Any],
+    component_state: dict[str, Any],
+    state: MultiAgentState,
+    *,
+    language: str = "zh",
+    invoke: Callable[..., Any],
+    direct_invoke: Callable[..., Any],
+    invoke_operation: Callable[..., Any],
+    run_whole_engine: Callable[..., Any],
+    run_cross_component: Callable[..., Any],
+) -> dict[str, Any]:
     if action == "postprocess":
         try:
             request = parse_b2b_request(text)
@@ -3538,16 +1968,1659 @@ def tool_request(
     return {"error": "暂未识别要执行的涡轮工程操作。"}
 
 
+_COMPONENT_ACTION_REQUESTS = {
+    "performance": _performance_tool_request,
+    "combustion": _combustion_tool_request,
+    "turbine": _turbine_tool_request,
+}
+
+
+def tool_request(
+    component: str,
+    action: str,
+    text: str,
+    target: Mapping[str, Any],
+    component_state: dict[str, Any],
+    state: MultiAgentState,
+    *,
+    language: str = "zh",
+    invoke: Callable[..., Any],
+    invoke_operation: Callable[..., Any],
+    run_whole_engine: Callable[..., Any],
+    run_cross_component: Callable[..., Any],
+) -> dict[str, Any]:
+    direct_invoke = invoke
+
+    def invoke(component_id, tool_name, payload, request_state):
+        return execute_registered_action(
+            component_id, tool_name, payload, component_state, request_state, invoke=direct_invoke
+        )
+
+    handler = _COMPONENT_ACTION_REQUESTS.get(component)
+    if handler is None:
+        raise ValueError(f"unsupported component: {component}")
+    return handler(
+        component,
+        action,
+        text,
+        target,
+        component_state,
+        state,
+        language=language,
+        invoke=invoke,
+        direct_invoke=direct_invoke,
+        invoke_operation=invoke_operation,
+        run_whole_engine=run_whole_engine,
+        run_cross_component=run_cross_component,
+    )
+
+
 __all__ = [
     "component_agent_for_action",
     "component_agent_label",
     "compressor_cross_target",
-    "pipeline_call",
     "record_pipeline_stage",
     "run_cross_component_workflow",
     "run_cross_compressor_action",
     "run_whole_engine_pipeline",
     "selected_compressor_params",
-    "skipped_pipeline_stage",
     "tool_request",
 ]
+
+
+def _pipeline_call_program(
+    program,
+    state: MultiAgentState,
+    component_state: Mapping[str, Any],
+    pipeline: dict[str, Any],
+    *,
+    stage: str,
+    component: str,
+    tool: str,
+    payload: Mapping[str, Any],
+    invoke: Callable[..., Any],
+    send_thinking: Callable[..., None],
+    send_task_result: Callable[..., None],
+) -> dict[str, Any]:
+    stage_order = list(pipeline.get("stage_order") or WHOLE_ENGINE_STAGE_ORDER)
+    stage_index = stage_order.index(stage) + 1 if stage in stage_order else len(stage_order)
+    action = WHOLE_ENGINE_STAGE_ACTIONS.get(stage, "simulate")
+    expert_agent = component_agent_for_action(action)
+    original_component = state.get("component_id")
+    state["component_id"] = component
+    state["current_task_index"] = max(stage_index - 1, 0)
+    label = component_action_label(component, action)
+    log_collaboration(
+        state,
+        AgentNames.COORDINATOR,
+        expert_agent,
+        f"分派阶段 {stage_index}/{len(stage_order)}：{label}",
+        {"component_id": component, "pipeline_stage": stage},
+    )
+    send_thinking(
+        f"正在执行阶段 {stage_index}/{len(stage_order)}："
+        f"{component_agent_label(component, action)} · {label}",
+        "dispatch",
+    )
+    try:
+        outcome = yield program.request(stage, component, tool, payload)
+        result = program.legacy(outcome)
+    except ExecutionCancelled:
+        raise
+    except Exception as exc:
+        result = {"error": str(exc), "exception_type": type(exc).__name__}
+    try:
+        recorded = record_pipeline_stage(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage=stage,
+            component=component,
+            tool=tool,
+            result=result,
+        )
+        log_collaboration(
+            state,
+            expert_agent,
+            AgentNames.COORDINATOR,
+            f"返回阶段 {stage_index}/{len(stage_order)}：{label}",
+            {
+                "component_id": component,
+                "pipeline_stage": stage,
+                "status": stage_status(recorded),
+                "run_id": recorded.get("run_id"),
+            },
+        )
+        return recorded
+    finally:
+        state["component_id"] = original_component
+
+
+def _skipped_pipeline_program(
+    program,
+    state: MultiAgentState,
+    component_state: Mapping[str, Any],
+    pipeline: dict[str, Any],
+    *,
+    stage: str,
+    component: str,
+    tool: str,
+    reason: str,
+    send_task_result: Callable[..., None],
+    send_thinking: Callable[..., None],
+) -> dict[str, Any]:
+    yield program.request(stage, component, tool, reason=reason)
+    return record_pipeline_stage(
+        state,
+        component_state,
+        pipeline,
+        send_task_result=send_task_result,
+        send_thinking=send_thinking,
+        stage=stage,
+        component=component,
+        tool=tool,
+        result={"error": reason, "skipped": True},
+    )
+
+
+def _whole_engine_program(
+    program,
+    target: Mapping[str, Any],
+    component_state: dict[str, Any],
+    state: MultiAgentState,
+    *,
+    request_text: str = "",
+    invoke: Callable[..., Any],
+    invoke_operation: Callable[..., Any],
+    send_thinking: Callable[..., None],
+    send_task_result: Callable[..., None],
+    emit_task_plan: Callable[..., None],
+) -> dict[str, Any]:
+    options = whole_engine_execution_options(request_text)
+    requested_cores = options["requested_cores"]
+    requested_iterations = options["requested_iterations"]
+    structural_enabled = bool(options["structural_enabled"])
+    optimization_enabled = bool(options["optimization_enabled"])
+    characteristic_enabled = bool(options["characteristic_enabled"])
+    weak_coupling_enabled = bool(options["weak_coupling_enabled"])
+    stage_order = [
+        stage
+        for stage in WHOLE_ENGINE_STAGE_ORDER
+        if (structural_enabled or not stage.endswith(".structural"))
+        and (characteristic_enabled or not stage.endswith(".characteristic"))
+        and (weak_coupling_enabled or stage != "overall.weak_coupling")
+        and (
+            optimization_enabled
+            or stage
+            not in {
+                "compressor.optimization",
+                "compressor.optimized_evaluation",
+                "turbine.optimization",
+                "turbine.optimized_evaluation",
+            }
+        )
+    ]
+    stage_actions = [WHOLE_ENGINE_STAGE_ACTIONS[stage] for stage in stage_order]
+    stage_task_ids, stage_task_subtypes, _ = normalized_component_tasks(stage_actions)
+    stage_task_id_map = dict(zip(stage_order, stage_task_ids, strict=True))
+    state["task_queue"] = list(stage_task_ids)
+    state["task_subtypes"] = dict(stage_task_subtypes)
+    state["current_task_index"] = 0
+    emit_task_plan(
+        state,
+        "performance",
+        stage_task_ids,
+    )
+    compressor_default_iterations = load_settings().cfx_max_iterations
+    pipeline: dict[str, Any] = {
+        "pipeline_version": "whole-engine-pipeline-v1",
+        "stage_order": stage_order,
+        "stage_task_ids": stage_task_id_map,
+        "task_subtypes": dict(stage_task_subtypes),
+        "target": dict(target),
+        "stages": {},
+        "characteristic_executed": False,
+        "weak_coupling_executed": False,
+        "solver_policy": {
+            "overall_candidate_count": options["overall_candidate_count"],
+            "component_candidate_count": options["component_candidate_count"],
+            "compressor": {
+                "cores": requested_cores or 20,
+                "maximum_iterations": (requested_iterations or compressor_default_iterations),
+            },
+            "turbine": {
+                "cores": requested_cores or 40,
+                "maximum_iterations": requested_iterations or 30,
+            },
+            "combustion": {
+                "cores": requested_cores or 24,
+                "iterations": requested_iterations or 50,
+            },
+            "conditional_optimization": {
+                "enabled": optimization_enabled,
+                "target_source": "overall_selected_design",
+                "relative_error_tolerance": options["optimization_tolerance"],
+                "population_size": options["optimization_population_size"],
+                "generations": options["optimization_generations"],
+                "compressor_algorithm": "ga",
+                "turbine_algorithm": "pso",
+            },
+            "structural_enabled": structural_enabled,
+            "characteristic_requested": characteristic_enabled,
+            "characteristic_speed_fraction": 1.0,
+            "characteristic_source": "precomputed_cfd_characteristic_map",
+            "weak_coupling_requested": weak_coupling_enabled,
+            "commercial_solver_license_precheck": False,
+            "real_characteristic_line": False,
+        },
+    }
+    overall = yield from program.call(
+        state,
+        component_state,
+        pipeline,
+        invoke=invoke,
+        send_thinking=send_thinking,
+        send_task_result=send_task_result,
+        stage="overall.design",
+        component="performance",
+        tool="overall_design_tool",
+        payload={
+            **target,
+            "candidate_count": options["overall_candidate_count"],
+            "top_k": min(int(options["overall_candidate_count"]), 20),
+            "batch_size": 200,
+            "sampling_steps": 200,
+            "seed": 20260830,
+        },
+    )
+    best = overall.get("best_design")
+    if overall.get("error") or not isinstance(best, Mapping):
+        return {
+            "component_id": "performance",
+            "pipeline_version": pipeline["pipeline_version"],
+            "pipeline_status": "failed",
+            "error": overall.get("error") or "总体设计没有形成可传递的最佳方案。",
+            "whole_engine_pipeline": pipeline,
+            "results_usable": False,
+            "characteristic_executed": False,
+        }
+
+    try:
+        bridge = invoke_operation("performance", "derive_component_targets", best)
+    except Exception as exc:
+        return {
+            "component_id": "performance",
+            "pipeline_version": pipeline["pipeline_version"],
+            "pipeline_status": "failed",
+            "error": f"总体—部件目标桥接失败：{exc}",
+            "whole_engine_pipeline": pipeline,
+            "results_usable": False,
+            "characteristic_executed": False,
+        }
+    pipeline["target_bridge"] = bridge
+    performance_workspace = (state.get("component_workspaces") or {}).get("performance") or {}
+    performance_child = (
+        performance_workspace.get("component_state")
+        if isinstance(performance_workspace, Mapping)
+        else {}
+    )
+    propagated_overall_state = {
+        **(deepcopy(dict(performance_child)) if isinstance(performance_child, Mapping) else {}),
+        "target_bridge": deepcopy(dict(bridge)),
+        "last_design_run_id": overall.get("run_id"),
+        "overall_run_id": overall.get("run_id"),
+        "selected_scheme_index": int(best.get("rank") or 1),
+    }
+    state["component_workspaces"] = propagate_overall_requirements(
+        state,
+        propagated_overall_state,
+    )
+    checkpoint_pipeline(state, component_state, pipeline)
+    simulation_boundaries = bridge.get("component_simulation_boundaries")
+    simulation_boundaries = (
+        simulation_boundaries if isinstance(simulation_boundaries, Mapping) else {}
+    )
+    compressor_boundaries = simulation_boundaries.get("compressor")
+    compressor_boundaries = (
+        compressor_boundaries if isinstance(compressor_boundaries, Mapping) else {}
+    )
+    turbine_boundaries = simulation_boundaries.get("turbine")
+    turbine_boundaries = turbine_boundaries if isinstance(turbine_boundaries, Mapping) else {}
+
+    compressor_target = dict(bridge["compressor"])
+    compressor_design_task_id = design_task_id_for_execution(
+        str(state.get("execution_id") or ""),
+        1,
+    )
+    compressor_design = yield from program.call(
+        state,
+        component_state,
+        pipeline,
+        invoke=invoke,
+        send_thinking=send_thinking,
+        send_task_result=send_task_result,
+        stage="compressor.design",
+        component="compressor",
+        tool="blade_design_tool",
+        payload={
+            **compressor_target,
+            "top_k": options["component_candidate_count"],
+            "batch_size": 200,
+            "timesteps": 200,
+            "design_task_id": compressor_design_task_id,
+            "random_seed": 42,
+        },
+    )
+    compressor_designs = compressor_design.get("designs")
+    active_compressor_task_id = compressor_design.get("task_id") or compressor_design_task_id
+    selected_compressor = (
+        compressor_designs[0]
+        if isinstance(compressor_designs, list)
+        and compressor_designs
+        and isinstance(compressor_designs[0], Mapping)
+        else None
+    )
+    compressor_design_version = 1
+    compressor_optimization: dict[str, Any] = {}
+    compressor_optimized_evaluation: dict[str, Any] = {}
+    compressor_characteristic: dict[str, Any] = {}
+    if selected_compressor is None or compressor_design.get("error"):
+        reason = compressor_design.get("error") or "压气机设计未返回 22 维方案。"
+        compressor_evaluation = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="compressor.evaluation",
+            component="compressor",
+            tool="blade_performance_evaluation_tool",
+            reason=reason,
+        )
+        if optimization_enabled:
+            compressor_optimization = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="compressor.optimization",
+                component="compressor",
+                tool="blade_optimization_tool",
+                reason=reason,
+            )
+            compressor_optimized_evaluation = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="compressor.optimized_evaluation",
+                component="compressor",
+                tool="blade_performance_evaluation_tool",
+                reason=reason,
+            )
+        compressor_visualization = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="compressor.visualization",
+            component="compressor",
+            tool="blade_visualization_tool",
+            reason=reason,
+        )
+        compressor_cfd = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="compressor.cfd",
+            component="compressor",
+            tool="cfd_simulation_tool",
+            reason=reason,
+        )
+        if characteristic_enabled:
+            compressor_characteristic = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="compressor.characteristic",
+                component="compressor",
+                tool="characteristic_line_tool",
+                reason=reason,
+            )
+        if structural_enabled:
+            (
+                yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="compressor.structural",
+                    component="compressor",
+                    tool="structural_simulation_tool",
+                    reason=reason,
+                )
+            )
+    else:
+        params_22d = list(selected_compressor["params_22d"])
+        compressor_evaluation = yield from program.call(
+            state,
+            component_state,
+            pipeline,
+            invoke=invoke,
+            send_thinking=send_thinking,
+            send_task_result=send_task_result,
+            stage="compressor.evaluation",
+            component="compressor",
+            tool="blade_performance_evaluation_tool",
+            payload={"params_22d": [params_22d]},
+        )
+        initial_compressor_performance = compressor_evaluation_performance(
+            compressor_evaluation,
+            (
+                selected_compressor.get("predicted_performance")
+                if isinstance(selected_compressor, Mapping)
+                else None
+            ),
+        )
+        compressor_assessment = component_target_assessment(
+            "compressor",
+            initial_compressor_performance,
+            compressor_target,
+            float(options["optimization_tolerance"]),
+        )
+        if optimization_enabled:
+            if not compressor_assessment["available"]:
+                reason = "压气机代理性能字段不完整，无法执行总体目标误差门控。"
+                compressor_optimization = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="compressor.optimization",
+                    component="compressor",
+                    tool="blade_optimization_tool",
+                    reason=reason,
+                )
+                compressor_optimized_evaluation = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="compressor.optimized_evaluation",
+                    component="compressor",
+                    tool="blade_performance_evaluation_tool",
+                    reason=reason,
+                )
+            elif compressor_assessment["within_tolerance"]:
+                reason = (
+                    "压气机当前最佳方案已满足总体目标 "
+                    f"{float(options['optimization_tolerance']) * 100:g}% 误差要求，无需优化。"
+                )
+                compressor_optimization = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="compressor.optimization",
+                    component="compressor",
+                    tool="blade_optimization_tool",
+                    reason=reason,
+                )
+                compressor_optimized_evaluation = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="compressor.optimized_evaluation",
+                    component="compressor",
+                    tool="blade_performance_evaluation_tool",
+                    reason=reason,
+                )
+            else:
+                compressor_optimization = yield from program.call(
+                    state,
+                    component_state,
+                    pipeline,
+                    invoke=invoke,
+                    send_thinking=send_thinking,
+                    send_task_result=send_task_result,
+                    stage="compressor.optimization",
+                    component="compressor",
+                    tool="blade_optimization_tool",
+                    payload={
+                        "params_22d": params_22d,
+                        "initial_performance": initial_compressor_performance,
+                        "optimization_config": {
+                            "constraint_mode": "soft",
+                            "MassOut_target": "equal",
+                            "MassOut_value": compressor_target["MassOut"],
+                            "MassOut_tolerance": options["optimization_tolerance"],
+                            "PressRatio_target": "equal",
+                            "PressRatio_value": compressor_target["PressRatio"],
+                            "PressRatio_tolerance": options["optimization_tolerance"],
+                            "IsEff2_target": "equal",
+                            "IsEff2_value": compressor_target["IsEff2"],
+                            "IsEff2_tolerance": options["optimization_tolerance"],
+                            "primary_objective": "IsEff2",
+                        },
+                        "max_generations": options["optimization_generations"],
+                        "population_size": options["optimization_population_size"],
+                        "algorithm": "ga",
+                        "design_task_id": active_compressor_task_id,
+                        "scheme_index": 1,
+                        "design_version": 1,
+                        "task_id": active_compressor_task_id,
+                    },
+                )
+                optimized_params = compressor_optimization.get("optimized_design")
+                if (
+                    not compressor_optimization.get("error")
+                    and isinstance(optimized_params, list)
+                    and len(optimized_params) == 22
+                ):
+                    try:
+                        invoke_operation(
+                            "compressor",
+                            "write_versioned_scheme_csv",
+                            active_compressor_task_id,
+                            1,
+                            2,
+                            optimized_params,
+                        )
+                        compressor_design_version = 2
+                        params_22d = list(optimized_params)
+                        compressor_optimization.update(
+                            {
+                                "params_22d": list(optimized_params),
+                                "predicted_performance": deepcopy(
+                                    compressor_optimization.get("optimized_performance") or {}
+                                ),
+                                "design_version": 2,
+                                "scheme_index": 1,
+                                "optimization_triggered": True,
+                                "target_assessment_before": compressor_assessment,
+                                "population_size": options["optimization_population_size"],
+                                "generations": options["optimization_generations"],
+                            }
+                        )
+                        pipeline["stages"]["compressor.optimization"]["result"] = deepcopy(
+                            compressor_optimization
+                        )
+                        pipeline_stage_workspace_update(
+                            state,
+                            pipeline,
+                            stage="compressor.optimization",
+                            component="compressor",
+                            result=compressor_optimization,
+                        )
+                    except Exception as exc:
+                        compressor_optimization = {
+                            **compressor_optimization,
+                            "error": f"压气机优化版本保存失败：{exc}",
+                        }
+                        pipeline["stages"]["compressor.optimization"] = {
+                            **pipeline["stages"]["compressor.optimization"],
+                            "status": "failed",
+                            "result": deepcopy(compressor_optimization),
+                        }
+                        checkpoint_pipeline(state, component_state, pipeline)
+                if compressor_design_version == 2:
+                    compressor_optimized_evaluation = yield from program.call(
+                        state,
+                        component_state,
+                        pipeline,
+                        invoke=invoke,
+                        send_thinking=send_thinking,
+                        send_task_result=send_task_result,
+                        stage="compressor.optimized_evaluation",
+                        component="compressor",
+                        tool="blade_performance_evaluation_tool",
+                        payload={"params_22d": [params_22d]},
+                    )
+                    optimized_performance = compressor_evaluation_performance(
+                        compressor_optimized_evaluation,
+                        compressor_optimization.get("optimized_performance"),
+                    )
+                    compressor_optimization["target_assessment_after"] = (
+                        component_target_assessment(
+                            "compressor",
+                            optimized_performance,
+                            compressor_target,
+                            float(options["optimization_tolerance"]),
+                        )
+                    )
+                    compressor_after = compressor_optimization["target_assessment_after"]
+                    if not compressor_after.get("within_tolerance"):
+                        compressor_optimization["publish_partial"] = True
+                        compressor_optimization["warning"] = (
+                            "压气机优化已完成，但代理模型结果仍未满足总体目标误差要求。"
+                        )
+                    pipeline["stages"]["compressor.optimization"]["result"] = deepcopy(
+                        compressor_optimization
+                    )
+                    pipeline["stages"]["compressor.optimization"]["status"] = stage_status(
+                        compressor_optimization
+                    )
+                    pipeline_stage_workspace_update(
+                        state,
+                        pipeline,
+                        stage="compressor.optimization",
+                        component="compressor",
+                        result=compressor_optimization,
+                    )
+                else:
+                    compressor_optimized_evaluation = yield from program.skip(
+                        state,
+                        component_state,
+                        pipeline,
+                        send_task_result=send_task_result,
+                        send_thinking=send_thinking,
+                        stage="compressor.optimized_evaluation",
+                        component="compressor",
+                        tool="blade_performance_evaluation_tool",
+                        reason=compressor_optimization.get("error") or "压气机优化未形成可用设计。",
+                    )
+        compressor_visualization = yield from program.call(
+            state,
+            component_state,
+            pipeline,
+            invoke=invoke,
+            send_thinking=send_thinking,
+            send_task_result=send_task_result,
+            stage="compressor.visualization",
+            component="compressor",
+            tool="blade_visualization_tool",
+            payload={"params_22d": params_22d},
+        )
+        design_task_id = active_compressor_task_id
+        try:
+            if not isinstance(design_task_id, str):
+                raise ValueError("压气机设计任务 ID 缺失")
+            design_csv = invoke_operation(
+                "compressor",
+                "resolve_design_version_csv",
+                design_task_id,
+                1,
+                compressor_design_version,
+            )
+            compressor_cfd = yield from program.call(
+                state,
+                component_state,
+                pipeline,
+                invoke=invoke,
+                send_thinking=send_thinking,
+                send_task_result=send_task_result,
+                stage="compressor.cfd",
+                component="compressor",
+                tool="cfd_simulation_tool",
+                payload={
+                    "csv_path": str(design_csv),
+                    "scheme_index": 1,
+                    "target_task": "cfd_visualization",
+                    "task_id": design_task_id,
+                    "version": compressor_design_version,
+                    "outlet_pressure": (
+                        float(compressor_boundaries["outlet_static_pressure_pa"]) / 101325.0
+                        if compressor_boundaries.get("outlet_static_pressure_pa") is not None
+                        else 1.8010919
+                    ),
+                    "partition": requested_cores,
+                    "max_iterations": requested_iterations,
+                    "enable_web_monitor": True,
+                    "force_recalculate": False,
+                    "web_port": 5001,
+                    "target_mass_flow": compressor_target.get("MassOut"),
+                    "target_pressure_ratio": compressor_target.get("PressRatio"),
+                    "target_efficiency": compressor_target.get("IsEff2"),
+                    "performance_projection_seed": (
+                        f"{design_task_id}:1:{compressor_design_version}"
+                    ),
+                },
+            )
+            if characteristic_enabled:
+                if stage_status(compressor_cfd) != "failed":
+                    compressor_characteristic = yield from program.call(
+                        state,
+                        component_state,
+                        pipeline,
+                        invoke=invoke,
+                        send_thinking=send_thinking,
+                        send_task_result=send_task_result,
+                        stage="compressor.characteristic",
+                        component="compressor",
+                        tool="characteristic_line_tool",
+                        payload={
+                            "scheme_index": 1,
+                            "task_id": design_task_id,
+                            "version": compressor_design_version,
+                            "speed_fractions": [1.0],
+                            "design_speed_rpm": 61000.0,
+                            "generate_plots": True,
+                            "reference_map_only": True,
+                        },
+                    )
+                else:
+                    compressor_characteristic = yield from program.skip(
+                        state,
+                        component_state,
+                        pipeline,
+                        send_task_result=send_task_result,
+                        send_thinking=send_thinking,
+                        stage="compressor.characteristic",
+                        component="compressor",
+                        tool="characteristic_line_tool",
+                        reason="压气机设计点 CFD 未形成可用结果。",
+                    )
+            if structural_enabled:
+                (
+                    yield from program.call(
+                        state,
+                        component_state,
+                        pipeline,
+                        invoke=invoke,
+                        send_thinking=send_thinking,
+                        send_task_result=send_task_result,
+                        stage="compressor.structural",
+                        component="compressor",
+                        tool="structural_simulation_tool",
+                        payload={
+                            "csv_path": str(design_csv),
+                            "scheme_index": 1,
+                            "target_task": "structural_visualization",
+                            "task_id": design_task_id,
+                            "version": compressor_design_version,
+                            "rotation_speed": 61000.0,
+                            "force_recalculate": False,
+                        },
+                    )
+                )
+        except ExecutionCancelled:
+            raise
+        except Exception as exc:
+            compressor_cfd = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="compressor.cfd",
+                component="compressor",
+                tool="cfd_simulation_tool",
+                reason=f"压气机版本化设计解析失败：{exc}",
+            )
+            if characteristic_enabled:
+                compressor_characteristic = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="compressor.characteristic",
+                    component="compressor",
+                    tool="characteristic_line_tool",
+                    reason=f"压气机版本化设计解析失败：{exc}",
+                )
+            if structural_enabled:
+                (
+                    yield from program.skip(
+                        state,
+                        component_state,
+                        pipeline,
+                        send_task_result=send_task_result,
+                        send_thinking=send_thinking,
+                        stage="compressor.structural",
+                        component="compressor",
+                        tool="structural_simulation_tool",
+                        reason=f"压气机版本化设计解析失败：{exc}",
+                    )
+                )
+
+    combustion_target = dict(bridge["combustion"])
+    combustion_design = yield from program.call(
+        state,
+        component_state,
+        pipeline,
+        invoke=invoke,
+        send_thinking=send_thinking,
+        send_task_result=send_task_result,
+        stage="combustion.design",
+        component="combustion",
+        tool="combustion_design_tool",
+        payload={
+            **combustion_target,
+            "candidate_count": options["component_candidate_count"],
+            "seed": 42,
+        },
+    )
+    geometry_id = combustion_design.get("geometry_id")
+    if isinstance(geometry_id, str) and not combustion_design.get("error"):
+        combustion_visualization = yield from program.call(
+            state,
+            component_state,
+            pipeline,
+            invoke=invoke,
+            send_thinking=send_thinking,
+            send_task_result=send_task_result,
+            stage="combustion.visualization",
+            component="combustion",
+            tool="combustion_visualization_tool",
+            payload={"geometry_id": geometry_id, "scheme_index": 1},
+        )
+        combustion_cfd = yield from program.call(
+            state,
+            component_state,
+            pipeline,
+            invoke=invoke,
+            send_thinking=send_thinking,
+            send_task_result=send_task_result,
+            stage="combustion.cfd",
+            component="combustion",
+            tool="combustion_simulation_tool",
+            payload={
+                "geometry_id": geometry_id,
+                **dict(bridge["combustion_fixed_cfd"]),
+                "cores": requested_cores or int(bridge["combustion_fixed_cfd"].get("cores") or 24),
+                "iterations": requested_iterations
+                or int(bridge["combustion_fixed_cfd"].get("iterations") or 10),
+            },
+        )
+    else:
+        combustion_visualization = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="combustion.visualization",
+            component="combustion",
+            tool="combustion_visualization_tool",
+            reason=combustion_design.get("error") or "燃烧室设计未返回几何方案。",
+        )
+        combustion_cfd = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="combustion.cfd",
+            component="combustion",
+            tool="combustion_simulation_tool",
+            reason=combustion_design.get("error") or "燃烧室设计未返回几何方案。",
+        )
+
+    turbine_target = dict(bridge["turbine"])
+    turbine_design = yield from program.call(
+        state,
+        component_state,
+        pipeline,
+        invoke=invoke,
+        send_thinking=send_thinking,
+        send_task_result=send_task_result,
+        stage="turbine.design",
+        component="turbine",
+        tool="turbine_design_tool",
+        payload={
+            **turbine_target,
+            "candidate_count": options["component_candidate_count"],
+            "batch_size": 200,
+            "sampling_steps": 200,
+            "seed": 42,
+        },
+    )
+    turbine_params = turbine_design.get("params_66d")
+    turbine_optimization: dict[str, Any] = {}
+    turbine_optimized_evaluation: dict[str, Any] = {}
+    turbine_characteristic: dict[str, Any] = {}
+    if isinstance(turbine_params, list) and len(turbine_params) == 66:
+        turbine_evaluation = yield from program.call(
+            state,
+            component_state,
+            pipeline,
+            invoke=invoke,
+            send_thinking=send_thinking,
+            send_task_result=send_task_result,
+            stage="turbine.evaluation",
+            component="turbine",
+            tool="turbine_performance_evaluation_tool",
+            payload={"params_66d": turbine_params},
+        )
+        initial_turbine_performance = result_performance(turbine_evaluation)
+        if not initial_turbine_performance:
+            initial_turbine_performance = dict(turbine_design.get("predicted_performance") or {})
+        turbine_assessment = component_target_assessment(
+            "turbine",
+            initial_turbine_performance,
+            turbine_target,
+            float(options["optimization_tolerance"]),
+        )
+        if optimization_enabled:
+            if not turbine_assessment["available"]:
+                reason = "涡轮代理性能字段不完整，无法执行总体目标误差门控。"
+                turbine_optimization = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="turbine.optimization",
+                    component="turbine",
+                    tool="turbine_optimization_tool",
+                    reason=reason,
+                )
+                turbine_optimized_evaluation = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="turbine.optimized_evaluation",
+                    component="turbine",
+                    tool="turbine_performance_evaluation_tool",
+                    reason=reason,
+                )
+            elif turbine_assessment["within_tolerance"]:
+                reason = (
+                    "涡轮当前最佳方案已满足总体目标 "
+                    f"{float(options['optimization_tolerance']) * 100:g}% 误差要求，无需优化。"
+                )
+                turbine_optimization = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="turbine.optimization",
+                    component="turbine",
+                    tool="turbine_optimization_tool",
+                    reason=reason,
+                )
+                turbine_optimized_evaluation = yield from program.skip(
+                    state,
+                    component_state,
+                    pipeline,
+                    send_task_result=send_task_result,
+                    send_thinking=send_thinking,
+                    stage="turbine.optimized_evaluation",
+                    component="turbine",
+                    tool="turbine_performance_evaluation_tool",
+                    reason=reason,
+                )
+            else:
+                turbine_optimization = yield from program.call(
+                    state,
+                    component_state,
+                    pipeline,
+                    invoke=invoke,
+                    send_thinking=send_thinking,
+                    send_task_result=send_task_result,
+                    stage="turbine.optimization",
+                    component="turbine",
+                    tool="turbine_optimization_tool",
+                    payload={
+                        **turbine_target,
+                        "params_66d": turbine_params,
+                        "algorithm": "pso",
+                        "population_size": options["optimization_population_size"],
+                        "generations": options["optimization_generations"],
+                        "relative_error_tolerance": options["optimization_tolerance"],
+                        "seed": 42,
+                    },
+                )
+                optimized_turbine_params = turbine_optimization.get("params_66d")
+                if (
+                    not turbine_optimization.get("error")
+                    and isinstance(optimized_turbine_params, list)
+                    and len(optimized_turbine_params) == 66
+                ):
+                    turbine_params = list(optimized_turbine_params)
+                    turbine_optimization.update(
+                        {
+                            "optimization_triggered": True,
+                            "target_assessment_before": turbine_assessment,
+                            "population_size": options["optimization_population_size"],
+                            "generations": options["optimization_generations"],
+                        }
+                    )
+                    pipeline["stages"]["turbine.optimization"]["result"] = deepcopy(
+                        turbine_optimization
+                    )
+                    pipeline_stage_workspace_update(
+                        state,
+                        pipeline,
+                        stage="turbine.optimization",
+                        component="turbine",
+                        result=turbine_optimization,
+                    )
+                    turbine_optimized_evaluation = yield from program.call(
+                        state,
+                        component_state,
+                        pipeline,
+                        invoke=invoke,
+                        send_thinking=send_thinking,
+                        send_task_result=send_task_result,
+                        stage="turbine.optimized_evaluation",
+                        component="turbine",
+                        tool="turbine_performance_evaluation_tool",
+                        payload={"params_66d": turbine_params},
+                    )
+                    optimized_turbine_performance = result_performance(
+                        turbine_optimized_evaluation
+                    ) or result_performance(turbine_optimization)
+                    turbine_optimization["target_assessment_after"] = component_target_assessment(
+                        "turbine",
+                        optimized_turbine_performance,
+                        turbine_target,
+                        float(options["optimization_tolerance"]),
+                    )
+                    turbine_after = turbine_optimization["target_assessment_after"]
+                    if not turbine_after.get("within_tolerance"):
+                        turbine_optimization["publish_partial"] = True
+                        turbine_optimization["warning"] = (
+                            "涡轮优化已完成，但代理模型结果仍未满足总体目标误差要求。"
+                        )
+                    pipeline["stages"]["turbine.optimization"]["result"] = deepcopy(
+                        turbine_optimization
+                    )
+                    pipeline["stages"]["turbine.optimization"]["status"] = stage_status(
+                        turbine_optimization
+                    )
+                    pipeline_stage_workspace_update(
+                        state,
+                        pipeline,
+                        stage="turbine.optimization",
+                        component="turbine",
+                        result=turbine_optimization,
+                    )
+                else:
+                    turbine_optimized_evaluation = yield from program.skip(
+                        state,
+                        component_state,
+                        pipeline,
+                        send_task_result=send_task_result,
+                        send_thinking=send_thinking,
+                        stage="turbine.optimized_evaluation",
+                        component="turbine",
+                        tool="turbine_performance_evaluation_tool",
+                        reason=turbine_optimization.get("error") or "涡轮优化未形成可用设计。",
+                    )
+        turbine_visualization = yield from program.call(
+            state,
+            component_state,
+            pipeline,
+            invoke=invoke,
+            send_thinking=send_thinking,
+            send_task_result=send_task_result,
+            stage="turbine.visualization",
+            component="turbine",
+            tool="turbine_visualization_tool",
+            payload={
+                **turbine_target,
+                "params_66d": turbine_params,
+                "scheme_index": 1,
+                "seed": 42,
+            },
+        )
+    else:
+        turbine_evaluation = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="turbine.evaluation",
+            component="turbine",
+            tool="turbine_performance_evaluation_tool",
+            reason=turbine_design.get("error") or "涡轮设计未返回 66 维方案。",
+        )
+        if optimization_enabled:
+            reason = turbine_design.get("error") or "涡轮设计未返回 66 维方案。"
+            turbine_optimization = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="turbine.optimization",
+                component="turbine",
+                tool="turbine_optimization_tool",
+                reason=reason,
+            )
+            turbine_optimized_evaluation = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="turbine.optimized_evaluation",
+                component="turbine",
+                tool="turbine_performance_evaluation_tool",
+                reason=reason,
+            )
+        turbine_visualization = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="turbine.visualization",
+            component="turbine",
+            tool="turbine_visualization_tool",
+            reason=turbine_design.get("error") or "涡轮设计未返回 66 维方案。",
+        )
+    turbine_pipeline = yield from program.call(
+        state,
+        component_state,
+        pipeline,
+        invoke=invoke,
+        send_thinking=send_thinking,
+        send_task_result=send_task_result,
+        stage="turbine.pipeline",
+        component="turbine",
+        tool="turbine_simulation_tool",
+        payload={
+            **turbine_target,
+            **dict(turbine_boundaries),
+            "seed": 42,
+            "run_optimization": False,
+            "optimization_algorithm": "pso",
+            "optimization_population_size": options["optimization_population_size"],
+            "optimization_generations": options["optimization_generations"],
+            "params_66d": (
+                turbine_params
+                if isinstance(turbine_params, list) and len(turbine_params) == 66
+                else None
+            ),
+            "cores": requested_cores or 40,
+            "maximum_iterations": requested_iterations or 30,
+        },
+    )
+    turbine_run_id = turbine_pipeline.get("run_id")
+    if characteristic_enabled:
+        if stage_status(turbine_pipeline) != "failed":
+            turbine_characteristic = yield from program.call(
+                state,
+                component_state,
+                pipeline,
+                invoke=invoke,
+                send_thinking=send_thinking,
+                send_task_result=send_task_result,
+                stage="turbine.characteristic",
+                component="turbine",
+                tool="turbine_characteristic_line_tool",
+                payload={
+                    **turbine_target,
+                    "params_66d": (
+                        turbine_params
+                        if isinstance(turbine_params, list) and len(turbine_params) == 66
+                        else None
+                    ),
+                    "cores": requested_cores or 40,
+                    "maximum_iterations": requested_iterations or 30,
+                    "rotation_speed_rpm": 61000.0,
+                    "reference_map_only": True,
+                },
+            )
+        else:
+            turbine_characteristic = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="turbine.characteristic",
+                component="turbine",
+                tool="turbine_characteristic_line_tool",
+                reason=turbine_pipeline.get("error") or "涡轮设计点 CFD 未形成可用结果。",
+            )
+    if (
+        structural_enabled
+        and isinstance(turbine_run_id, str)
+        and stage_status(turbine_pipeline) != "failed"
+    ):
+        (
+            yield from program.call(
+                state,
+                component_state,
+                pipeline,
+                invoke=invoke,
+                send_thinking=send_thinking,
+                send_task_result=send_task_result,
+                stage="turbine.structural",
+                component="turbine",
+                tool="turbine_structural_simulation_tool",
+                payload={"run_id": turbine_run_id},
+            )
+        )
+    elif structural_enabled:
+        (
+            yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="turbine.structural",
+                component="turbine",
+                tool="turbine_structural_simulation_tool",
+                reason=turbine_pipeline.get("error") or "涡轮 CFD 未形成可用于结构求解的结果。",
+            )
+        )
+
+    weak_coupling: dict[str, Any] = {}
+    if weak_coupling_enabled:
+        characteristic_ready = all(
+            bool(result.get("characteristic_executed")) and stage_status(result) == "success"
+            for result in (compressor_characteristic, turbine_characteristic)
+        )
+        if characteristic_ready:
+            weak_coupling = yield from program.call(
+                state,
+                component_state,
+                pipeline,
+                invoke=invoke,
+                send_thinking=send_thinking,
+                send_task_result=send_task_result,
+                stage="overall.weak_coupling",
+                component="performance",
+                tool="overall_weak_coupling_tool",
+                payload={
+                    "overall_run_id": overall["run_id"],
+                    "candidate_id": int(best.get("candidate_id") or 1),
+                    "altitude_m": float(target["altitude_m"]),
+                    "mach": float(target["mach"]),
+                    "shaft_speed_rpm": float(
+                        turbine_boundaries.get("rotation_speed_rpm") or 61000.0
+                    ),
+                    "control_steps": 5,
+                },
+            )
+        else:
+            weak_coupling = yield from program.skip(
+                state,
+                component_state,
+                pipeline,
+                send_task_result=send_task_result,
+                send_thinking=send_thinking,
+                stage="overall.weak_coupling",
+                component="performance",
+                tool="overall_weak_coupling_tool",
+                reason="压气机或涡轮 100% 转速特性阶段未形成可用结果。",
+            )
+        pipeline["weak_coupling_executed"] = bool(
+            weak_coupling.get("weak_coupling_executed") and stage_status(weak_coupling) == "success"
+        )
+
+    pipeline["characteristic_executed"] = bool(
+        characteristic_enabled
+        and all(
+            bool(result.get("characteristic_executed")) and stage_status(result) == "success"
+            for result in (compressor_characteristic, turbine_characteristic)
+        )
+    )
+
+    geometry_results = {
+        "compressor": compressor_visualization,
+        "combustion": combustion_visualization,
+        "turbine": turbine_visualization,
+    }
+    geometry_artifact_ids = {
+        component: artifact_id_from_url(
+            result.get("visualization_json_path") or result.get("json_path")
+        )
+        for component, result in geometry_results.items()
+    }
+    geometry_image_artifact_ids = {
+        component: artifact_id_from_url(
+            result.get("visualization_path") or result.get("image_path")
+        )
+        for component, result in geometry_results.items()
+    }
+    if all(isinstance(value, str) for value in geometry_artifact_ids.values()) and all(
+        isinstance(value, str) for value in geometry_image_artifact_ids.values()
+    ):
+        overall_visualization = yield from program.call(
+            state,
+            component_state,
+            pipeline,
+            invoke=invoke,
+            send_thinking=send_thinking,
+            send_task_result=send_task_result,
+            stage="overall.visualization",
+            component="performance",
+            tool="overall_visualization_tool",
+            payload={
+                "overall_run_id": overall["run_id"],
+                "overall_scheme_index": 1,
+                "compressor_json_artifact_id": geometry_artifact_ids["compressor"],
+                "combustion_json_artifact_id": geometry_artifact_ids["combustion"],
+                "turbine_json_artifact_id": geometry_artifact_ids["turbine"],
+                "compressor_image_artifact_id": geometry_image_artifact_ids["compressor"],
+                "combustion_image_artifact_id": geometry_image_artifact_ids["combustion"],
+                "turbine_image_artifact_id": geometry_image_artifact_ids["turbine"],
+                "component_provenance": {
+                    component: {
+                        "geometry_run_id": result.get("run_id"),
+                        "visualization_json_path": result.get("visualization_json_path"),
+                    }
+                    for component, result in geometry_results.items()
+                },
+            },
+        )
+    else:
+        missing_geometry = "、".join(
+            component
+            for component in geometry_results
+            if not isinstance(geometry_artifact_ids[component], str)
+            or not isinstance(geometry_image_artifact_ids[component], str)
+        )
+        overall_visualization = yield from program.skip(
+            state,
+            component_state,
+            pipeline,
+            send_task_result=send_task_result,
+            send_thinking=send_thinking,
+            stage="overall.visualization",
+            component="performance",
+            tool="overall_visualization_tool",
+            reason=f"部件交互几何未全部就绪：{missing_geometry}",
+        )
+
+    component_statuses = {
+        component: component_pipeline_status(pipeline, component)
+        for component in ("compressor", "turbine", "combustion")
+    }
+    pipeline_status = whole_pipeline_status(component_statuses)
+    if (
+        weak_coupling_enabled
+        and not pipeline["weak_coupling_executed"]
+        and pipeline_status == "success"
+    ):
+        pipeline_status = "partial"
+    component_runs = {
+        component: pipeline_component_runs(pipeline, component)
+        for component in ("compressor", "turbine", "combustion")
+    }
+    compressor_performance = (
+        sourced_performance(result_performance(compressor_cfd), compressor_cfd)
+        or sourced_performance(
+            compressor_evaluation_performance(compressor_optimized_evaluation),
+            compressor_optimized_evaluation,
+        )
+        or sourced_performance(result_performance(compressor_optimization), compressor_optimization)
+        or sourced_performance(
+            compressor_evaluation_performance(compressor_evaluation), compressor_evaluation
+        )
+    )
+    if not compressor_performance and isinstance(selected_compressor, Mapping):
+        compressor_performance = sourced_performance(
+            dict(selected_compressor.get("predicted_performance") or {}),
+            source_metadata("surrogate"),
+        )
+    turbine_performance = (
+        sourced_performance(result_performance(turbine_pipeline), turbine_pipeline)
+        or sourced_performance(
+            result_performance(turbine_optimized_evaluation), turbine_optimized_evaluation
+        )
+        or sourced_performance(result_performance(turbine_optimization), turbine_optimization)
+        or sourced_performance(result_performance(turbine_evaluation), turbine_evaluation)
+    )
+    component_performance = {
+        "overall": sourced_performance(
+            dict(best.get("performance") or {}), source_metadata("reduced_order_model")
+        ),
+        "overall_weak_coupling": sourced_performance(
+            weak_coupling.get("performance") or {}, weak_coupling
+        ),
+        "compressor": compressor_performance,
+        "turbine": turbine_performance,
+        "combustion": sourced_performance(result_performance(combustion_cfd), combustion_cfd),
+    }
+    selected_compressor_design = deepcopy(selected_compressor or {})
+    active_compressor_params = compressor_optimization.get(
+        "params_22d"
+    ) or compressor_optimization.get("optimized_design")
+    if isinstance(active_compressor_params, list) and len(active_compressor_params) == 22:
+        selected_compressor_design["params_22d"] = deepcopy(active_compressor_params)
+        selected_compressor_design["params_by_name"] = dict(
+            zip(BLADE_22D_PARAMS_ORDER, active_compressor_params, strict=True)
+        )
+        selected_compressor_design["design_params"] = deepcopy(
+            selected_compressor_design["params_by_name"]
+        )
+        selected_compressor_design["predicted_performance"] = deepcopy(
+            compressor_evaluation_performance(compressor_optimized_evaluation)
+            or result_performance(compressor_optimization)
+        )
+        selected_compressor_design["design_version"] = compressor_design_version
+        selected_compressor_design["optimized"] = True
+    compressor_candidates = deepcopy(compressor_design.get("designs") or [])
+    if compressor_candidates and selected_compressor_design:
+        compressor_candidates[0] = deepcopy(selected_compressor_design)
+
+    selected_turbine_design = {
+        "params_66d": deepcopy(turbine_params or []),
+        "design_params": deepcopy(
+            turbine_optimization.get("design_params") or turbine_design.get("design_params") or {}
+        ),
+        "predicted_performance": deepcopy(
+            result_performance(turbine_optimized_evaluation)
+            or result_performance(turbine_optimization)
+            or turbine_design.get("predicted_performance")
+            or {}
+        ),
+        "optimized": bool(turbine_optimization.get("optimization_triggered")),
+    }
+    turbine_candidates = deepcopy(turbine_design.get("candidates") or [])
+    if turbine_candidates:
+        turbine_candidates[0] = {
+            **turbine_candidates[0],
+            **deepcopy(selected_turbine_design),
+        }
+    component_designs = {
+        "compressor": {
+            "run_id": compressor_design.get("run_id"),
+            "target": compressor_target,
+            "candidate_count": len(compressor_design.get("designs") or []),
+            "candidates": compressor_candidates,
+            "selected_design": selected_compressor_design,
+        },
+        "combustion": {
+            "run_id": combustion_design.get("run_id"),
+            "target": combustion_target,
+            "candidate_count": int(combustion_design.get("candidate_count") or 0),
+            "candidates": deepcopy(combustion_design.get("candidates") or []),
+            "selected_design": {
+                "geometry_id": combustion_design.get("geometry_id"),
+                "design_params": deepcopy(combustion_design.get("design_params") or {}),
+            },
+        },
+        "turbine": {
+            "run_id": turbine_design.get("run_id"),
+            "target": turbine_target,
+            "candidate_count": int(turbine_design.get("candidate_count") or 0),
+            "candidates": turbine_candidates,
+            "selected_design": selected_turbine_design,
+        },
+    }
+    component_evaluations = {
+        "compressor": {
+            "run_id": compressor_optimized_evaluation.get("run_id")
+            or compressor_evaluation.get("run_id"),
+            "performance": compressor_evaluation_performance(compressor_optimized_evaluation)
+            or compressor_evaluation_performance(compressor_evaluation),
+            "initial_performance": compressor_evaluation_performance(compressor_evaluation),
+            "optimization": deepcopy(compressor_optimization),
+        },
+        "combustion": {
+            "run_id": combustion_cfd.get("run_id"),
+            "performance": result_performance(combustion_cfd),
+        },
+        "turbine": {
+            "run_id": turbine_optimized_evaluation.get("run_id")
+            or turbine_evaluation.get("run_id"),
+            "performance": result_performance(turbine_optimized_evaluation)
+            or result_performance(turbine_evaluation),
+            "initial_performance": result_performance(turbine_evaluation),
+            "optimization": deepcopy(turbine_optimization),
+        },
+    }
+    component_artifacts = {
+        "compressor": report_artifact_links(
+            compressor_design,
+            compressor_evaluation,
+            compressor_optimization,
+            compressor_optimized_evaluation,
+            compressor_visualization,
+            compressor_cfd,
+            compressor_characteristic,
+        ),
+        "combustion": report_artifact_links(
+            combustion_design,
+            combustion_visualization,
+            combustion_cfd,
+        ),
+        "turbine": report_artifact_links(
+            turbine_design,
+            turbine_evaluation,
+            turbine_optimization,
+            turbine_optimized_evaluation,
+            turbine_visualization,
+            turbine_pipeline,
+            turbine_characteristic,
+        ),
+        "overall": report_artifact_links(
+            overall,
+            weak_coupling,
+            overall_visualization,
+        ),
+    }
+    summary_payload = {
+        "pipeline_version": pipeline["pipeline_version"],
+        "pipeline_status": pipeline_status,
+        "overall_run_id": overall["run_id"],
+        "target": dict(target),
+        "target_bridge": bridge,
+        "component_runs": component_runs,
+        "component_statuses": component_statuses,
+        "component_performance": component_performance,
+        "overall_candidates": deepcopy(overall.get("candidates") or []),
+        "selected_overall_design": deepcopy(dict(best)),
+        "component_designs": component_designs,
+        "component_evaluations": component_evaluations,
+        "component_artifacts": component_artifacts,
+        "solver_policy": dict(pipeline["solver_policy"]),
+        "characteristic_executed": pipeline["characteristic_executed"],
+        "characteristic_results": {
+            "compressor": deepcopy(compressor_characteristic),
+            "turbine": deepcopy(turbine_characteristic),
+        },
+        "weak_coupling_executed": pipeline["weak_coupling_executed"],
+        "weak_coupling": deepcopy(weak_coupling),
+    }
+    summary_result = yield from program.call(
+        state,
+        component_state,
+        pipeline,
+        invoke=invoke,
+        send_thinking=send_thinking,
+        send_task_result=send_task_result,
+        stage="overall.summary",
+        component="performance",
+        tool="overall_pipeline_summary_tool",
+        payload=summary_payload,
+    )
+    pipeline.update(
+        {
+            "pipeline_status": pipeline_status,
+            "component_statuses": component_statuses,
+            "component_runs": component_runs,
+            "component_performance": component_performance,
+            "summary_run_id": summary_result.get("run_id"),
+            "summary_path": summary_result.get("summary_path"),
+            "design_report_path": summary_result.get("design_report_path"),
+            "characteristic_results": summary_payload["characteristic_results"],
+            "weak_coupling": deepcopy(weak_coupling),
+        }
+    )
+    checkpoint_pipeline(state, component_state, pipeline)
+    response = {
+        "component_id": "performance",
+        "run_id": summary_result.get("run_id") or overall.get("run_id"),
+        "overall_run_id": overall.get("run_id"),
+        "pipeline_version": pipeline["pipeline_version"],
+        "pipeline_status": pipeline_status,
+        "target": dict(target),
+        "target_bridge": bridge,
+        "best_design": dict(best),
+        "candidates": deepcopy(overall.get("candidates") or []),
+        "candidate_count": int(overall.get("candidate_count") or 0),
+        "valid_candidate_count": int(overall.get("valid_candidate_count") or 0),
+        "design_params": dict(best.get("design_params") or {}),
+        "whole_engine_pipeline": pipeline,
+        "component_statuses": component_statuses,
+        "component_runs": component_runs,
+        "component_performance": component_performance,
+        "summary": summary_result.get("summary") or summary_payload,
+        "summary_path": summary_result.get("summary_path"),
+        "design_report_path": summary_result.get("design_report_path"),
+        "visualization_path": overall_visualization.get("visualization_path")
+        or summary_result.get("visualization_path")
+        or overall.get("visualization_path"),
+        "visualization_json_path": overall_visualization.get("visualization_json_path"),
+        "results_usable": pipeline_status != "failed",
+        "publish_partial": pipeline_status == "partial",
+        "characteristic_executed": pipeline["characteristic_executed"],
+        "characteristic_results": summary_payload["characteristic_results"],
+        "weak_coupling_executed": pipeline["weak_coupling_executed"],
+        "weak_coupling": deepcopy(weak_coupling),
+        "solver_policy": dict(pipeline["solver_policy"]),
+    }
+    if pipeline_status == "failed":
+        response["error"] = "整机流程未形成可用的部件仿真结果。"
+    return response
+
+
+def run_whole_engine_pipeline(
+    target,
+    component_state,
+    state,
+    *,
+    request_text="",
+    invoke,
+    invoke_operation,
+    send_thinking,
+    send_task_result,
+    emit_task_plan,
+):
+    from engine_agent.orchestration.adapters.langgraph.whole_engine_execution import (
+        WholeEngineProgram,
+    )
+
+    program = WholeEngineProgram(state, invoke, _pipeline_call_program, _skipped_pipeline_program)
+    generator = _whole_engine_program(
+        program,
+        target,
+        component_state,
+        state,
+        request_text=request_text,
+        invoke=invoke,
+        invoke_operation=invoke_operation,
+        send_thinking=send_thinking,
+        send_task_result=send_task_result,
+        emit_task_plan=emit_task_plan,
+    )
+    return program.run(generator, component_state)

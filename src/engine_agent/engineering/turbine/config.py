@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -107,6 +107,7 @@ class PipelineSettings(BaseModel):
     def __init__(
         self,
         _env_file: str | Path | None = None,
+        _environment: Mapping[str, str] | None = None,
         **explicit: Any,
     ) -> None:
         env_path = (
@@ -114,7 +115,9 @@ class PipelineSettings(BaseModel):
             if _env_file is not None
             else project_root() / ".env"
         )
-        values = _settings_from_sources(env_path, tuple(type(self).model_fields))
+        values = _settings_from_sources(
+            env_path, tuple(type(self).model_fields), environment=_environment
+        )
         values.update(explicit)
         super().__init__(**values)
 
@@ -172,9 +175,7 @@ class PipelineSettings(BaseModel):
 
     @field_validator("characteristic_pressure_offsets_pa")
     @classmethod
-    def _nonempty_pressure_offsets(
-        cls, value: tuple[float, ...]
-    ) -> tuple[float, ...]:
+    def _nonempty_pressure_offsets(cls, value: tuple[float, ...]) -> tuple[float, ...]:
         if not value:
             raise ValueError("characteristic_pressure_offsets_pa must not be empty")
         return value
@@ -392,9 +393,7 @@ def load_design_settings(
 ) -> TurbineDesignSettings:
     """Resolve a design settings object with optional per-call overrides."""
 
-    resolved = (
-        settings if settings is not None else TurbineDesignSettings.load(env_file)
-    )
+    resolved = settings if settings is not None else TurbineDesignSettings.load(env_file)
     overrides = {
         "model_dir": model_dir,
         "device": device,
@@ -433,11 +432,7 @@ def load_optimization_settings(
 ) -> TurbineOptimizationSettings:
     """Resolve optimization settings with optional per-call overrides."""
 
-    resolved = (
-        settings
-        if settings is not None
-        else TurbineOptimizationSettings.load(env_file)
-    )
+    resolved = settings if settings is not None else TurbineOptimizationSettings.load(env_file)
     overrides = {
         "algorithm": algorithm,
         "population_size": population_size,
@@ -464,8 +459,9 @@ def _settings_from_sources(
     fields: tuple[str, ...],
     *,
     prefix: str = _TURBINE_ENV_PREFIX,
+    environment: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    dotenv = _read_dotenv(env_file)
+    dotenv = _read_dotenv(env_file) if environment is None else environment
     values: dict[str, str] = {}
     for field in fields:
         key = f"{prefix}{field.upper()}"

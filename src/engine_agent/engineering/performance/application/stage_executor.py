@@ -10,12 +10,19 @@ registry，返回无损 ``StageOutcome``。payload 形状与旧 ``_tool_request`
 
 from __future__ import annotations
 
-from typing import Any, Mapping
-
-from engine_agent.core.results import TaskResult
-from engine_agent.core.workflow.model import Action, ComponentId, StageOutcome
-from engine_agent.core.workflow.status_policy import task_status_to_stage_status
-from engine_agent.tooling.adapters.request_execution import RequestToolExecution
+from collections.abc import Mapping
+from typing import Any
+from engine_agent.application.ports.component_executor import StageExecutionContext
+from engine_agent.application.ports.tool_invoker import ToolInvoker
+from engine_agent.core.immutable import thaw
+from engine_agent.core.workflow.model import (
+    Action,
+    ComponentId,
+    StageSpec,
+    StageOutcome,
+    StageStatus,
+)
+from engine_agent.core.workflow.status_policy import task_result_to_stage_outcome
 
 _TOOL_BY_ACTION = {
     Action.DESIGN: "overall_design_tool",
@@ -25,158 +32,88 @@ _TOOL_BY_ACTION = {
 }
 
 
-class PerformanceStageExecutor:
-    """总体性能组件的阶段执行器（独立动作；整机管线阶段由 Phase 6 用例持有）。"""
-
-    __slots__ = ("_request_execution",)
-
-    def __init__(self, request_execution: RequestToolExecution) -> None:
-        self._request_execution = request_execution
-
-    def execute_visualization(
-        self,
-        *,
-        payload: Mapping[str, Any],
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        """独立整机几何装配（旧 ``_tool_request`` visualize 分支）。"""
-
-        result = self._request_execution.invoke_tool(
-            "performance",
-            "overall_visualization_tool",
-            dict(payload),
-            state=state,
+def _generation(stage: StageSpec, context: StageExecutionContext) -> tuple[int, bool]:
+    state = context.component_workspace.get("component_state", {})
+    sequence = int(
+        stage.parameters.get("generation_sequence")
+        or int(state.get("generation_sequence") or 0) + 1
+    )
+    include = bool(
+        stage.parameters.get(
+            "request_include_parameters", stage.metadata.get("request_include_parameters", False)
         )
-        return _to_outcome(Action.VISUALIZE, result, dict(result.data))
+    )
+    return sequence, include
 
-    def execute_weak_coupling(
-        self,
-        *,
-        payload: Mapping[str, Any],
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        """独立 0D 弱耦合（payload 与旧整机管线内调用一致）。"""
 
-        result = self._request_execution.invoke_tool(
-            "performance",
-            "overall_weak_coupling_tool",
-            dict(payload),
-            state=state,
-        )
-        return _to_outcome(Action.SIMULATE, result, dict(result.data))
-
-    def execute_pipeline_summary(
-        self,
-        *,
-        payload: Mapping[str, Any],
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        """独立整机验收摘要发布（payload 与旧整机管线 summary 调用一致）。"""
-
-        result = self._request_execution.invoke_tool(
-            "performance",
-            "overall_pipeline_summary_tool",
-            dict(payload),
-            state=state,
-        )
-        return _to_outcome(Action.REPORT, result, dict(result.data))
-
-    def execute_design(
-        self,
-        *,
-        target: dict[str, Any],
-        candidate_count: int,
-        generation_sequence: int,
-        request_include_parameters: bool,
-        state: dict[str, Any] | None,
-    ) -> StageOutcome:
-        generation_seed = 20260829 + generation_sequence
-        result = self._request_execution.invoke_tool(
-            "performance",
-            "overall_design_tool",
-            {
-                **target,
-                "candidate_count": candidate_count,
-                "top_k": min(candidate_count, 20),
+class PerformanceStageInputResolver:
+    def resolve(self, stage: StageSpec, context: StageExecutionContext) -> Mapping[str, Any]:
+        payload = thaw(stage.parameters)
+        if stage.action is Action.DESIGN:
+            sequence, _include = _generation(stage, context)
+            payload.pop("generation_sequence", None)
+            payload.pop("request_include_parameters", None)
+            count = int(payload.get("candidate_count") or 10)
+            payload = {
+                "candidate_count": count,
+                "top_k": min(count, 20),
                 "batch_size": 200,
                 "sampling_steps": 200,
-                "seed": generation_seed,
-            },
-            state=state,
-        )
-        data = dict(result.data)
-        data["generation_sequence"] = generation_sequence
-        data["generation_seed"] = generation_seed
-        data["request_include_parameters"] = request_include_parameters
-        candidates = data.get("candidates")
-        if isinstance(candidates, list):
-            from copy import deepcopy
+                "seed": 20260829 + sequence,
+                **payload,
+            }
+        return payload
 
-            for item in candidates:
-                if isinstance(item, dict):
-                    item["active"] = item.get("rank") == 1
-            active = next(
-                (item for item in candidates if isinstance(item, dict) and item.get("rank") == 1),
-                None,
-            )
-            if isinstance(active, dict):
-                data["selected_scheme_index"] = 1
-                data["active_design"] = deepcopy(active)
-                data["design_params"] = deepcopy(active.get("design_params") or {})
-                data["performance"] = deepcopy(active.get("performance") or {})
-        return _to_outcome(Action.DESIGN, result, data)
+
+class PerformanceStageExecutor:
+    supported_actions = frozenset(_TOOL_BY_ACTION)
+
+    def __init__(self, tools: ToolInvoker):
+        self._tools = tools
 
     def execute(
-        self,
-        stage: Any,
-        context: Any,
+        self, stage: StageSpec, context: StageExecutionContext, resolved_payload: Mapping[str, Any]
     ) -> StageOutcome:
-        """ComponentExecutor 协议入口：按 StageSpec 解析并执行。"""
-
-        parameters = dict(stage.parameters)
-        tool_name = _TOOL_BY_ACTION.get(stage.action)
-        if tool_name is None or tool_name == "overall_design_tool":
-            target = {
-                key: parameters[key]
-                for key in (
-                    "altitude_m",
-                    "mach",
-                    "fuel_type",
-                    "target_thrust_n",
-                    "compressor_inlet_actual_mass_flow_kg_s",
-                )
-                if key in parameters
-            }
-            return self.execute_design(
-                target=target,
-                candidate_count=int(parameters.get("candidate_count") or 10),
-                generation_sequence=int(parameters.get("generation_sequence") or 1),
-                request_include_parameters=bool(parameters.get("request_include_parameters")),
-                state=None,
+        if stage.component is not ComponentId.PERFORMANCE:
+            raise ValueError("executor component identity mismatch")
+        if stage.action not in _TOOL_BY_ACTION:
+            return StageOutcome(
+                stage.stage_id,
+                stage.component,
+                stage.action,
+                StageStatus.FAILED,
+                message=f"unsupported performance action: {stage.action}",
             )
-        if tool_name == "overall_visualization_tool":
-            return self.execute_visualization(payload=parameters, state=None)
-        if tool_name == "overall_weak_coupling_tool":
-            return self.execute_weak_coupling(payload=parameters, state=None)
-        return self.execute_pipeline_summary(payload=parameters, state=None)
+        result = self._tools.invoke(
+            "performance", _TOOL_BY_ACTION[stage.action], resolved_payload, scope=context.scope
+        )
+        data = thaw(result.data)
+        if stage.action is Action.DESIGN:
+            sequence, include = _generation(stage, context)
+            data.update(generation_sequence=sequence, request_include_parameters=include)
+            if "seed" in resolved_payload:
+                data["generation_seed"] = resolved_payload["seed"]
+            candidates = data.get("candidates")
+            if isinstance(candidates, list):
+                for item in candidates:
+                    if isinstance(item, dict):
+                        item["active"] = item.get("rank") == 1
+                active = next(
+                    (
+                        item
+                        for item in candidates
+                        if isinstance(item, dict) and item.get("rank") == 1
+                    ),
+                    None,
+                )
+                if active is not None:
+                    data.update(
+                        selected_scheme_index=1,
+                        active_design=thaw(active),
+                        design_params=thaw(active.get("design_params") or {}),
+                        performance=thaw(active.get("performance") or {}),
+                    )
+        return task_result_to_stage_outcome(stage, result, data=data)
 
 
-def _to_outcome(action: Action, result: TaskResult, data: dict[str, Any]) -> StageOutcome:
-    stage_id = {
-        Action.DESIGN: "overall.design",
-        Action.VISUALIZE: "overall.visualization",
-        Action.SIMULATE: "overall.weak_coupling",
-        Action.REPORT: "overall.summary",
-    }.get(action, "overall.design")
-    return StageOutcome(
-        stage_id=stage_id,
-        component=ComponentId.PERFORMANCE,
-        action=action,
-        status=task_status_to_stage_status(result.status),
-        message=result.message,
-        data=data,
-        artifacts=dict(result.artifacts),
-    )
-
-
-__all__ = ["PerformanceStageExecutor"]
+__all__ = ["PerformanceStageExecutor", "PerformanceStageInputResolver"]

@@ -8,6 +8,21 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from typing import Any
+from copy import deepcopy
+from engine_agent.core.provenance import result_provenance
+
+
+def sourced_performance(
+    performance: Mapping[str, Any], result: Mapping[str, Any]
+) -> dict[str, Any]:
+    """来源必须与所选性能来自同一结果，不能借用另一 CFD 阶段的身份。"""
+    if not performance:
+        return {}
+    snapshot = {**deepcopy(dict(performance)), **result_provenance(result)}
+    for field in ("accepted", "demo_performance"):
+        if field in result:
+            snapshot[field] = deepcopy(result[field])
+    return snapshot
 
 
 def display_number(value: Any, *, precision: int = 6) -> str:
@@ -123,6 +138,15 @@ def characteristic_summary_message(component: str, result: Mapping[str, Any]) ->
         f"- 转速：{display_number(result.get('rotation_speed_rpm') or 61000.0)} rpm",
         f"- 有效工况点：{len(points)} 个",
     ]
+    if result.get("source_kind") == "reference_map":
+        reference = result.get("source_reference") or {}
+        lines[0] = f"{name}内置参考特性图整理完成。"
+        lines.insert(
+            1,
+            f"- 来源：{reference.get('name') or '内置参考数据'}；未对当前几何求解，不能作为本次 CFD 验收证据。",
+        )
+    elif not result.get("source_kind"):
+        lines.insert(1, "- 历史数据未记录来源，不能据此确认本次 CFD 验收。")
     if component == "compressor":
         lines.extend(
             [

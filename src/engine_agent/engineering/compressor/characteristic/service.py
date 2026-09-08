@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from engine_agent.core.provenance import SOURCE_FIELDS
+
 import hashlib
 import csv
 import json
@@ -28,7 +30,6 @@ from .contracts import (
     CharacteristicValidationError,
 )
 from .monitoring import CharacteristicMonitorBridge
-
 
 _ORIGINAL_DESIGN_PERFORMANCE = {
     "IsEff2": 0.754687190055847,
@@ -248,8 +249,7 @@ def _published_convergence_history(
             download_url = artifact.get("download_url")
             performance_references[performance_kind] = (
                 str(download_url)
-                if isinstance(download_url, str)
-                and download_url.startswith("/api/artifacts/")
+                if isinstance(download_url, str) and download_url.startswith("/api/artifacts/")
                 else f"/api/artifacts/{artifact_id}"
             )
             if performance_kind == "csv" and callable(verify):
@@ -986,7 +986,7 @@ def characteristic_line_tool(
                 stage="characteristic_progress",
                 event="started",
                 progress=5,
-                message="压气机 100% 转速特性计算已启动",
+                message="压气机 WP100 内置参考特性图整理已启动，未执行当前几何 CFD",
                 scheme_index=scheme_index,
                 speed_fraction=1.0,
                 rpm=61000.0,
@@ -1052,12 +1052,13 @@ def characteristic_line_tool(
                 actual_points=len(rows),
                 point_attempts=len(rows),
                 message=(
-                    f"压气机 100% 转速特性计算完成，共 {len(rows)} 个有效工况点"
+                    f"压气机 WP100 内置参考特性图整理完成，共 {len(rows)} 个工况点；未执行当前几何 CFD，不能用于本次 CFD 验收"
                 ),
             )
             payload.update(
                 {
-                    "source_mode": "characteristic_calculation",
+                    "source_mode": "reference_map",
+                    **{key: outputs.dataset.as_dict()[key] for key in SOURCE_FIELDS},
                     "speed_fraction": outputs.dataset.speed_fraction,
                     "speed_percent": outputs.dataset.speed_fraction * 100.0,
                     "rotation_speed_rpm": outputs.dataset.rotation_speed_rpm,
@@ -1136,13 +1137,13 @@ def characteristic_line_tool(
                 rpm = parameters.design_speed_rpm * frac
                 # 模拟12个工况点（从堵塞到失速）
                 base_flow = (
-                    _ORIGINAL_DESIGN_PERFORMANCE["MassOut"]
-                    * frac
-                    * (1.0 + scheme_offset * 0.01)
+                    _ORIGINAL_DESIGN_PERFORMANCE["MassOut"] * frac * (1.0 + scheme_offset * 0.01)
                 )
-                base_pr = 1.0 + (
-                    _ORIGINAL_DESIGN_PERFORMANCE["PressRatio"] - 1.0
-                ) * frac**2 + scheme_offset * 0.01
+                base_pr = (
+                    1.0
+                    + (_ORIGINAL_DESIGN_PERFORMANCE["PressRatio"] - 1.0) * frac**2
+                    + scheme_offset * 0.01
+                )
                 base_eff = (
                     _ORIGINAL_DESIGN_PERFORMANCE["IsEff2"] * (0.92 + 0.08 * frac)
                     - scheme_offset * 0.01
@@ -1157,18 +1158,14 @@ def characteristic_line_tool(
                 )
                 for i, bp in enumerate(pressures):
                     pressure_offset = (
-                        (bp - parameters.initial_back_pressure)
-                        / parameters.pressure_step
-                        / 6.0
+                        (bp - parameters.initial_back_pressure) / parameters.pressure_step / 6.0
                     )
                     mock_data.append(
                         {
                             "BackPressure": bp,
                             "MassOut": round(base_flow * (1.0 - 0.08 * pressure_offset), 6),
                             "PressRatio": round(
-                                base_pr
-                                + 0.16 * pressure_offset
-                                - 0.09 * pressure_offset**2,
+                                base_pr + 0.16 * pressure_offset - 0.09 * pressure_offset**2,
                                 6,
                             ),
                             "IsEff2": round(base_eff - 0.05 * pressure_offset**2, 6),
@@ -1351,12 +1348,10 @@ def characteristic_line_tool(
                 design_efficiency = _ORIGINAL_DESIGN_PERFORMANCE["IsEff2"] * (
                     0.92 + 0.08 * speed_fraction
                 )
-                design_mass_out = (
-                    _ORIGINAL_DESIGN_PERFORMANCE["MassOut"] * speed_fraction
+                design_mass_out = _ORIGINAL_DESIGN_PERFORMANCE["MassOut"] * speed_fraction
+                design_pressure_ratio = (
+                    1.0 + (_ORIGINAL_DESIGN_PERFORMANCE["PressRatio"] - 1.0) * speed_fraction**2
                 )
-                design_pressure_ratio = 1.0 + (
-                    _ORIGINAL_DESIGN_PERFORMANCE["PressRatio"] - 1.0
-                ) * speed_fraction**2
                 point_rows: list[dict[str, float]] = []
                 for point_index, pressure_pa in enumerate(
                     (
@@ -1376,9 +1371,7 @@ def characteristic_line_tool(
                     }
                     point_rows.append(row)
                     rows.append(row)
-                    ccl_path = cases_dir / (
-                        f"speed_{speed_fraction:g}_pressure_{pressure_pa}.ccl"
-                    )
+                    ccl_path = cases_dir / (f"speed_{speed_fraction:g}_pressure_{pressure_pa}.ccl")
                     ccl_path.write_text(
                         render_centrifugal_ccl(
                             ccl_template,
@@ -1500,11 +1493,9 @@ def characteristic_line_tool(
                             historical_artifacts,
                             historical_performance_csv,
                             historical_performance_artifacts,
-                        ) = (
-                            _published_convergence_history(
-                                context=context,
-                                source_selection=published_source,
-                            )
+                        ) = _published_convergence_history(
+                            context=context,
+                            source_selection=published_source,
                         )
                         pipeline_monitor.register_history(
                             stage="cfd",
@@ -1514,9 +1505,7 @@ def characteristic_line_tool(
                             assessment=historical_assessment,
                             artifact_references=historical_artifacts,
                             performance_csv=historical_performance_csv,
-                            performance_artifact_references=(
-                                historical_performance_artifacts
-                            ),
+                            performance_artifact_references=(historical_performance_artifacts),
                         )
                 convergence_root = context.metadata.get("run_logs_root")
                 if convergence_root is None:
@@ -1530,9 +1519,7 @@ def characteristic_line_tool(
                         Path(convergence_root) / pipeline_monitor.monitor_id / "characteristic"
                     ),
                     convergence_gate=runtime_settings.cfx_convergence_gate,
-                    performance_enabled=not bool(
-                        getattr(runtime.command_runner, "dry_run", False)
-                    ),
+                    performance_enabled=not bool(getattr(runtime.command_runner, "dry_run", False)),
                 )
                 monitor_id = pipeline_monitor.monitor_id
             except Exception as exc:
@@ -1710,8 +1697,7 @@ def characteristic_line_tool(
                     )
                 elif scoped_status == "partial" and result.get("success"):
                     partial_message = (
-                        "特性计算超过安全停止窗口后已自动强制终止，"
-                        "已保留完成的可用工况"
+                        "特性计算超过安全停止窗口后已自动强制终止，" "已保留完成的可用工况"
                         if scoped_stop_mode == "forced"
                         else "特性计算已安全停止，已保留完成的可用工况"
                     )

@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from engine_agent.agents.state import MultiAgentState
-from engine_agent.agents.workflow import create_multi_agent_app
+from engine_agent.orchestration.adapters.langgraph.state import MultiAgentState
+from engine_agent.orchestration.adapters.langgraph.graph import create_multi_agent_app
 from engine_agent.platform.settings import Settings, load_settings
 
 from .state import SessionStateService

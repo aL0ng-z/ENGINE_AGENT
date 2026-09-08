@@ -50,131 +50,19 @@ class _Memory:
 
 @pytest.fixture
 def sweep_module(monkeypatch):
-    """Load the design expert with its declared LangChain dependencies."""
-
-    config_module = types.ModuleType("engine_agent.agents.state")
-    config_module.MultiAgentState = dict
-    config_module.AgentNames = type(
-        "AgentNames",
-        (),
-        {
-            "COORDINATOR": "coordinator",
-            "DESIGN_EXPERT": "design_expert",
-            "EVALUATION_EXPERT": "evaluation_expert",
-            "VISUALIZATION_EXPERT": "visualization_expert",
-            "OPTIMIZATION_EXPERT": "optimization_expert",
-            "SIMULATION_EXPERT": "simulation_expert",
-            "CHAT_EXPERT": "chat_expert",
-            "USER_INTERFACE": "user_interface",
-        },
-    )
-    config_module.MessageType = type("MessageType", (), {})
-    config_module.EdgeConditions = type("EdgeConditions", (), {"TO_END": "to_end"})
-    config_module.create_agent_message = lambda *args, **kwargs: {}
-    config_module.AGENT_CONFIGS = {}
-    config_module.DEFAULT_PERFORMANCE_TARGETS = {}
-    config_module.CHARACTERISTIC_CONFIG_DEFAULTS = {
-        "mode": "line",
-        "speed_fractions": [1.0],
-        "design_speed_rpm": 22080.0,
-        "initial_back_pressure": 6000,
-        "pressure_step": 1000,
-        "min_choke_pressure": -10000,
-        "max_stall_pressure": 20000,
-        "max_iterations": 50,
-        "binary_search_tolerance": 100,
-        "generate_plots": True,
-    }
-    config_module.BLADE_22D_PARAMETER_SPECS = BLADE_22D_PARAMETER_SPECS
-
-    def log_collaboration(state, from_agent, to_agent, action, details=None):
-        state.setdefault("collaboration_log", []).append(
-            {
-                "from": from_agent,
-                "to": to_agent,
-                "action": action,
-                "details": details,
-            }
-        )
-
-    config_module.log_collaboration = log_collaboration
-    monkeypatch.setitem(sys.modules, "engine_agent.agents.state", config_module)
-
-    evaluation_tool = _Tool()
-    tools_module = types.SimpleNamespace()
-    for name in (
-        "blade_design_tool",
-        "blade_visualization_tool",
-        "blade_optimization_tool",
-        "cfd_simulation_tool",
-        "cfd_solve_stop_tool",
-        "cfd_status_check_tool",
-    ):
-        setattr(tools_module, name, _Tool())
-    tools_module.blade_performance_evaluation_tool = evaluation_tool
-    tools_module.set_cfd_progress_callback = lambda callback: None
-    tools_module.set_optimization_token_usage_callback = lambda callback: None
-
+    from engine_agent.orchestration.adapters.langgraph.compressor import design, planning
+    from engine_agent.orchestration.adapters.langgraph.shared import callbacks
     memory = _Memory()
-    memory_module = types.ModuleType("engine_agent.agents.session")
-    agents_root = Path(__file__).resolve().parents[1] / "src" / "engine_agent" / "agents"
-    memory_module.__path__ = [str(agents_root / "session")]
-    memory_module.get_memory = lambda: memory
-    memory_module.reset_memory = lambda: None
-    memory_module.validate_session_id = lambda value: value
-    monkeypatch.setitem(sys.modules, "engine_agent.agents.session", memory_module)
-
-    i18n_module = types.ModuleType("engine_agent.agents.compressor.prompts")
-    i18n_module.get_msg = lambda key, lang="zh", **kwargs: key.format(**kwargs)
-    i18n_module.get_lang_from_state = lambda state: state.get("language", "zh")
-    i18n_module.get_metric_name = lambda metric, lang="zh": metric
-    i18n_module.get_llm_language_instruction = lambda lang="zh": ""
-    i18n_module.get_chat_system_prompt = lambda lang="zh": ""
-    monkeypatch.setitem(
-        sys.modules,
-        "engine_agent.agents.compressor.prompts",
-        i18n_module,
-    )
-
-    module_names = (
-        "engine_agent.agents.shared.callbacks",
-        "engine_agent.agents.tool_execution",
-        "engine_agent.agents.compressor.planning",
-        "engine_agent.agents.compressor",
-        "engine_agent.agents.compressor.design",
-        "engine_agent.tooling.langchain",
-    )
-    for module_name in module_names:
-        sys.modules.pop(module_name, None)
-    compressor_package = types.ModuleType("engine_agent.agents.compressor")
-    compressor_package.__path__ = [str(agents_root / "compressor")]
-    monkeypatch.setitem(
-        sys.modules,
-        "engine_agent.agents.compressor",
-        compressor_package,
-    )
-    module = importlib.import_module("engine_agent.agents.compressor.design")
-    callbacks = importlib.import_module("engine_agent.agents.shared.callbacks")
-    monkeypatch.setattr(
-        module,
-        "invoke_registered_tool",
-        lambda component_id, tool_name, payload, **_kwargs: getattr(tools_module, tool_name).invoke(
-            payload
-        ),
-    )
-    yield module, callbacks, memory, evaluation_tool
+    evaluation_tool = _Tool()
+    monkeypatch.setattr(design, "get_memory", lambda: memory)
+    monkeypatch.setattr(planning, "get_memory", lambda: memory)
+    def invoke(component_id, tool_name, payload, **kwargs):
+        assert component_id == "compressor"
+        assert tool_name == "blade_performance_evaluation_tool"
+        return evaluation_tool.invoke(payload)
+    monkeypatch.setattr(design, "invoke_registered_tool", invoke)
+    yield design, callbacks, memory, evaluation_tool
     callbacks.set_task_result_callback(None)
-    for module_name in module_names:
-        sys.modules.pop(module_name, None)
-    parent_modules = (
-        ("engine_agent.agents.shared", "callbacks", callbacks),
-        ("engine_agent.agents", "session", memory_module),
-        ("engine_agent.agents", "compressor", compressor_package),
-    )
-    for parent_name, attribute, injected_module in parent_modules:
-        parent = sys.modules.get(parent_name)
-        if parent is not None and getattr(parent, attribute, None) is injected_module:
-            delattr(parent, attribute)
 
 
 def _base_state(language, user_input, task_queue):
@@ -281,13 +169,18 @@ def test_direct_sweep_preserves_english_table_callbacks_and_contiguous_skip(swee
     assert result["messages"][-1].content == response
 
     assert [event["stage"] for event in callbacks] == ["thinking", "task_result"]
-    assert callbacks[-1] == {
+    event = dict(callbacks[-1])
+    workspace = event.pop("workspace_update")
+    assert workspace["component_id"] == "compressor"
+    assert workspace["design_params"]["sweep_values"] == result["design_params"]["sweep_values"]
+    assert event == {
         "stage": "task_result",
         "phase": "completed",
         "task": "design",
         "result": response,
         "task_index": 1,
         "total_tasks": 5,
+        "component_id": "compressor",
     }
     assert result["current_task_index"] == 3
     assert result["next_action"] == "to_coordinator"

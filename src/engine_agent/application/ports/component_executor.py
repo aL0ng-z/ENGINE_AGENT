@@ -64,6 +64,7 @@ class ComponentExecutor(Protocol):
         self,
         stage: StageSpec,
         context: StageExecutionContext,
+        resolved_payload: Mapping[str, Any],
     ) -> StageOutcome: ...
 
 

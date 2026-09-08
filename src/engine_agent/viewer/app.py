@@ -919,7 +919,17 @@ def create_app(
 
 
 # Import compatibility for callers that historically imported ``viewer.app.app``.
-app = create_app()
+from functools import lru_cache
+from werkzeug.local import LocalProxy
+
+
+@lru_cache(maxsize=1)
+def _legacy_application():
+    """保留 WSGI 对象，导入时不创建 Viewer 运行目录。"""
+    return create_app()
+
+
+app = LocalProxy(_legacy_application)
 
 
 def run_cfd_web_viewer(

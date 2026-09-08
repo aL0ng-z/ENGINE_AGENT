@@ -425,6 +425,9 @@ def _prepare_case(case, tmp_path, monkeypatch):
                 "version": 3,
             }
         }
+    elif scenario == "progress_snapshot":
+        registry.save("golden-progress")
+        container.session_repository.begin_turn("golden-progress", "golden-turn", status="running")
     elif scenario == "progress_terminal":
         services.progress.publish(
             "golden-progress",
@@ -495,7 +498,9 @@ def test_public_web_route_scenario_golden(case, tmp_path, monkeypatch):
             assert {field: _json_type(payload[field]) for field in case["fields"]} == case["fields"]
             _assert_nested_schemas(payload, case.get("nested_schemas", []))
         elif case["mimetype"] == "text/event-stream":
-            assert response.get_data(as_text=True).startswith("data: ")
+            assert any(
+                line.startswith("data: ") for line in response.get_data(as_text=True).splitlines()
+            )
     finally:
         response.close()
 

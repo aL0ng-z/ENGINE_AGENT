@@ -2,30 +2,41 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any, Mapping
+
+
+class ChatTurnKind(StrEnum):
+    COMPLETED = "completed"
+    WAITING_FOR_USER = "waiting_for_user"
+    INVALID_REQUEST = "invalid_request"
+    TOO_LARGE = "too_large"
+    CONFLICT = "conflict"
+    BUSY = "busy"
+    UNCONFIGURED = "unconfigured"
+    WORKFLOW_FAILED = "workflow_failed"
+    INTERNAL_FAILURE = "internal_failure"
 
 
 @dataclass(frozen=True, slots=True)
 class ChatTurnResponse:
-    """Status code, JSON payload, and extra headers for one turn.
+    """框架无关的结果分类与数据；HTTP 状态及 header 仅由 presenter 决定。"""
 
-    The Web presenter maps this to a Flask response; the application use case
-    never imports Flask.
-    """
-
-    status_code: int
+    kind: ChatTurnKind
     payload: Mapping[str, Any]
-    headers: Mapping[str, str] = field(default_factory=dict)
+    retry_after_seconds: int | None = None
 
 
-def invalid_request(message: str, *, status_code: int = 400) -> ChatTurnResponse:
-    return ChatTurnResponse(status_code, {"error": message})
+def invalid_request(
+    message: str, *, kind: ChatTurnKind = ChatTurnKind.INVALID_REQUEST
+) -> ChatTurnResponse:
+    return ChatTurnResponse(kind, {"error": message})
 
 
 def conflict(turn_id: str) -> ChatTurnResponse:
     return ChatTurnResponse(
-        409,
+        ChatTurnKind.CONFLICT,
         {
             "error": "turn_id 已存在，请为新请求使用新的 turn_id",
             "type": "conflict",
@@ -35,15 +46,15 @@ def conflict(turn_id: str) -> ChatTurnResponse:
 
 
 def unconfigured() -> ChatTurnResponse:
-    return ChatTurnResponse(503, {"error": "请先配置API设置"})
+    return ChatTurnResponse(ChatTurnKind.UNCONFIGURED, {"error": "请先配置API设置"})
 
 
 def busy() -> ChatTurnResponse:
     return ChatTurnResponse(
-        409,
+        ChatTurnKind.BUSY,
         {
             "error": "系统正在执行另一个工程任务，请稍后重试",
             "type": "busy",
         },
-        {"Retry-After": "5"},
+        5,
     )

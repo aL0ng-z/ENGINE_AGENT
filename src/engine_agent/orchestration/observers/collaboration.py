@@ -24,7 +24,7 @@ class CollaborationRecorder:
     def entries(self) -> list[dict[str, Any]]:
         return self._entries
 
-    def _append(self, from_agent: str, to_agent: str, action: str, details: Any) -> None:
+    def record(self, from_agent: str, to_agent: str, action: str, details: Any) -> None:
         self._entries.append(
             {
                 "from": from_agent,
@@ -37,7 +37,7 @@ class CollaborationRecorder:
 
     def stage_started(self, stage: StageSpec, context: Any) -> None:
         del context
-        self._append(
+        self.record(
             "coordinator",
             f"{stage.component.value}_expert",
             f"dispatch:{stage.stage_id}",
@@ -51,7 +51,7 @@ class CollaborationRecorder:
         context: Any,
     ) -> None:
         del context
-        self._append(
+        self.record(
             f"{stage.component.value}_expert",
             "coordinator",
             f"return:{stage.stage_id}",

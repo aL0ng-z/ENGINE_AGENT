@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import subprocess
-from threading import RLock
+from threading import RLock, Event
 from typing import Any, Callable, Mapping
 
 from engine_agent.engineering.combustion.common import ProjectPaths
@@ -22,6 +22,7 @@ class CombustionRuntime:
     fluent_executable: Path
     _lock: RLock = field(default_factory=RLock, repr=False)
     _processes: dict[str, subprocess.Popen[bytes]] = field(default_factory=dict, repr=False)
+    _stop_events: dict[str, Event] = field(default_factory=dict, repr=False)
 
     def register_process(self, run_id: str, process: subprocess.Popen[bytes]) -> None:
         with self._lock:

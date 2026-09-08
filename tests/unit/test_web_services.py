@@ -51,12 +51,9 @@ def test_compressor_solution_index_recovers_optimized_versions_from_artifacts() 
 
     assert rebuilt["design_tasks"][task_id]["scheme_count"] == 2
     assert [
-        item["version"]
-        for item in rebuilt["scheme_versions"][f"{task_id}::1"]["versions"]
+        item["version"] for item in rebuilt["scheme_versions"][f"{task_id}::1"]["versions"]
     ] == [1, 2]
-    assert rebuilt["scheme_versions"][f"{task_id}::1"]["versions"][1][
-        "selected"
-    ] is True
+    assert rebuilt["scheme_versions"][f"{task_id}::1"]["versions"][1]["selected"] is True
 
 
 def test_current_solutions_reads_compressor_workspace_from_live_session_state(
@@ -97,13 +94,9 @@ def test_current_solutions_reads_compressor_workspace_from_live_session_state(
         "_read_design_version_params",
         lambda *_args, **_kwargs: [float(index) for index in range(22)],
     )
-    client = create_app(
-        {"TESTING": True}, services=services, initialize=False
-    ).test_client()
+    client = create_app({"TESTING": True}, services=services, initialize=False).test_client()
 
-    payload = client.get(
-        f"/api/solutions/current_session?session_id={session_id}"
-    ).get_json()
+    payload = client.get(f"/api/solutions/current_session?session_id={session_id}").get_json()
 
     assert payload["status"] == "success"
     assert payload["total_tasks"] == 1
@@ -337,7 +330,10 @@ def test_factory_registers_six_real_blueprints_and_injected_extensions(tmp_path)
         "engine_agent_sessions",
         "engine_agent_simulation",
     }
-    assert len(list(application.url_map.iter_rules())) == 24
+    assert len(list(application.url_map.iter_rules())) == 25
+    assert "/api/progress/<session_id>/snapshot" in {
+        rule.rule for rule in application.url_map.iter_rules()
+    }
 
 
 def test_monitor_activation_replays_verified_artifacts_and_projection_uses_live_hub(
@@ -440,9 +436,7 @@ def test_turbine_simulation_run_exposes_recoverable_convergence_monitor(tmp_path
         .get_json()
     )
 
-    projected = next(
-        item for item in payload["simulation_runs"] if item["run_id"] == run.run_id
-    )
+    projected = next(item for item in payload["simulation_runs"] if item["run_id"] == run.run_id)
     assert projected["component_id"] == "turbine"
     assert projected["target_task"] == "turbine_cfd"
     assert projected["monitor"]["status"] == "replay_available"

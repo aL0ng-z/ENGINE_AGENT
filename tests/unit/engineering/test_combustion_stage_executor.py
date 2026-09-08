@@ -17,6 +17,29 @@ from engine_agent.tooling.contracts import ExecutionContext, ToolSpec
 from engine_agent.tooling.registry import ToolRegistry
 
 
+from engine_agent.application.workflows.context import ExecutionScopeSnapshot, StageContextSnapshot
+from engine_agent.engineering.combustion.application.stage_executor import (
+    CombustionStageInputResolver,
+)
+
+
+def _execute(request, *, stage=None, action=None, parameters=None, state=None):
+    stage = stage or StageSpec(
+        f"combustion.{action.value}",
+        ComponentId.COMBUSTION,
+        action,
+        "test",
+        parameters=parameters or {},
+    )
+    identity = request.context
+    context = StageContextSnapshot(
+        ExecutionScopeSnapshot(identity.session_id, identity.turn_id, identity.execution_id)
+    )
+    executor = CombustionStageExecutor(request.bind({} if state is None else state))
+    payload = CombustionStageInputResolver().resolve(stage, context)
+    return executor.execute(stage, context, payload)
+
+
 class _DesignInput(BaseModel):
     efficiency_target: float = 0.98
     pressure_loss_target_pct: float = 5.0
@@ -109,8 +132,7 @@ def test_each_action_routes_to_its_registered_tool(action, tool):
         )
     )
     request = RequestToolExecution(registry, _context())
-    executor = CombustionStageExecutor(request)
-    outcome = executor.execute(_stage(action), None)
+    outcome = _execute(request, stage=_stage(action))
     assert outcome.action is action
     assert outcome.component is ComponentId.COMBUSTION
 
@@ -129,8 +151,9 @@ def test_each_action_routes_to_its_registered_tool(action, tool):
 )
 def test_real_tool_statuses_are_preserved_not_flattened(status):
     request = RequestToolExecution(_registry(status), _context())
-    executor = CombustionStageExecutor(request)
-    outcome = executor.execute_status(run_id="r_9999999999999999", state=None)
+    outcome = _execute(
+        request, action=Action.STATUS, parameters={"run_id": "r_9999999999999999"}, state=None
+    )
     from engine_agent.core.workflow.status_policy import task_status_to_stage_status
 
     assert outcome.status is task_status_to_stage_status(status)
@@ -154,15 +177,20 @@ def test_design_payload_matches_legacy_shape():
         )
     )
     request = RequestToolExecution(registry, _context())
-    executor = CombustionStageExecutor(request)
-    executor.execute_design(
-        target={
-            "efficiency_target": 0.99,
-            "pressure_loss_target_pct": 4.0,
-            "temperature_rise_target_k": 950.0,
-            "air_mass_flow_kg_s": 0.2,
+    _execute(
+        request,
+        action=Action.DESIGN,
+        parameters={
+            **(
+                {
+                    "efficiency_target": 0.99,
+                    "pressure_loss_target_pct": 4.0,
+                    "temperature_rise_target_k": 950.0,
+                    "air_mass_flow_kg_s": 0.2,
+                }
+            ),
+            "candidate_count": 2,
         },
-        candidate_count=2,
         state=None,
     )
     assert captured == {
@@ -176,8 +204,7 @@ def test_design_payload_matches_legacy_shape():
 
 def test_unsupported_action_fails_without_tool_invocation():
     request = RequestToolExecution(_registry(TaskStatus.SUCCESS), _context())
-    executor = CombustionStageExecutor(request)
-    outcome = executor.execute(_stage(Action.CHAT), None)
+    outcome = _execute(request, stage=_stage(Action.CHAT))
     assert outcome.status.value == "failed"
     assert "unsupported combustion action" in outcome.message
 
@@ -201,9 +228,10 @@ def test_status_query_lifecycle_runs_planned_before_after():
             )
         ),
     )
-    executor = CombustionStageExecutor(request)
     state: dict[str, Any] = {"session_id": "session-comb"}
-    outcome = executor.execute_status(run_id="r_9999999999999999", state=state)
+    outcome = _execute(
+        request, action=Action.STATUS, parameters={"run_id": "r_9999999999999999"}, state=state
+    )
     assert [stage for stage in events] == ["planned", "before_tool", "after_tool"]
     # 状态查询返回 RUNNING，不等于被查询的求解任务已结束：
     assert outcome.status.value == "running"

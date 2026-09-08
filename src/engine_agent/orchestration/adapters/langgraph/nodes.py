@@ -13,6 +13,29 @@
 """
 
 from __future__ import annotations
+from engine_agent.orchestration.adapters.langgraph.linear_execution import run_stage_sequence
+from engine_agent.core.workflow.model import (
+    StageSpec,
+    StageOutcome,
+    StageStatus,
+    ComponentId,
+    Action,
+)
+
+from engine_agent.orchestration.presentation.plan_messages import (
+    _turbine_boundary_confirmation_message,
+    _combustion_boundary_confirmation_message,
+    _component_workflow_completion_message,
+    _component_collaboration_action,
+)
+from engine_agent.orchestration.planning.component_requests import (
+    _component_plan_needs_deep_reasoning,
+    _updated_target,
+    _detect_action,
+    _is_affirmative_confirmation,
+    _is_negative_confirmation,
+    _unified_chat_report_action,
+)
 
 import re
 from collections.abc import Callable, Mapping
@@ -21,17 +44,16 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 
-from engine_agent.agents.compressor.planning import (
+from engine_agent.orchestration.adapters.langgraph.compressor.planning import (
     create_llm,
     extract_json_from_text,
     parse_task_sequence,
     task_base_type,
     track_llm_call,
 )
-from engine_agent.agents.pending_actions import classify_pending_reply
-from engine_agent.agents.shared.callbacks import _send_task_result, get_task_result_callback
-from engine_agent.agents.tool_execution import invoke_component_operation
-from engine_agent.engineering.combustion.common import COMBUSTION_SECTOR_COUNT
+from engine_agent.orchestration.parsing.pending import classify_pending_reply
+from engine_agent.orchestration.observers.channel import get_task_result_callback
+from engine_agent.core.component_contracts import COMBUSTION_SECTOR_COUNT
 from engine_agent.orchestration.parsing.b2b import is_b2b_postprocess_request
 from engine_agent.orchestration.adapters.langgraph.execution import (
     combustion_field_image_request as _combustion_field_image_request,
@@ -104,6 +126,7 @@ from engine_agent.orchestration.presentation.common import (
 )
 from engine_agent.orchestration.presentation.overall_summary import (
     component_state_simulation_requirements,
+    component_requirement_content,
     simulation_requirement_lines,
 )
 from engine_agent.orchestration.presentation.pipeline_projection import (
@@ -120,9 +143,11 @@ from engine_agent.orchestration.presentation.whole_engine_results import (
 )
 from engine_agent.orchestration.presentation.workspace_projection import (
     component_action_label,
-    component_stage_workspace_update,
     project_performance_by_scheme,
     propagate_overall_requirements,
+)
+from engine_agent.orchestration.adapters.langgraph.workspace_state import (
+    component_stage_workspace_update,
 )
 from engine_agent.tooling.contracts import ExecutionCancelled
 
@@ -373,22 +398,6 @@ def _deep_component_task_plan(
     return actions or fallback_plan
 
 
-def _component_plan_needs_deep_reasoning(text: str, fallback_plan: list[str]) -> bool:
-    """Use the LLM only when deterministic component intent remains ambiguous."""
-
-    if fallback_plan == ["chat"]:
-        return True
-    return bool(
-        re.search(
-            r"如果|若(?:是|果)?|视.{0,8}(?:结果|情况)|根据.{0,16}(?:结果|性能).{0,16}"
-            r"(?:决定|再|是否)|满足.{0,16}(?:才|则)|"
-            r"\bif\b|depending on|only if|provided that",
-            text,
-            re.IGNORECASE,
-        )
-    )
-
-
 def _cross_component_stage_plan(text: str) -> list[dict[str, str]]:
     """Build an ordered chief-designer plan for explicitly named components."""
 
@@ -427,191 +436,6 @@ def _overall_plan_message(
         cross_component_plan=_cross_component_stage_plan,
         language=language,
     )
-
-
-def _turbine_boundary_confirmation_message(
-    target: Mapping[str, Any],
-    boundaries: Mapping[str, Any],
-    component_state: Mapping[str, Any],
-    task_plan: list[str],
-    controls: Mapping[str, Any] | None = None,
-) -> str:
-    scheme = int(component_state.get("selected_scheme_index") or 1)
-    optimization = "是" if "optimize" in task_plan else "否"
-    cores = int((controls or {}).get("cores") or 40)
-    return (
-        "⚠️ **涡轮设计点仿真边界条件确认**\n\n"
-        f"当前方案：方案{scheme}\n\n"
-        "设计目标（用于方案生成与性能校核）：\n"
-        f"- 流量：{float(target['mass_flow_kg_s']):.6g} kg/s\n"
-        f"- 总压膨胀比：{float(target['expansion_ratio']):.6g}\n"
-        f"- 等熵效率：{float(target['isentropic_efficiency']) * 100:.4f}%\n\n"
-        "CFX设计点求解边界：\n"
-        f"- 入口总温：{float(boundaries['inlet_total_temperature_k']):.6f} K\n"
-        f"- 入口总压：{float(boundaries['inlet_total_pressure_pa']):.6f} Pa\n"
-        f"- 出口平均静压：{float(boundaries['outlet_static_pressure_pa']):.6f} Pa\n"
-        f"- 转速：{float(boundaries['rotation_speed_rpm']):.6f} rpm\n"
-        f"- 求解配置：{cores}核\n"
-        f"- 本次是否先优化：{optimization}\n"
-        "- 特性线：不执行\n\n"
-        "请回复“确认”开始；如需修改，请按 K、Pa、rpm 给出，例如："
-        "“入口总温改为1130 K，出口静压改为73500 Pa”。回复“取消”则不启动仿真。"
-    )
-
-
-def _combustion_boundary_confirmation_message(
-    target: Mapping[str, Any],
-    conditions: Mapping[str, Any],
-    component_state: Mapping[str, Any],
-) -> str:
-    scheme = int(component_state.get("selected_scheme_index") or 1)
-    return (
-        "⚠️ **燃烧室固定设计点仿真边界条件确认**\n\n"
-        f"当前方案：方案{scheme}\n\n"
-        "设计目标（用于方案生成与结果校核）：\n"
-        f"- 燃烧效率：{float(target['efficiency_target']) * 100:.4f}%\n"
-        f"- 总压损失目标：{float(target['pressure_loss_target_pct']):.6g}%\n"
-        f"- 温升目标：{float(target['temperature_rise_target_k']):.6g} K\n"
-        f"- 全环空气流量目标：{float(target['air_mass_flow_kg_s']):.6g} kg/s\n\n"
-        "Fluent 固定设计点求解边界：\n"
-        f"- 1/5 扇区空气质量流量：{float(conditions['air_mass_flow_kg_s']):.6g} kg/s\n"
-        f"- 1/5 扇区燃料质量流量：{float(conditions['fuel_mass_flow_kg_s']):.6g} kg/s\n"
-        f"- 折算全环空气质量流量：{float(conditions['air_mass_flow_kg_s']) * COMBUSTION_SECTOR_COUNT:.6g} kg/s\n"
-        f"- 折算全环燃料质量流量：{float(conditions['fuel_mass_flow_kg_s']) * COMBUSTION_SECTOR_COUNT:.6g} kg/s\n"
-        f"- 操作压力：{float(conditions['operating_pressure_pa']):.6f} Pa\n"
-        f"- 燃料入口温度：{float(conditions['fuel_temperature_k']):.6f} K\n"
-        f"- 空气入口温度：{float(conditions['air_temperature_k']):.6f} K\n"
-        f"- 燃料低热值：{float(conditions['fuel_lower_heating_value_j_kg']):.6g} J/kg\n"
-        f"- 求解配置：{int(conditions['cores'])}核\n"
-        "- 边界来源：总体全环空气流量按 5 个相同扇区分配后送入 Fluent；燃料低热值继承当前总体方案。\n\n"
-        "请回复“确认”开始；回复“取消”则不启动 Fluent。"
-    )
-
-
-def _is_affirmative_confirmation(text: str) -> bool:
-    return classify_pending_reply(text) == "confirm" or text.strip().casefold() in {
-        "确定",
-        "正确",
-        "y",
-    }
-
-
-def _is_negative_confirmation(text: str) -> bool:
-    return classify_pending_reply(text) == "reject" or text.strip().casefold() in {
-        "不正确",
-        "不对",
-        "n",
-    }
-
-
-def _updated_target(
-    component: str,
-    text: str,
-    previous: Mapping[str, Any],
-) -> dict[str, Any]:
-    target = dict(previous.get("target") or {})
-    if component == "performance":
-        if "fuel_type" not in target and is_rp3_lhv(target.get("fuel_lower_heating_value_kj_kg")):
-            target["fuel_type"] = "RP3"
-        target = recover_overall_target_from_candidates(previous, target)
-        overall_action = detect_overall_action(text, previous)
-        fields = overall_target_updates(text) if overall_action in {"design", "integrated"} else {}
-        if not fields and overall_action in {"design", "integrated"}:
-            fields = implicit_overall_target_update(text, previous)
-        defaults = _OVERALL_DEFAULT_TARGET
-    elif component == "turbine":
-        fields = {
-            "mass_flow_kg_s": extract_number(text, ("质量流量", "流量", "mass flow", "massflow")),
-            "expansion_ratio": extract_number(
-                text, ("总压膨胀比", "膨胀比", "压比", "expansion ratio")
-            ),
-            "isentropic_efficiency": percent_fraction(
-                extract_number(text, ("等熵效率", "效率", "efficiency"))
-            ),
-        }
-        defaults = {
-            "mass_flow_kg_s": 0.8628,
-            "expansion_ratio": 2.073,
-            "isentropic_efficiency": 0.8743,
-        }
-    else:
-        fields = {
-            "efficiency_target": percent_fraction(
-                extract_number(text, ("燃烧效率", "效率", "efficiency"))
-            ),
-            "pressure_loss_target_pct": extract_number(
-                text, ("总压损失", "压力损失", "压损", "pressure loss")
-            ),
-            "temperature_rise_target_k": extract_number(text, ("温升", "temperature rise")),
-            "air_mass_flow_kg_s": extract_number(
-                text, ("空气质量流量", "空气流量", "air mass flow")
-            ),
-        }
-        defaults = {
-            "efficiency_target": 0.98,
-            "pressure_loss_target_pct": 5.0,
-            "temperature_rise_target_k": 900.0,
-            "air_mass_flow_kg_s": 0.17,
-        }
-    for key, default in defaults.items():
-        value = fields.get(key)
-        target[key] = value if value is not None else target.get(key, default)
-    if component == "performance":
-        target = {key: target[key] for key in defaults}
-    return target
-
-
-def _detect_action(
-    component: str,
-    text: str,
-    component_state: Mapping[str, Any] | None = None,
-) -> str:
-    if component == "performance":
-        return detect_overall_action(text, component_state)
-    if component == "combustion":
-        return combustion_task_plan(
-            text, component_state, combustion_field_image_request=_combustion_field_image_request
-        )[0]
-    normalized = text.casefold()
-    if component == "turbine" and is_b2b_postprocess_request(text):
-        return "postprocess"
-    if re.search(r"停止|终止|取消|\bstop\b|\bcancel\b", normalized):
-        return "stop"
-    if re.search(r"状态|进度|怎么样了|\bstatus\b|\bprogress\b", normalized):
-        return "status"
-    if (
-        component == "turbine"
-        and re.search(r"结构|强度|应力|structural|stress", normalized)
-        and not negates(
-            normalized,
-            r"结构(?:分析)?|强度(?:分析)?|应力(?:分析)?|structural|stress",
-        )
-    ):
-        return "structural"
-    if (
-        component == "turbine"
-        and re.search(r"特性线|特性图|characteristic|map", normalized)
-        and not negates(normalized, r"特性线|特性图|characteristic|map")
-    ):
-        return "characteristic"
-    if re.search(r"全流程|仿真|模拟|求解|cfd|fluent|numeca|cfx", normalized) and not negates(
-        normalized, r"全流程|仿真|模拟|求解|cfd|fluent|numeca|cfx"
-    ):
-        return "simulate"
-    if re.search(r"优化|optimization|optimize", normalized) and not negates(
-        normalized, r"优化|optimization|optimize"
-    ):
-        return "optimize"
-    if re.search(
-        r"几何|可视化|预览|三维|3d|visual|" r"展示.{0,6}(?:几何|三维|模型|图片|叶片|叶型|结构)",
-        normalized,
-    ):
-        return "visualize"
-    if re.search(r"评估|预测性能|性能预测|evaluate|predict", normalized):
-        return "evaluate"
-    if re.search(r"设计|生成|方案|目标|design|generate", normalized):
-        return "design"
-    return "chat"
 
 
 def _announce_component_plan(
@@ -831,89 +655,9 @@ def component_requirement_node(
 
     component = str(state.get("component_id") or "compressor")
     component_state = deepcopy(state.get("component_state") or {})
-    target = component_state.get("overall_design_requirements")
-    target = target if isinstance(target, Mapping) else component_state.get("target")
-    target = target if isinstance(target, Mapping) else {}
-    boundary, controls, boundary_source = component_state_simulation_requirements(
-        component,
-        component_state,
-    )
-    source = component_state.get("overall_requirement_source")
-    source = source if isinstance(source, Mapping) else {}
     language = "en" if state.get("language") == "en" else "zh"
-    display_name = {
-        "compressor": ("压气机", "Compressor"),
-        "turbine": ("涡轮", "Turbine"),
-        "combustion": ("燃烧室", "Combustor"),
-    }.get(component, (component, component))
-    name = display_name[1] if language == "en" else display_name[0]
-    target_definitions = {
-        "compressor": (
-            ("MassOut", "流量", "mass flow", "kg/s", False),
-            ("PressRatio", "总压比", "total pressure ratio", "", False),
-            ("IsEff2", "等熵效率", "isentropic efficiency", "", True),
-        ),
-        "turbine": (
-            ("mass_flow_kg_s", "流量", "mass flow", "kg/s", False),
-            ("expansion_ratio", "总压膨胀比", "expansion ratio", "", False),
-            ("isentropic_efficiency", "等熵效率", "isentropic efficiency", "", True),
-        ),
-        "combustion": (
-            ("efficiency_target", "燃烧效率", "combustion efficiency", "", True),
-            ("pressure_loss_target_pct", "总压损失目标", "pressure-loss target", "%", False),
-            ("temperature_rise_target_k", "温升目标", "temperature-rise target", "K", False),
-            ("air_mass_flow_kg_s", "全环空气流量", "full-annulus air mass flow", "kg/s", False),
-        ),
-    }.get(component, ())
-    lines = [
-        (
-            f"{name} requirements inherited from the current overall scheme (read-only; no redesign):"
-            if language == "en"
-            else f"{name}从当前总体方案继承的设计需求如下（只读查询，未重新设计）："
-        )
-    ]
-    for key, zh_label, en_label, unit, percent in target_definitions:
-        if target.get(key) is None:
-            continue
-        value = (
-            display_percent_fraction(target.get(key))
-            if percent
-            else f"{display_number(target.get(key))} {unit}".strip()
-        )
-        lines.append(f"- {en_label if language == 'en' else zh_label}：{value}")
-    lines.append(
-        "\nSolver inputs required by this component:"
-        if language == "en"
-        else "\n该部件实际需要的仿真输入："
-    )
-    lines.extend(
-        simulation_requirement_lines(
-            component,
-            boundary,
-            controls,
-            boundary_source,
-            language,
-        )
-    )
-    scheme = source.get("overall_scheme_index")
-    run_id = source.get("overall_run_id")
-    if scheme is not None:
-        lines.append(
-            f"\n- Source overall scheme: {scheme}"
-            if language == "en"
-            else f"\n- 来源总体方案：方案{scheme}"
-        )
-    if run_id:
-        lines.append(
-            f"- Source overall run: `{run_id}`"
-            if language == "en"
-            else f"- 来源总体运行：`{run_id}`"
-        )
-    lines.append(
-        "- These are planned solver inputs, not component CFD validation results; "
-        "no solver was started."
-        if language == "en"
-        else "- 以上是计划采用的求解输入，不是部件 CFD 校核结果；本次查询未启动求解器。"
+    response_text, target, name = component_requirement_content(
+        component, component_state, language
     )
     if not state.get("_suppress_component_plan"):
         send_thinking(
@@ -938,40 +682,9 @@ def component_requirement_node(
         "current_task_index": 1,
         "last_task": "read_overall_requirements",
         "error_message": None,
-        "final_result": "\n".join(lines),
+        "final_result": response_text,
         "next_action": "to_end",
     }
-
-
-def _unified_chat_report_action(
-    component: str,
-    text: str,
-    component_state: Mapping[str, Any],
-) -> str:
-    """Choose a safe structured reader inside the single chat task."""
-
-    normalized = text.casefold()
-    if component == "performance":
-        action = detect_overall_action(text, component_state)
-        return action if action in {"report", "status"} else "chat"
-    if component == "turbine":
-        plan = turbine_task_plan(text)
-        if "report" in plan or (
-            component_state.get("candidates")
-            and re.search(
-                r"方案|参数|性能|结果|目标|比较|对比|哪个|多少|当前|这个|它|"
-                r"scheme|parameters?|performance|results?|compare",
-                normalized,
-            )
-        ):
-            return "report"
-        return "chat"
-    if component == "combustion":
-        plan = combustion_task_plan(
-            text, component_state, combustion_field_image_request=_combustion_field_image_request
-        )
-        return "report" if "report" in plan else "chat"
-    return "chat"
 
 
 def unified_chat_expert_node(
@@ -999,7 +712,7 @@ def unified_chat_expert_node(
     elif component == "compressor":
         # Imported lazily to keep the component router independent of the
         # compressor chat implementation during module initialization.
-        from engine_agent.agents.shared.chat import chat_expert_node
+        from engine_agent.orchestration.adapters.langgraph.shared.chat import chat_expert_node
 
         result = dict(chat_expert_node(routed_state))
     else:
@@ -1009,7 +722,7 @@ def unified_chat_expert_node(
             component, str(state.get("user_input") or ""), component_state
         )
         if action == "chat":
-            from engine_agent.agents.shared.chat import chat_expert_node
+            from engine_agent.orchestration.adapters.langgraph.shared.chat import chat_expert_node
 
             result = dict(chat_expert_node(routed_state))
         else:
@@ -1025,7 +738,9 @@ def unified_chat_expert_node(
             )
             structured = result.get("final_result")
             if isinstance(structured, str) and structured:
-                from engine_agent.agents.shared.chat import organize_structured_chat_answer
+                from engine_agent.orchestration.adapters.langgraph.shared.chat import (
+                    organize_structured_chat_answer,
+                )
 
                 result["final_result"] = organize_structured_chat_answer(
                     str(state.get("user_input") or ""),
@@ -1040,63 +755,6 @@ def unified_chat_expert_node(
     result["current_task_index"] = 1
     result["last_task"] = "chat"
     return result
-
-
-def _component_collaboration_action(
-    task_type: str,
-    *,
-    returning: bool,
-    language: str,
-) -> str:
-    if language == "en":
-        task_label = {
-            "design": "design",
-            "evaluate": "evaluation",
-            "optimize": "optimization",
-            "visualize": "visualization",
-            "simulate": "physics validation",
-            "chat": "chat",
-        }.get(task_type, task_type)
-        return f"Returning {task_label} result" if returning else f"Dispatching {task_label} task"
-    labels = {
-        "design": "设计",
-        "evaluate": "评估",
-        "optimize": "优化",
-        "visualize": "可视化",
-        "simulate": "仿真",
-        "chat": "对话",
-    }
-    label = labels.get(task_type, task_type)
-    return f"返回{label}结果" if returning else f"分派{label}任务"
-
-
-def _component_workflow_completion_message(
-    component: str,
-    completed_actions: list[str],
-    *,
-    language: str,
-    failed: bool,
-) -> str:
-    labels = [component_action_label(component, action, language) for action in completed_actions]
-    route = " → ".join(labels)
-    if language == "en":
-        if failed:
-            return (
-                "⚠️ **The task sequence ended early**\n\n"
-                f"Executed: {route}. The detailed result for each step is shown above."
-            )
-        return (
-            "✅ **All tasks are complete**\n\n"
-            f"Completed {len(labels)} tasks: {route}.\n\n"
-            "The detailed result for each step is shown above."
-        )
-    if failed:
-        return "⚠️ **任务序列提前结束**\n\n" f"已执行：{route}。各步骤详细结果已在上方显示。"
-    return (
-        "✅ **所有任务已完成**\n\n"
-        f"已完成 {len(labels)} 个任务：{route}。\n\n"
-        "各步骤详细结果已在上方显示。"
-    )
 
 
 def run_component_workflow(
@@ -1502,7 +1160,11 @@ def run_component_workflow(
     result: dict[str, Any] = {}
     completed_actions: list[str] = []
     last_agent = AgentNames.COORDINATOR
-    for step_index, planned_action in enumerate(execution_plan, start=1):
+
+    def execute_stage(spec, context, payload):
+        nonlocal result, last_agent
+        step_index = int(spec.metadata["index"])
+        planned_action = spec.metadata["legacy_action"]
         task_id = normalized_tasks[step_index - 1]
         task_type, subtype = component_task_contract(planned_action)
         expert_agent = component_agent_for_action(planned_action)
@@ -1705,7 +1367,20 @@ def run_component_workflow(
                 },
             )
         if result.get("error"):
-            break
+            return StageOutcome(spec.stage_id, spec.component, spec.action, StageStatus.FAILED)
+        return StageOutcome(spec.stage_id, spec.component, spec.action, StageStatus.SUCCESS)
+
+    specs = [
+        StageSpec(
+            normalized_tasks[index - 1],
+            ComponentId(component),
+            Action.SIMULATE if item in {"integrated", "multi_component"} else Action(item),
+            text,
+            metadata={"index": index, "legacy_action": item},
+        )
+        for index, item in enumerate(execution_plan, start=1)
+    ]
+    run_stage_sequence(specs, state, execute_stage)
 
     action = completed_actions[-1] if completed_actions else action
     merged = dict(component_state)

@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator, MutableMapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict
+from engine_agent.orchestration.observers.collaboration import CollaborationRecorder
 
 # ==================== 工具函数 ====================
 
@@ -61,20 +62,9 @@ def log_collaboration(
         action: 动作描述
         details: 详细信息
     """
-    from datetime import datetime
-
     if "collaboration_log" not in state:
         state["collaboration_log"] = []
-
-    log_entry = {
-        "from": from_agent,
-        "to": to_agent,
-        "action": action,
-        "details": details,
-        "timestamp": datetime.now().isoformat(),
-    }
-
-    state["collaboration_log"].append(log_entry)
+    CollaborationRecorder(state["collaboration_log"]).record(from_agent, to_agent, action, details)
 
     # ✅ 实时推送协作状态到前端
     push_agent_status(from_agent, to_agent, action, state)

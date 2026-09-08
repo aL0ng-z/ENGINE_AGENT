@@ -5,7 +5,7 @@
 > 审阅分支：`main`  
 > 审阅提交：`cd9af52b52ee926213bda082e18bf15c049c30bd`  
 > 执行基线：由 Phase 0 记录实际分支、HEAD、未提交改动和环境版本，不自动切换分支或回退到审阅提交  
-> 计划版本：`1.1`（2026-09-06 修订）  
+> 计划版本：`1.2`（2026-09-08 Phase 14–22 实施收口）
 > 执行粒度：一个 Phase；已定义子阶段时，以一个子阶段为最小交付单元  
 > 核心约束：业务行为、公开接口、工具合同、求解器输入输出和持久化格式保持不变，只改善结构与依赖方向
 
@@ -33,9 +33,9 @@
 - [x] Phase 12：清理兼容层、更新架构合同和打包边界
 - [x] Phase 13：全量非外部验证、文档收口和最终报告
 
-当前阶段：全部 14 个 Phase 已完成（`Phase 13` 收口，2026-09-08）
-最近完成阶段：`Phase 13`（2026-09-08，全量非外部验证、文档收口和最终报告）
-最近测试结果：`2026-09-08 Phase 13 全量非外部验证（--ignore=tests/external）：14 failed / 1793 passed, 1 warning（95.95s）——14 项失败 node ID 与 Phase 0 基线逐项一致（= 18 项基线去掉已修复的 #1/#2/#7/#8，集合 diff 为空），通过数 1793（≥ 1781）；无新增失败、无收集错误、0 skip；compileall / git diff --check / black --check（core+application+orchestration+composition，78 files unchanged）全部通过。遗留 Phase 11D「已知后续项①②③」（压气机专家图 StageSpec/StageOutcome 迁移、graph→旧压气机专家兼容转接移除、planning 重复逻辑收敛）为结构性迁移非行为回归，不在 Phase 12/13 范围，留后续独立交付。`
+当前阶段：Phase 14–22 本轮代码验证与文档收口完成；外部验证未执行，4 项历史失败和 F05 依赖风险保留。Phase 0–13 的勾选与结果仅作历史记录，不宣称全部问题已清零。
+最近完成阶段：`Phase 22`（2026-09-08）。
+最近测试结果：完整非外部测试 `1862 passed / 11 failed / 3 deselected`（108.42s）；7 个本轮失败定向修复后通过，4 个历史失败保留。最后受影响组合 `257 passed`（18.83s），无未解决的本轮新增失败；未重复全量。最终 wheel 审计通过（558 entries）。详见 [架构与验收记录](architecture/clean-architecture.md)。
 
 ### 审阅时已核对的事实（不替代 Phase 0）
 
@@ -47,6 +47,26 @@
 ---
 
 ## 执行约束与粒度
+
+### Phase 14–22 后续修复与收口（2026-09-08）
+
+用户已授权完整实施；以现有 turbo-agent 包为环境基线，不安装、卸载或升级包。旧报告失败数仅作历史参考；本轮相关失败与全部新增失败必须清零，未涉及历史失败逐项留档。每阶段验证通过再进入依赖它的阶段，不创建 commit/push，不读取真实 .env、不触碰用户 var 数据、不启动真实模型/LLM/商业求解器。
+
+- [x] Phase 14：收集前隔离、临时 Settings/SQLite、实际基线、问题映射与架构文档。
+- [x] Phase 15：restore 锁前移、惰性 WSGI、显式运行 owner 与关闭、JSON/Viewer 公开错误。
+- [x] Phase 16：参考图与演示来源贯通，真实 performance/accepted 不被演示覆盖。
+- [x] Phase 17A：Fluent outbound 进程、主求解 14400 秒/probe 300 秒默认超时、取消与清理。
+- [x] Phase 17B：broker 原子排序、SSE 序号/游标/去重、受控重连与只读快照补齐。
+- [x] Phase 18：依赖声明对齐已安装包，现有环境兼容性与无隔离打包；F05 风险保留。
+- [x] Phase 19：三参执行端口、请求 state 绑定、滚动工作区与 PlanExecutionResult、身份与嵌套隔离。
+- [x] Phase 20：类型化应用结果、ID 注入、组件 outbound/装配/规划/展示边界收尾。
+- [x] Phase 21A：总体独立设计接线。
+- [x] Phase 21B：其余总体动作、燃烧室、涡轮逐动作接线。
+- [x] Phase 21C：压气机专家任务队列复用统一计划，保留节点及恢复合同。
+- [x] Phase 21D：跨部件与整机真正复用 ExecutePlan，删除独立循环/旧 dispatcher。
+- [x] Phase 22：一次全量非外部验证、实际 wheel 检查、架构与问题记录收口。
+
+执行入口统一为 `execute(stage, context, resolved_payload) -> StageOutcome`；应用结果返回 `PlanExecutionResult`（WorkflowOutcome、最终工作区）。RequestToolExecution 仍独占工具 checkpoint。来源增加 source_kind/solver_executed/eligible_for_acceptance，演示进入 demo_performance。每条生产迁移先比较 payload/顺序/次数/seed/工作区/SSE/checkpoint，迁移后删除同路径重复实现，工具执行后禁止回退旧路径重跑。原公开状态兼容策略保留，多用户、会话并行、缓存优化另列任务。
 
 以仓库根目录 `AGENTS.md` 和用户当前授权为准。计划不改变以下工程边界：
 

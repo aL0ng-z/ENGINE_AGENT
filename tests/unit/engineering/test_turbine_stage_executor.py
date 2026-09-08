@@ -17,6 +17,27 @@ from engine_agent.tooling.contracts import ExecutionContext, ToolSpec
 from engine_agent.tooling.registry import ToolRegistry
 
 
+from engine_agent.application.workflows.context import ExecutionScopeSnapshot, StageContextSnapshot
+from engine_agent.engineering.turbine.application.stage_executor import TurbineStageInputResolver
+
+
+def _execute(request, *, stage=None, action=None, parameters=None, state=None, stage_id=None):
+    stage = stage or StageSpec(
+        stage_id or f"turbine.{action.value}",
+        ComponentId.TURBINE,
+        action,
+        "test",
+        parameters=parameters or {},
+    )
+    identity = request.context
+    context = StageContextSnapshot(
+        ExecutionScopeSnapshot(identity.session_id, identity.turn_id, identity.execution_id)
+    )
+    executor = TurbineStageExecutor(request.bind({} if state is None else state))
+    payload = TurbineStageInputResolver().resolve(stage, context)
+    return executor.execute(stage, context, payload)
+
+
 class _Any(BaseModel):
     model_config = {"extra": "allow"}
 
@@ -75,15 +96,10 @@ def _stage(action: Action, parameters: dict[str, Any] | None = None) -> StageSpe
 def test_each_action_routes_to_its_registered_tool(action, tool):
     captured: dict[str, Any] = {}
     request = RequestToolExecution(_registry_for(tool, TaskStatus.SUCCESS, captured), _context())
-    executor = TurbineStageExecutor(request)
-    outcome = executor.execute(_stage(action), None)
+    outcome = _execute(request, stage=_stage(action))
     assert outcome.action is action
     # stage_id 与既有 _WHOLE_ENGINE_STAGE_ORDER 命名一致（evaluation/pipeline 等）。
-    from engine_agent.engineering.turbine.application.stage_executor import (
-        _STAGE_ID_BY_ACTION,
-    )
-
-    assert outcome.stage_id == _STAGE_ID_BY_ACTION[action]
+    assert outcome.stage_id == f"turbine.{action.value}"
 
 
 @pytest.mark.parametrize(
@@ -103,8 +119,7 @@ def test_real_tool_statuses_are_preserved(status):
     request = RequestToolExecution(
         _registry_for("turbine_simulation_tool", status, captured), _context()
     )
-    executor = TurbineStageExecutor(request)
-    outcome = executor.execute(_stage(Action.SIMULATE), None)
+    outcome = _execute(request, stage=_stage(Action.SIMULATE))
     from engine_agent.core.workflow.status_policy import task_status_to_stage_status
 
     assert outcome.status is task_status_to_stage_status(status)
@@ -115,14 +130,19 @@ def test_design_payload_matches_legacy_shape():
     request = RequestToolExecution(
         _registry_for("turbine_design_tool", TaskStatus.SUCCESS, captured), _context()
     )
-    executor = TurbineStageExecutor(request)
-    executor.execute_design(
-        target={
-            "mass_flow_kg_s": 0.8628,
-            "expansion_ratio": 2.073,
-            "isentropic_efficiency": 0.8743,
+    _execute(
+        request,
+        action=Action.DESIGN,
+        parameters={
+            **(
+                {
+                    "mass_flow_kg_s": 0.8628,
+                    "expansion_ratio": 2.073,
+                    "isentropic_efficiency": 0.8743,
+                }
+            ),
+            "candidate_count": 10,
         },
-        candidate_count=10,
         state=None,
     )
     assert captured == {
@@ -142,9 +162,14 @@ def test_evaluation_payload_carries_66d_vector():
         _registry_for("turbine_performance_evaluation_tool", TaskStatus.SUCCESS, captured),
         _context(),
     )
-    executor = TurbineStageExecutor(request)
     params = [float(index) for index in range(66)]
-    outcome = executor.execute_evaluation(params_66d=params, state=None)
+    outcome = _execute(
+        request,
+        stage_id="turbine.evaluation",
+        action=Action.EVALUATE,
+        parameters={"params_66d": params},
+        state=None,
+    )
     assert captured == {"params_66d": params}
     assert outcome.action is Action.EVALUATE
     assert outcome.stage_id == "turbine.evaluation"
@@ -155,8 +180,7 @@ def test_unsupported_action_fails_without_tool_invocation():
     request = RequestToolExecution(
         _registry_for("turbine_design_tool", TaskStatus.SUCCESS, captured), _context()
     )
-    executor = TurbineStageExecutor(request)
-    outcome = executor.execute(_stage(Action.CHAT), None)
+    outcome = _execute(request, stage=_stage(Action.CHAT))
     assert outcome.status.value == "failed"
     assert "unsupported turbine action" in outcome.message
     assert captured == {}

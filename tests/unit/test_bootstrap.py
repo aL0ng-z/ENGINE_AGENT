@@ -401,7 +401,14 @@ def test_compressor_b2b_operation_falls_back_to_latest_saved_cfd_run(
     assert result["images"][0]["image_path"].startswith("/api/artifacts/")
 
 
-def test_turbine_reference_characteristic_creates_live_simulation_card_event(tmp_path):
+def test_turbine_reference_characteristic_creates_live_simulation_card_event(tmp_path, monkeypatch):
+    from engine_agent.engineering.turbine.application import simulate
+
+    def no_solver(**kwargs):
+        pytest.fail("reference characteristic must not execute the solver")
+
+    monkeypatch.setattr(simulate, "run_turbine_pipeline", no_solver)
+
     class Sink:
         def __init__(self):
             self.events = []
@@ -431,6 +438,9 @@ def test_turbine_reference_characteristic_creates_live_simulation_card_event(tmp
 
     stages = [event.get("stage") for event in sink.events]
     assert result.status.value == "success"
+    assert result.data["source_kind"] == "reference_map"
+    assert result.data["solver_executed"] is False
+    assert result.data["eligible_for_acceptance"] is False
     assert "simulation_start" in stages
     assert "characteristic_progress" in stages
     assert "simulation_complete" in stages
@@ -639,11 +649,13 @@ def test_container_recovery_runs_once_per_build(tmp_path, monkeypatch):
     )
 
     settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
-    create_application_container(
+    container = create_application_container(
         settings,
+        recover_runtime=True,
         viewer_launcher=lambda **_kwargs: True,
         monitor_launcher=lambda *_args, **_kwargs: None,
     )
+    container.close()
 
     assert interrupted == [1]
     assert reconciled == [1]
@@ -680,7 +692,7 @@ def test_web_main_builds_exactly_one_container(monkeypatch):
 
     def fake_create_container(*, recover_runtime=True, **kwargs):
         built.append(recover_runtime)
-        return SimpleNamespace(settings=fake_settings)
+        return SimpleNamespace(settings=fake_settings, close=lambda: built.append("closed"))
 
     monkeypatch.setattr(
         container_module,
@@ -691,7 +703,7 @@ def test_web_main_builds_exactly_one_container(monkeypatch):
 
     assert cli.web_main(["--host", "127.0.0.1", "--port", "5001"]) == 0
 
-    assert built == [True]
+    assert built == [True, "closed"]
     assert fake_app.run_kwargs is not None
     assert fake_app.run_kwargs["host"] == "127.0.0.1"
     assert fake_app.run_kwargs["port"] == 5001

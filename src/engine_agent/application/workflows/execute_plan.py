@@ -6,15 +6,21 @@ observer 事件、outcome 身份校验；支持接收/返回已完成结果与�
 恢复），不自动重放工具。不直接操作 Memory、checkpoint 或 Web payload；
 工具级 checkpoint 由 Phase 3 的正式调用入口负责。
 
-本阶段只用 fake executor 验证；真实组件执行经
-:class:`~engine_agent.tooling.adapters.component_executor.RegistryComponentExecutor`
-在 Phase 5 接入。
+生产组件执行器、压气机专家、跨部件与整机入口均委托本执行机制。
+真实组件经请求绑定的正式工具入口调用 registry；当前模块不持有框架 state。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from engine_agent.core.immutable import thaw
+from engine_agent.application.workflows.context import (
+    ExecutionScopeSnapshot,
+    StageContextSnapshot,
+    PlanExecutionResult,
+)
+from engine_agent.application.workspaces.projector import WorkspaceProjector
 
 from engine_agent.application.ports.component_executor import (
     ComponentExecutor,
@@ -36,7 +42,7 @@ from engine_agent.core.workflow.model import (
 class ExecutePlan:
     """按顺序执行一个计划并汇总 ``WorkflowOutcome``。"""
 
-    __slots__ = ("_executor", "_policy", "_resolvers", "_observers")
+    __slots__ = ("_executor", "_policy", "_resolvers", "_observers", "_projector")
 
     def __init__(
         self,
@@ -45,11 +51,13 @@ class ExecutePlan:
         policy: ExecutionPolicy,
         resolvers: Mapping[str, StageInputResolver] | None = None,
         observers: tuple[WorkflowObserver, ...] = (),
+        projector: WorkspaceProjector | None = None,
     ) -> None:
         self._executor = executor
         self._policy = policy
         self._resolvers = dict(resolvers or {})
         self._observers = tuple(observers)
+        self._projector = projector or WorkspaceProjector()
 
     def register_resolver(self, resolver_id: str, resolver: StageInputResolver) -> None:
         """注册显式命名输入解析器（``StageSpec.input_resolver_id`` 引用）。"""
@@ -63,22 +71,58 @@ class ExecutePlan:
     ) -> Mapping[str, Any]:
         resolver = self._resolvers.get(stage.input_resolver_id)
         if resolver is None:
-            return dict(stage.parameters)
+            if stage.input_resolver_id != "default":
+                raise ValueError(f"unknown input resolver: {stage.input_resolver_id}")
+            return thaw(stage.parameters)
         payload = resolver.resolve(stage, context)
-        return dict(payload)
+        return thaw(payload)
 
     def execute(
         self,
         plan: ExecutionPlan,
         context: StageExecutionContext,
         *,
-        completed: dict[str, StageOutcome] | None = None,
-    ) -> WorkflowOutcome:
+        completed: Mapping[str, StageOutcome] | WorkflowOutcome | None = None,
+    ) -> PlanExecutionResult:
         """执行计划；``completed`` 为既有 waiting 恢复的已完成结果（不重放）。"""
 
-        results: dict[str, StageOutcome] = dict(completed or {})
+        if isinstance(completed, WorkflowOutcome):
+            if completed.plan != plan:
+                raise ValueError("restored plan does not match the current plan")
+            completed = {item.stage_id: item for item in completed.stages}
+        results: dict[str, StageOutcome] = dict(
+            context.completed if completed is None else completed
+        )
+        for stage_id, outcome in results.items():
+            if stage_id not in plan.stage_ids or not isinstance(outcome, StageOutcome):
+                raise ValueError(f"unknown restored stage: {stage_id}")
+            declared = plan.stage_by_id(stage_id)
+            if (outcome.stage_id, outcome.component, outcome.action) != (
+                stage_id,
+                declared.component,
+                declared.action,
+            ):
+                raise ValueError(f"restored stage identity mismatch: {stage_id}")
+        workspaces = thaw(context.scope.workspace_snapshot)
+
+        def snapshot(stage):
+            return StageContextSnapshot(
+                ExecutionScopeSnapshot.from_scope(context.scope, workspaces),
+                results,
+                workspaces.get(stage.component.value, {}),
+                plan,
+            )
+
         for stage in plan.stages:
             if stage.stage_id in results:
+                restored = results[stage.stage_id]
+                if self._policy.should_pause_for_user(restored):
+                    break
+                if (
+                    restored.status is StageStatus.FAILED
+                    and not self._policy.after_stage_failure(plan, restored).should_continue
+                ):
+                    break
                 continue  # 恢复路径：已完成阶段不重放
             decision = self._policy.stage_is_executable(plan, stage.stage_id, results)
             if not decision.should_execute:
@@ -91,12 +135,13 @@ class ExecutePlan:
                 )
                 results[stage.stage_id] = skipped
                 for observer in self._observers:
-                    observer.stage_finished(stage, skipped, context)
+                    observer.stage_finished(stage, skipped, snapshot(stage))
                 continue
+            current = snapshot(stage)
             for observer in self._observers:
-                observer.stage_started(stage, context)
-            payload = self._resolve_payload(stage, context)
-            outcome = self._executor.execute(stage, context, payload)  # type: ignore[call-arg]
+                observer.stage_started(stage, current)
+            payload = self._resolve_payload(stage, current)
+            outcome = self._executor.execute(stage, current, payload)
             # 身份一致性：executor 必须按 stage 声明返回结果。
             if (
                 outcome.stage_id != stage.stage_id
@@ -109,8 +154,12 @@ class ExecutePlan:
                     f"({outcome.stage_id}, {outcome.component}, {outcome.action})"
                 )
             results[stage.stage_id] = outcome
+            component_state = workspaces.get(stage.component.value, {}).get("component_state", {})
+            workspaces, _update = self._projector.apply(
+                stage.component.value, component_state, outcome, workspaces
+            )
             for observer in self._observers:
-                observer.stage_finished(stage, outcome, context)
+                observer.stage_finished(stage, outcome, snapshot(stage))
             if self._policy.should_pause_for_user(outcome):
                 break
             if outcome.status is StageStatus.FAILED:
@@ -118,7 +167,14 @@ class ExecutePlan:
                 if not failure.should_continue:
                     break
         status = self._policy.summarize_outcome(plan, results)
-        return WorkflowOutcome(plan=plan, stages=tuple(results.values()), status=status)
+        return PlanExecutionResult(
+            WorkflowOutcome(
+                plan=plan,
+                stages=tuple(results[sid] for sid in plan.stage_ids if sid in results),
+                status=status,
+            ),
+            workspaces,
+        )
 
 
 __all__ = ["ExecutePlan"]

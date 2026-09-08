@@ -228,6 +228,8 @@ class Settings:
     allow_legacy_paths: bool
     command_timeout_seconds: float
     cfx_solve_timeout_seconds: float
+    fluent_solve_timeout_seconds: float
+    fluent_probe_timeout_seconds: float
     cfx_stop_confirm_timeout_seconds: float
     cfx_pre_executable: str | None
     cfx_solve_executable: str | None
@@ -282,12 +284,7 @@ class Settings:
         overall_model_path = (
             _resolve_configured_path(overall_model_raw, root)
             if overall_model_raw
-            else (
-                asset_dir
-                / "performance"
-                / "models"
-                / "fm_cfg_local_5condition.pth"
-            ).resolve()
+            else (asset_dir / "performance" / "models" / "fm_cfg_local_5condition.pth").resolve()
         )
         compressor_asset_dir = asset_dir / "compressor"
 
@@ -305,9 +302,7 @@ class Settings:
         )
         matlab_runtime_raw = value("ENGINE_AGENT_MATLAB_RUNTIME_DIR")
         matlab_runtime_dir = (
-            _resolve_configured_path(matlab_runtime_raw, root)
-            if matlab_runtime_raw
-            else None
+            _resolve_configured_path(matlab_runtime_raw, root) if matlab_runtime_raw else None
         )
         return cls(
             project_root=root,
@@ -364,13 +359,9 @@ class Settings:
                 minimum=10,
                 maximum=500,
             ),
-            geometry_dry_run=_read_bool(
-                "ENGINE_AGENT_GEOMETRY_DRY_RUN", False, environ=source
-            ),
+            geometry_dry_run=_read_bool("ENGINE_AGENT_GEOMETRY_DRY_RUN", False, environ=source),
             cfd_dry_run=_read_bool("ENGINE_AGENT_CFD_DRY_RUN", False, environ=source),
-            structural_dry_run=_read_bool(
-                "ENGINE_AGENT_STRUCTURAL_DRY_RUN", False, environ=source
-            ),
+            structural_dry_run=_read_bool("ENGINE_AGENT_STRUCTURAL_DRY_RUN", False, environ=source),
             geometry_timeout_seconds=_read_float(
                 "ENGINE_AGENT_GEOMETRY_TIMEOUT_SECONDS",
                 3600.0,
@@ -524,6 +515,20 @@ class Settings:
                 minimum=1.0,
                 finite=True,
             ),
+            fluent_solve_timeout_seconds=_read_float(
+                "ENGINE_AGENT_FLUENT_SOLVE_TIMEOUT_SECONDS",
+                14400.0,
+                environ=source,
+                minimum=0.001,
+                finite=True,
+            ),
+            fluent_probe_timeout_seconds=_read_float(
+                "ENGINE_AGENT_FLUENT_PROBE_TIMEOUT_SECONDS",
+                300.0,
+                environ=source,
+                minimum=0.001,
+                finite=True,
+            ),
             cfx_pre_executable=value(
                 "ENGINE_AGENT_CFX_PRE_EXE",
                 ("CFX_PRE_EXE",),
@@ -596,44 +601,28 @@ class Settings:
                 "ENGINE_AGENT_GEOMETRY_DRY_RUN": str(self.geometry_dry_run).lower(),
                 "ENGINE_AGENT_CFD_DRY_RUN": str(self.cfd_dry_run).lower(),
                 "ENGINE_AGENT_STRUCTURAL_DRY_RUN": str(self.structural_dry_run).lower(),
-                "ENGINE_AGENT_GEOMETRY_TIMEOUT_SECONDS": str(
-                    self.geometry_timeout_seconds
-                ),
+                "ENGINE_AGENT_GEOMETRY_TIMEOUT_SECONDS": str(self.geometry_timeout_seconds),
                 "ENGINE_AGENT_CFD_MAX_CONCURRENCY": str(self.cfd_max_concurrency),
                 "ENGINE_AGENT_CFX_SOLVE_PARTITIONS": str(self.cfx_solve_partitions),
                 "ENGINE_AGENT_CFX_MIN_ITERATIONS": str(self.cfx_min_iterations),
                 "ENGINE_AGENT_CFX_MAX_ITERATIONS": str(self.cfx_max_iterations),
                 "ENGINE_AGENT_CFX_TURBULENCE_MODEL": self.cfx_turbulence_model,
-                "ENGINE_AGENT_CFX_INLET_TOTAL_PRESSURE_ATM": str(
-                    self.cfx_inlet_total_pressure_atm
-                ),
+                "ENGINE_AGENT_CFX_INLET_TOTAL_PRESSURE_ATM": str(self.cfx_inlet_total_pressure_atm),
                 "ENGINE_AGENT_CFX_INLET_TOTAL_TEMPERATURE_K": str(
                     self.cfx_inlet_total_temperature_k
                 ),
-                "ENGINE_AGENT_CFX_OUTLET_PRESSURE_ATM": str(
-                    self.cfx_outlet_pressure_atm
-                ),
+                "ENGINE_AGENT_CFX_OUTLET_PRESSURE_ATM": str(self.cfx_outlet_pressure_atm),
                 "ENGINE_AGENT_COMPRESSOR_ROTATION_SPEED_RPM": str(
                     self.compressor_rotation_speed_rpm
                 ),
                 "ENGINE_AGENT_CFD_MONITOR_REFRESH_INTERVAL_MS": str(
                     self.cfd_monitor_refresh_interval_ms
                 ),
-                "ENGINE_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": str(
-                    self.cfd_monitor_idle_ttl_seconds
-                ),
-                "ENGINE_AGENT_CFD_MONITOR_LOG_TAIL_CHARS": str(
-                    self.cfd_monitor_log_tail_chars
-                ),
-                "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT": str(
-                    self.cfx_convergence_rms_limit
-                ),
-                "ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT": str(
-                    self.cfx_convergence_max_limit
-                ),
-                "ENGINE_AGENT_CFX_CONVERGENCE_GATE": str(
-                    self.cfx_convergence_gate
-                ).lower(),
+                "ENGINE_AGENT_CFD_MONITOR_IDLE_TTL_SECONDS": str(self.cfd_monitor_idle_ttl_seconds),
+                "ENGINE_AGENT_CFD_MONITOR_LOG_TAIL_CHARS": str(self.cfd_monitor_log_tail_chars),
+                "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT": str(self.cfx_convergence_rms_limit),
+                "ENGINE_AGENT_CFX_CONVERGENCE_MAX_LIMIT": str(self.cfx_convergence_max_limit),
+                "ENGINE_AGENT_CFX_CONVERGENCE_GATE": str(self.cfx_convergence_gate).lower(),
                 "ENGINE_AGENT_DEMO_PERFORMANCE_PROJECTION": str(
                     self.demo_performance_projection
                 ).lower(),
@@ -641,6 +630,8 @@ class Settings:
                 "ENGINE_AGENT_CONTEXT_WINDOW_TOKENS": str(self.context_window_tokens),
                 "ENGINE_AGENT_COMMAND_TIMEOUT_SECONDS": str(self.command_timeout_seconds),
                 "ENGINE_AGENT_CFX_SOLVE_TIMEOUT_SECONDS": str(self.cfx_solve_timeout_seconds),
+                "ENGINE_AGENT_FLUENT_SOLVE_TIMEOUT_SECONDS": str(self.fluent_solve_timeout_seconds),
+                "ENGINE_AGENT_FLUENT_PROBE_TIMEOUT_SECONDS": str(self.fluent_probe_timeout_seconds),
                 "ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS": str(
                     self.cfx_stop_confirm_timeout_seconds
                 ),

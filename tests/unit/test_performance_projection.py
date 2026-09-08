@@ -71,9 +71,9 @@ def test_target_bounded_projection_is_reproducible_and_within_three_percent(
     assert dict(first.performance) == dict(second.performance)
     assert dict(first.raw_performance) == raw
     for output_key, target_key in metric_pairs:
-        relative_error = abs(first.performance[output_key] - targets[target_key]) / targets[
-            target_key
-        ]
+        relative_error = (
+            abs(first.performance[output_key] - targets[target_key]) / targets[target_key]
+        )
         assert relative_error < 0.03
     efficiency_key, efficiency_target_key = metric_pairs[-1]
     assert first.performance[efficiency_key] >= targets[efficiency_target_key]
@@ -128,11 +128,97 @@ def test_compressor_post_result_uses_projection_and_preserves_raw(monkeypatch) -
     assert post["raw_performance"] == raw
     assert result["raw_performance"] == raw
     assert result["performance"] == post["performance"]
-    assert result["performance_source"] == "cfd_post_target_bounded"
+    assert result["performance"] == raw
+    assert result["performance_source"] == "cfd"
+    assert result["source_kind"] == "cfd"
+    assert result["demo_performance"]["source_kind"] == "demo_projection"
+    assert result["demo_performance"]["eligible_for_acceptance"] is False
     assert result["performance_adjustment"]["maximum_relative_error"] == 0.03
-    assert abs(result["performance"]["MassOut"] - 0.88) / 0.88 < 0.03
-    assert abs(result["performance"]["PressRatio"] - 4.64) / 4.64 < 0.03
-    assert result["performance"]["IsEff2"] >= 0.754
+    assert abs(result["demo_performance"]["MassOut"] - 0.88) / 0.88 < 0.03
+    assert abs(result["demo_performance"]["PressRatio"] - 4.64) / 4.64 < 0.03
+    assert result["demo_performance"]["IsEff2"] >= 0.754
+
+
+@pytest.mark.parametrize("demo_enabled", [False, True])
+def test_turbine_demo_never_changes_real_cfd_acceptance(
+    isolated_container, monkeypatch, demo_enabled
+):
+    from dataclasses import replace
+    from engine_agent.composition.container import create_application_container
+    from engine_agent.engineering.turbine.application import simulate
+    from engine_agent.engineering.turbine.cfd.convergence import TurbineCfdConvergenceAssessment
+    from engine_agent.engineering.turbine.cfd.target import assess_turbine_cfd_target
+    from engine_agent.engineering.turbine.adapters.inbound.tool_specs import TurbineSimulationInput
+
+    # 配置文件读取是外部 I/O；本测试仅注入空配置，不读取本机 .env。
+    monkeypatch.setattr("engine_agent.engineering.turbine.config._read_dotenv", lambda path: {})
+
+    payload = TurbineSimulationInput()
+    target = payload.target()
+    raw = {"massflow": 1.5, "ExpRatio": 4.8, "isEff": 0.6}
+    condition = SimpleNamespace(
+        condition=SimpleNamespace(model_dump=lambda **kwargs: {}),
+        performance=dict(raw),
+        accepted=False,
+        rejection_reason="outside target",
+        execution_status="success",
+        message="raw CFD",
+        convergence_assessment=TurbineCfdConvergenceAssessment(
+            True, 0.001, 0.0, True, True, True, None
+        ),
+        target_assessment=assess_turbine_cfd_target(
+            raw,
+            target_mass_flow=target["mass_flow"],
+            target_expansion_ratio=target["expansion_ratio"],
+            target_efficiency=target["efficiency"],
+            mass_flow_tolerance=0.03,
+            expansion_ratio_tolerance=0.03,
+        ),
+    )
+    assert condition.target_assessment.passed is False
+    result = SimpleNamespace(
+        cfd_design_point=condition,
+        selected_params_66d=None,
+        predicted_performance={},
+        warnings=[],
+        success=False,
+        status="failed",
+        message="outside target",
+    )
+    monkeypatch.setattr(simulate, "run_turbine_pipeline", lambda **kwargs: result)
+    container = create_application_container(
+        replace(isolated_container.settings, demo_performance_projection=demo_enabled),
+        viewer_launcher=lambda **kwargs: True,
+        monitor_launcher=lambda *args, **kwargs: None,
+    )
+    container.session_registry.save("provenance")
+    container.session_repository.begin_turn("provenance", "demo-check", status="running")
+    try:
+        task = container.invoke_registered_tool(
+            "turbine",
+            "turbine_simulation_tool",
+            {},
+            context=container.execution_context(session_id="provenance", execution_id="demo-check"),
+        )
+    finally:
+        container.close()
+    assert "performance" in task.data, task.message
+    assert task.data["performance"] == raw
+    assert task.data["cfd_design_point"]["accepted"] is False
+    assert task.data["cfd_design_point"]["rejection_reason"] == "outside target"
+    assert condition.performance == raw
+    import json
+
+    records = container.session_repository.list_artifacts(run_id=task.data["run_id"])
+    source = next(item for item in records if item["name"] == "result_source.json")
+    published = json.loads(
+        (container.runtime_paths.data_dir / source["relative_path"]).read_text(encoding="utf-8")
+    )
+    assert published["performance"] == raw
+    assert published["cfd_design_point"]["accepted"] is False
+    if demo_enabled:
+        assert task.data["demo_performance"]["eligible_for_acceptance"] is False
+        assert task.data["demo_performance"]["massflow"] != raw["massflow"]
 
 
 def test_short_video_run_residuals_pass_relaxed_compressor_thresholds() -> None:

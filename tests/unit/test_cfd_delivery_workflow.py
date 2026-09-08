@@ -259,7 +259,7 @@ def test_structural_visualization_launches_directory_artifact_without_path_proje
 
 
 def test_simulation_memory_projection_uses_viewer_artifact_id():
-    source = Path(__file__).resolve().parents[2] / "src/engine_agent/agents/compressor/simulation.py"
+    source = Path(__file__).resolve().parents[2] / "src/engine_agent/orchestration/adapters/langgraph/compressor/simulation.py"
     script = source.read_text(encoding="utf-8")
 
     assert 'viz_reference = viz_data.get("artifact_id")' in script
@@ -279,7 +279,8 @@ def test_frontend_cfd_delivery_contract_uses_turns_and_real_terminal_states():
     assert "?turn_id=" in progress
     assert "turn_id: turnId" in progress
     assert "simulation_solve_end" in progress
-    assert "if (!hasRunningSimulationSolves())" in progress
+    assert "if (data.stage === 'all_complete' || data.type === 'complete')" in progress
+    assert "if (data.stage === 'error' || data.type === 'error')" in progress
     assert "const monitorKey = data.monitor_id || data.run_id || data.scheme_index" in progress
     assert "Boolean(data.monitor_id)" in progress
     assert "showSimulationSolveUI(" in progress

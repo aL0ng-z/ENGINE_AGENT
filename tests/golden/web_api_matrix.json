@@ -1349,6 +1349,49 @@
       "route": "/api/artifacts/<artifact_id>",
       "scenario": "plain",
       "status": 404
+    },
+    {
+      "fields": {
+        "component_workspaces": "object",
+        "conversation_history": "array",
+        "cursor": "integer",
+        "session_id": "string",
+        "simulation_runs": "array",
+        "terminal_event": "null",
+        "turn_id": "string",
+        "turn_status": "string"
+      },
+      "id": "progress_snapshot_success",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/progress/golden-progress/snapshot?turn_id=golden-turn",
+      "route": "/api/progress/<session_id>/snapshot",
+      "scenario": "progress_snapshot",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "progress_snapshot_invalid",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/progress/golden-progress/snapshot",
+      "route": "/api/progress/<session_id>/snapshot",
+      "scenario": "plain",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string"
+      },
+      "id": "progress_snapshot_missing",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/progress/golden-progress/snapshot?turn_id=missing-turn",
+      "route": "/api/progress/<session_id>/snapshot",
+      "scenario": "plain",
+      "status": 404
     }
   ],
   "contract": "engine-agent-0.3-web-route-scenarios",

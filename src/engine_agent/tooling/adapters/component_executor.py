@@ -10,60 +10,26 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
-
-from engine_agent.core.results import TaskResult
-from engine_agent.core.workflow.model import Action, ComponentId, StageOutcome
-from engine_agent.core.workflow.status_policy import task_status_to_stage_status
-from engine_agent.tooling.adapters.request_execution import RequestToolExecution
+from engine_agent.application.ports.component_executor import StageExecutionContext
+from engine_agent.application.ports.tool_invoker import ToolInvoker
+from engine_agent.core.workflow.model import StageSpec, StageOutcome
+from engine_agent.core.workflow.status_policy import task_result_to_stage_outcome
 
 
 class RegistryComponentExecutor:
-    """Map a ``ToolRegistry`` invocation to a ``StageOutcome`` without flattening.
-
-    组件差异通过注册与策略对象解决，不在此处写 ``if component == ...``。
-    ``component_id``/``action``/``stage_id`` 由调用方（应用用例或计划编译器）
-    提供，本执行器只做调用与无损映射。
-    """
-
-    __slots__ = ("_request_execution",)
-
-    def __init__(self, request_execution: RequestToolExecution) -> None:
-        self._request_execution = request_execution
+    def __init__(self, tools: ToolInvoker):
+        self._tools = tools
 
     def execute(
-        self,
-        *,
-        stage_id: str,
-        component: ComponentId,
-        action: Action,
-        tool_name: str,
-        payload: Mapping[str, Any],
-        state: Mapping[str, Any] | None = None,
+        self, stage: StageSpec, context: StageExecutionContext, resolved_payload: Mapping[str, Any]
     ) -> StageOutcome:
-        result = self._request_execution.invoke_tool(
-            str(component.value) if hasattr(component, "value") else str(component),
-            tool_name,
-            payload,
-            state=state,
+        tool_name = stage.metadata.get("tool_name")
+        if not isinstance(tool_name, str) or not tool_name:
+            raise ValueError("registry stage requires an explicit tool_name")
+        result = self._tools.invoke(
+            stage.component.value, tool_name, resolved_payload, scope=context.scope
         )
-        return _result_to_outcome(stage_id, component, action, result)
-
-
-def _result_to_outcome(
-    stage_id: str,
-    component: ComponentId,
-    action: Action,
-    result: TaskResult,
-) -> StageOutcome:
-    return StageOutcome(
-        stage_id=stage_id,
-        component=component,
-        action=action,
-        status=task_status_to_stage_status(result.status),
-        message=result.message,
-        data=result.data,
-        artifacts=result.artifacts,
-    )
+        return task_result_to_stage_outcome(stage, result)
 
 
 __all__ = ["RegistryComponentExecutor"]

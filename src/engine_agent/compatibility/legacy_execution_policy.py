@@ -51,6 +51,18 @@ def legacy_task_result_phase(result: Mapping[str, Any]) -> str:
     return {"success": "completed", "partial": "partial"}.get(status, "failed")
 
 
+def legacy_expert_stage_status(state: Mapping[str, Any], tool_statuses=()) -> StageStatus:
+    """专家节点保留旧公开控制流；计划内部保留工具的真实终态。"""
+    if state.get("waiting_for_user"):
+        return StageStatus.WAITING_FOR_USER
+    if state.get("error_message"):
+        return StageStatus.FAILED
+    if tool_statuses:
+        value = tool_statuses[-1].value
+        return StageStatus.FAILED if value == "error" else StageStatus(value)
+    return StageStatus.SUCCESS
+
+
 class LegacyExecutionPolicy:
     """单部件/通用流程的默认兼容策略（依赖可用性 + 旧汇总规则）。
 

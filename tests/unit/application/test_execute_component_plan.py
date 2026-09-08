@@ -120,7 +120,7 @@ def test_overall_design_outcome_projects_into_workspace_and_events():
         observers=(observer,),
     )
     context = _Context()
-    outcome = use_case.execute(_overall_design_plan(), context)
+    outcome = use_case.execute(_overall_design_plan(), context).outcome
 
     assert outcome.status is StageStatus.SUCCESS
     assert len(executor.calls) == 1
@@ -215,7 +215,7 @@ def test_design_failure_stops_plan_with_failed_summary():
     )
     executor = _FakeOverallExecutor(task_result)
     use_case = ExecuteComponentPlan(executor=executor, policy=LegacyExecutionPolicy())
-    outcome = use_case.execute(_overall_design_plan(), _Context())
+    outcome = use_case.execute(_overall_design_plan(), _Context()).outcome
     assert outcome.status is StageStatus.FAILED
     assert outcome.outcome_by_id("overall.design").message == "总体设计失败"
 

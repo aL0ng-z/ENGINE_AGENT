@@ -1,6 +1,7 @@
 """总体 0D 弱耦合用例（PLAN.md Phase 11A）。"""
 
 from __future__ import annotations
+from engine_agent.core.provenance import source_metadata
 
 from copy import deepcopy
 import json
@@ -181,6 +182,13 @@ def _weak_coupling_handler(
                 "converged": outputs.converged,
                 "results_usable": outputs.results_usable,
                 "performance": dict(outputs.performance),
+                **source_metadata(
+                    "reduced_order_model",
+                    reference={
+                        "name": "WP100 0D model",
+                        "maps": ["CompMap_WP100", "TurbMap_WP100"],
+                    },
+                ),
                 "compressor_inlet_mass_flow_kg_s": (outputs.compressor_inlet_mass_flow_kg_s),
                 "error_total": outputs.error_total,
                 "profile": dict(outputs.profile),

@@ -8,6 +8,7 @@
 """
 
 from __future__ import annotations
+from engine_agent.core.provenance import SOURCE_FIELDS
 
 import math
 import re
@@ -83,6 +84,15 @@ def completed_pipeline_state_projection(
                 for key, value in record.items()
                 if key in {"component_id", "tool", "status"}
             }
+            | (
+                {
+                    key: deepcopy(record["result"][key])
+                    for key in SOURCE_FIELDS
+                    if key in record["result"]
+                }
+                if isinstance(record.get("result"), Mapping)
+                else {}
+            )
             | (
                 {"run_id": record["result"].get("run_id")}
                 if isinstance(record, Mapping)

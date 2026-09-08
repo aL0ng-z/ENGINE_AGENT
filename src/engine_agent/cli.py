@@ -52,27 +52,30 @@ def web_main(argv: Sequence[str] | None = None) -> int:
     _harden_console()
     arguments = _web_parser().parse_args(argv)
     container = _application_container()
-    settings = container.settings
-    host = arguments.host or settings.web_host
-    port = settings.web_port if arguments.port is None else arguments.port
-    if not 1 <= port <= 65535:
-        _web_parser().error("--port must be between 1 and 65535")
-    debug = settings.web_debug if arguments.debug is None else arguments.debug
-    # Runtime configuration is activated only around bounded workflow calls.
-    # Keeping a process-wide activation open around ``application.run`` would
-    # retain its RLock on the server thread, so worker threads could not enter
-    # a chat/workflow scope.
-    from engine_agent.web.factory import create_app
+    try:
+        settings = container.settings
+        host = arguments.host or settings.web_host
+        port = settings.web_port if arguments.port is None else arguments.port
+        if not 1 <= port <= 65535:
+            _web_parser().error("--port must be between 1 and 65535")
+        debug = settings.web_debug if arguments.debug is None else arguments.debug
+        # Runtime configuration is activated only around bounded workflow calls.
+        # Keeping a process-wide activation open around ``application.run`` would
+        # retain its RLock on the server thread, so worker threads could not enter
+        # a chat/workflow scope.
+        from engine_agent.web.factory import create_app
 
-    application = create_app(container=container)
-    application.run(
-        host=host,
-        port=port,
-        debug=debug,
-        use_reloader=False,
-        threaded=True,
-    )
-    return 0
+        application = create_app(container=container)
+        application.run(
+            host=host,
+            port=port,
+            debug=debug,
+            use_reloader=False,
+            threaded=True,
+        )
+        return 0
+    finally:
+        container.close()
 
 
 def _viewer_parser() -> argparse.ArgumentParser:

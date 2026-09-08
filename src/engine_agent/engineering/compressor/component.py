@@ -25,7 +25,6 @@ from engine_agent.tooling.contracts import (
 from engine_agent.tooling.registry import ToolRegistry
 
 from .config import CompressorConfig
-from .capabilities import missing_cfd_configuration
 from .application.services import build_compressor_services
 from .domain.identity import (
     COMPONENT_ID,
@@ -40,7 +39,7 @@ from .geometry.step import save_versioned_scheme_csv
 from .models.assets import FilesystemModelAssetLoader
 from .optimization.artifacts import FilesystemOptimizationArtifactWriter
 from .paths import CompressorPaths
-from .run_lifecycle import invoke_managed_tool
+from .run_lifecycle import _runtime_bound_spec
 from .visualization.artifacts import FilesystemVisualizationArtifactWriter
 
 
@@ -152,45 +151,6 @@ def _as_specs(value: ToolSpec | Iterable[ToolSpec]) -> tuple[ToolSpec, ...]:
     if not all(isinstance(spec, ToolSpec) for spec in specs):
         raise TypeError("compressor tool builder 必须返回 ToolSpec 或 ToolSpec 序列")
     return specs
-
-
-def _runtime_bound_spec(spec: ToolSpec, runtime: CompressorRuntime) -> ToolSpec:
-    """保证所有新旧 feature handler 都在同一请求级 runtime 中执行。"""
-
-    def handler(payload: Any, context: ExecutionContext) -> TaskResult:
-        if (
-            spec.name == "cfd_simulation_tool"
-            and spec.input_model.__name__ == "cfd_simulation_tool"
-        ):
-            missing = missing_cfd_configuration(runtime.config.settings)
-            if missing:
-                return TaskResult(
-                    TaskStatus.ERROR,
-                    message="external_prerequisite_missing",
-                    data={
-                        "status": "error",
-                        "error": "external_prerequisite_missing",
-                        "code": "external_prerequisite_missing",
-                        "missing_configuration": missing,
-                        "completed_steps": [],
-                        "results": {},
-                        "message": ("CFD 外部前置条件未满足，请配置：" + ", ".join(missing)),
-                    },
-                )
-        kind = _RUN_KINDS.get(spec.name)
-        if kind is not None:
-            return invoke_managed_tool(runtime, spec, payload, context, kind=kind)
-        with runtime.bind(context):
-            return spec.handler(payload, context)
-
-    return ToolSpec(
-        name=spec.name,
-        component=spec.component,
-        capability=spec.capability,
-        input_model=spec.input_model,
-        handler=handler,
-        description=spec.description,
-    )
 
 
 def build_compressor_tool_specs(runtime: CompressorRuntime) -> tuple[ToolSpec, ...]:

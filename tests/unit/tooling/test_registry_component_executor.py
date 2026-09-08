@@ -8,11 +8,25 @@ import pytest
 from pydantic import BaseModel
 
 from engine_agent.core.results import TaskResult, TaskStatus
-from engine_agent.core.workflow.model import Action, ComponentId, StageStatus
+from engine_agent.core.workflow.model import Action, ComponentId, StageStatus, StageSpec
 from engine_agent.tooling.adapters.component_executor import RegistryComponentExecutor
 from engine_agent.tooling.adapters.request_execution import RequestToolExecution
 from engine_agent.tooling.contracts import ExecutionContext, ToolSpec
 from engine_agent.tooling.registry import ToolRegistry
+
+
+from engine_agent.application.workflows.context import ExecutionScopeSnapshot, StageContextSnapshot
+
+
+def _execute(request, *, stage_id, component, action, tool_name, payload, state=None):
+    stage = StageSpec(stage_id, component, action, "test", metadata={"tool_name": tool_name})
+    identity = request.context
+    context = StageContextSnapshot(
+        ExecutionScopeSnapshot(identity.session_id, identity.turn_id, identity.execution_id)
+    )
+    return RegistryComponentExecutor(request.bind({} if state is None else state)).execute(
+        stage, context, payload
+    )
 
 
 class _Input(BaseModel):
@@ -62,8 +76,8 @@ def test_every_task_status_maps_losslessly_to_stage_outcome(task_status, expecte
         artifacts={"plot": "/api/artifacts/a_1111111111111111"},
     )
     request = RequestToolExecution(_registry(handler), _context())
-    executor = RegistryComponentExecutor(request)
-    outcome = executor.execute(
+    outcome = _execute(
+        request,
         stage_id="compressor.design",
         component=ComponentId.COMPRESSOR,
         action=Action.DESIGN,
@@ -85,8 +99,8 @@ def test_outcome_identity_comes_from_caller_and_data_is_not_flattened():
         return TaskResult(TaskStatus.SUCCESS, data={"status": "inner-value"})
 
     request = RequestToolExecution(_registry(handler, component="turbine"), _context())
-    executor = RegistryComponentExecutor(request)
-    outcome = executor.execute(
+    outcome = _execute(
+        request,
         stage_id="stage-9",
         component=ComponentId.TURBINE,
         action=Action.OPTIMIZE,
@@ -110,8 +124,8 @@ def test_executor_does_not_call_task_result_to_legacy_payload(monkeypatch):
     monkeypatch.setattr(langchain, "task_result_to_legacy_payload", _forbidden)
     handler = lambda payload, _context: TaskResult(TaskStatus.SUCCESS, data={})  # noqa: E731
     request = RequestToolExecution(_registry(handler), _context())
-    executor = RegistryComponentExecutor(request)
-    outcome = executor.execute(
+    outcome = _execute(
+        request,
         stage_id="s1",
         component=ComponentId.COMPRESSOR,
         action=Action.DESIGN,
@@ -135,8 +149,8 @@ def test_checkpoint_lifecycle_runs_through_the_formal_entry():
         _registry(handler),
         _context({"checkpoint_callback": checkpoint}),
     )
-    executor = RegistryComponentExecutor(request)
-    executor.execute(
+    _execute(
+        request,
         stage_id="s1",
         component=ComponentId.COMPRESSOR,
         action=Action.DESIGN,

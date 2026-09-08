@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
+from engine_agent.core.immutable import thaw
 
 from engine_agent.application.workspaces.model import completed_stage_projection
 from engine_agent.core.workflow.model import StageOutcome
@@ -36,7 +37,7 @@ class WorkspaceProjector:
         workspaces = deepcopy(dict(component_workspaces or {}))
         workspace = deepcopy(dict(workspaces.get(component_id) or {}))
         merged_state = deepcopy(dict(component_state))
-        data = dict(outcome.data)
+        data = thaw(outcome.data)
         # 工具返回的设计参数与目标直接合并进 component_state（旧语义）。
         merged_state.update({k: v for k, v in data.items() if k != "error"})
         workspace["component_state"] = merged_state

@@ -459,3 +459,90 @@ __all__ = [
     "overall_component_requirement_lines",
     "overall_candidate_summary_lines",
 ]
+
+
+def component_requirement_content(component, component_state, language):
+    target = component_state.get("overall_design_requirements")
+    target = target if isinstance(target, Mapping) else component_state.get("target")
+    target = target if isinstance(target, Mapping) else {}
+    boundary, controls, boundary_source = component_state_simulation_requirements(
+        component,
+        component_state,
+    )
+    source = component_state.get("overall_requirement_source")
+    source = source if isinstance(source, Mapping) else {}
+    display_name = {
+        "compressor": ("压气机", "Compressor"),
+        "turbine": ("涡轮", "Turbine"),
+        "combustion": ("燃烧室", "Combustor"),
+    }.get(component, (component, component))
+    name = display_name[1] if language == "en" else display_name[0]
+    target_definitions = {
+        "compressor": (
+            ("MassOut", "流量", "mass flow", "kg/s", False),
+            ("PressRatio", "总压比", "total pressure ratio", "", False),
+            ("IsEff2", "等熵效率", "isentropic efficiency", "", True),
+        ),
+        "turbine": (
+            ("mass_flow_kg_s", "流量", "mass flow", "kg/s", False),
+            ("expansion_ratio", "总压膨胀比", "expansion ratio", "", False),
+            ("isentropic_efficiency", "等熵效率", "isentropic efficiency", "", True),
+        ),
+        "combustion": (
+            ("efficiency_target", "燃烧效率", "combustion efficiency", "", True),
+            ("pressure_loss_target_pct", "总压损失目标", "pressure-loss target", "%", False),
+            ("temperature_rise_target_k", "温升目标", "temperature-rise target", "K", False),
+            ("air_mass_flow_kg_s", "全环空气流量", "full-annulus air mass flow", "kg/s", False),
+        ),
+    }.get(component, ())
+    lines = [
+        (
+            f"{name} requirements inherited from the current overall scheme (read-only; no redesign):"
+            if language == "en"
+            else f"{name}从当前总体方案继承的设计需求如下（只读查询，未重新设计）："
+        )
+    ]
+    for key, zh_label, en_label, unit, percent in target_definitions:
+        if target.get(key) is None:
+            continue
+        value = (
+            display_percent_fraction(target.get(key))
+            if percent
+            else f"{display_number(target.get(key))} {unit}".strip()
+        )
+        lines.append(f"- {en_label if language == 'en' else zh_label}：{value}")
+    lines.append(
+        "\nSolver inputs required by this component:"
+        if language == "en"
+        else "\n该部件实际需要的仿真输入："
+    )
+    lines.extend(
+        simulation_requirement_lines(
+            component,
+            boundary,
+            controls,
+            boundary_source,
+            language,
+        )
+    )
+    scheme = source.get("overall_scheme_index")
+    run_id = source.get("overall_run_id")
+    if scheme is not None:
+        lines.append(
+            f"\n- Source overall scheme: {scheme}"
+            if language == "en"
+            else f"\n- 来源总体方案：方案{scheme}"
+        )
+    if run_id:
+        lines.append(
+            f"- Source overall run: `{run_id}`"
+            if language == "en"
+            else f"- 来源总体运行：`{run_id}`"
+        )
+    lines.append(
+        "- These are planned solver inputs, not component CFD validation results; "
+        "no solver was started."
+        if language == "en"
+        else "- 以上是计划采用的求解输入，不是部件 CFD 校核结果；本次查询未启动求解器。"
+    )
+    return "\n".join(lines), target, name
