@@ -1,4 +1,11 @@
 # 开发日志
+## 2026-09-11：新增 FastMCP 工具封装适配器与端到端示例
+
+- 新增 `src/engine_agent/tooling/fastmcp.py`：`FastMcpToolAdapter` 实现既有 `McpToolAdapter` Protocol，通过 `register_tool(spec)` 把 ToolSpec 注册为 FastMCP 工具；`_build_tool_fn` 按 input_model 字段动态生成带真实注解的工具函数（fastmcp 4.x 通过函数签名推断参数 schema，不支持 `**kwargs`），`Tool.from_function(fn, name=..., description=...)` 构造 FunctionTool 后 `add_tool` 注册。
+- 适配器把 MCP 调用时的 kwargs 用 `input_model.model_validate` 构造 payload，handler 返回的 TaskResult 转成 JSON 可序列化结构（status/message/data/artifacts）；MCP 客户端不传 ExecutionContext，默认注入 `session_id`/`execution_id` 相同的上下文。
+- 新增 `examples/fastmcp_demo/server.py` 与 `client.py`：用假 `blade_design_tool` 演示从 ToolSpec 到 FastMCP 的完整封装，客户端经 stdio 连接后 `list_tools` 与 `call_tool` 均实测通过（返回 `status: success`、data 含 design_id 与完整参数）。
+- fastmcp 4.0.3 / mcp 2.2.0 装入系统 Python 3.13（项目要求 3.11，示例未污染 ENGINE_AGENT 依赖）；未改 `pyproject.toml`。
+
 ## 2026-09-08：全面测试并重写 BugLog
 
 - 以 8 路并行探测（意图路由规划 / Web API / 会话持久化 / Run-Artifact 产物 / 工程数值边界 / 前端 JS 模板 / 既有测试基线 / 可视化视觉审查）做了一次用户视角的全面测试，每条发现再由独立复核员重跑复现、尝试证伪：41 条原始发现 → 去重 35 条 → 保留 35 条（0 条被证伪，33 条 CONFIRMED，2 条 PARTIAL 已收窄表述）。
