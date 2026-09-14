@@ -1,0 +1,10 @@
+﻿{
+  "mcpServers": {
+    "engine-agent": {
+      "command": "D:\\ENGINE_AGENT\\scripts\\mcp_server_launch.cmd",
+      "env": {
+        "ENGINE_AGENT_FAKE_TOOLS": "1"
+      }
+    }
+  }
+}

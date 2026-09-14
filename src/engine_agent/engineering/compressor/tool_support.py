@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Mapping
-from typing import Any, get_type_hints
+from typing import Any, Optional, get_type_hints
 
 from pydantic import BaseModel, create_model
 
@@ -79,6 +79,12 @@ def input_model_from_function(function: Callable[..., Any]) -> type[BaseModel]:
             continue
         annotation = hints.get(name, Any)
         default = ... if parameter.default is inspect.Parameter.empty else parameter.default
+        # 函数带 ``from __future__ import annotations`` 时，``x: str = None``
+        # 的注解是 str 而非 Optional[str]；把带 None 默认值的字段提升为
+        # Optional，否则 pydantic 校验会拒绝缺失/为 None 的参数
+        # （``Input should be a valid string``，input: None）。
+        if default is not ... and default is None:
+            annotation = Optional[annotation]
         fields[name] = (annotation, default)
     return create_model(
         function.__name__,

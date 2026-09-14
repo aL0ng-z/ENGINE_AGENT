@@ -37,31 +37,30 @@ def _build_tool_fn(input_model: type[Any], invoke) -> Any:
     """根据 pydantic 模型字段动态生成带真实参数注解的函数。
 
     fastmcp 4.x 通过函数签名推断参数 schema，且不支持 ``**kwargs``。
-    这里用 ``exec`` 构造一个参数名/默认值/注解与 ``input_model.model_fields``
-    完全一致的函数；函数体把收到的 kwargs 交给 ``invoke`` 执行。
+    这里用 ``exec`` 构造参数名/默认值与 ``input_model.model_fields`` 一致、
+    参数注解统一为 ``Any`` 的函数；函数体把收到的 kwargs 交给 ``invoke``
+    执行。定义后把 ``__annotations__`` 覆写为真实类型对象，供 fastmcp 的
+    ``get_type_hints`` 解析，避免字符串注解在 exec 命名空间里 eval 失败。
     """
 
     arg_parts: list[str] = []
     call_parts: list[str] = []
-    for name, field in input_model.model_fields.items():
-        annotation = field.annotation
-        if annotation is None:
-            annotation = "Any"
-        if isinstance(annotation, type):
-            annotation = annotation.__name__
-        elif hasattr(annotation, "__name__"):
-            annotation = annotation.__name__
-        else:
-            annotation = "Any"
-
-        # 默认值：必填字段无默认，可选字段带默认值
+    annotations: dict[str, Any] = {}
+    # Python 语法要求默认参数后不能跟非默认参数；把必填字段排在前面，
+    # 可选字段排在后面（pydantic 不要求字段顺序，但函数签名要求）。
+    required = [n for n, f in input_model.model_fields.items() if f.is_required()]
+    optional = [n for n, f in input_model.model_fields.items() if not f.is_required()]
+    for name in [*required, *optional]:
+        field = input_model.model_fields[name]
+        # 参数注解统一写 Any，避免 exec 命名空间缺类型定义。
         if field.is_required():
-            arg = f"{name}: {annotation}"
+            arg = f"{name}: Any"
         else:
             default_repr = repr(field.get_default(call_default_factory=True))
-            arg = f"{name}: {annotation} = {default_repr}"
+            arg = f"{name}: Any = {default_repr}"
         arg_parts.append(arg)
         call_parts.append(f"'{name}': {name}")
+        annotations[name] = field.annotation if field.annotation is not None else Any
 
     args_src = ", ".join(arg_parts)
     call_src = ", ".join(call_parts)
@@ -72,9 +71,11 @@ def _build_tool_fn(input_model: type[Any], invoke) -> Any:
             return _invoke(kwargs)
         """
     )
-    namespace: dict[str, Any] = {"_invoke": invoke}
+    namespace: dict[str, Any] = {"_invoke": invoke, "Any": Any}
     exec(compile(fn_src, "<fastmcp generated>", "exec"), namespace)
-    return namespace["tool_fn"]
+    tool_fn = namespace["tool_fn"]
+    tool_fn.__annotations__ = {"return": dict, **annotations}
+    return tool_fn
 
 
 # TaskResult.data / artifacts 里可能是 Path、dataclass 等不可直接 JSON 化的值。

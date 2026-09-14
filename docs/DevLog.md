@@ -1,4 +1,14 @@
 # 开发日志
+## 2026-09-14：对比验证 LangGraph 内部编排（路径 A）与 MCP 外部 agent（路径 B）
+
+- 完成两种 agent 架构的「设计→评估→优化→几何→仿真→查状态」全链对比验证，均为 compressor 链、fake 工具、真实 LLM 规划（OPENAI_API_KEY → deepseek），两条路径全部通过：
+  - **路径 A（内部 LangGraph）**：`scripts/pathA_langgraph_test.py`，走 `create_multi_agent_app` + `/api/chat`，专家按 design→optimize→simulate→simulate_2 顺序执行，工具序列 `blade_design_tool → blade_performance_evaluation_tool → blade_optimization_tool → cfd_simulation_tool → cfd_simulation_tool`，`workflow_status: completed`。
+  - **路径 B（外部 MCP agent）**：`scripts/pathB_mcp_test.py`，经 MCP ClientSession 驱动 `scripts/mcp_server.py`（31 个工具注册到 FastMCP 4.0.3），工具序列 `blade_design_tool → blade_performance_evaluation_tool → blade_optimization_tool → geometry_preprocessing_tool → cfd_simulation_tool → cfd_status_check_tool`，调用序列由 `ENGINE_AGENT_MCP_CALL_LOG` 落盘佐证。
+- 修复 `src/engine_agent/engineering/compressor/tool_support.py` 的 `input_model_from_function`：函数带 `from __future__ import annotations` 时，`x: str = None` 的注解是 `str` 而非 `Optional[str]`，导致 pydantic 校验拒绝省略/为 None 的参数（`Input should be a valid string/integer`）。现对带 None 默认值的字段提升为 `Optional[annotation]`。此前 FastMCP 链路上 cfd_simulation_tool/status 等工具的 `task_id`/`version` 等可选参数无法省略调用，与此同源。
+- 修复 `scripts/mcp_server.py` fake `blade_design_tool` 的 `scheme_csv_paths` 键类型：`{1: ...}` → `{str(1): ...}`。checkpoint codec（`agents/session/codec.py`）要求对象键必须是字符串，int 键导致路径 A checkpoint 序列化报 `UnsupportedCheckpointValue`。
+- 关键架构差异记录：MCP 外部 agent 必须自行处理工具间 `csv_path` 文件流契约（design 产物路径 → geometry/cfd 输入）；FastMCP 4.x 的 Tool.from_function 依赖函数签名推断 schema，不支持 `**kwargs`，且 Optional 默认参数在省略时校验异常，外部 agent 需显式补非 null 值或依赖本次 Optional 提升修复。
+- 测试过程中为绕过本机 Windows 证书库损坏（aiohttp import 期 `ssl.SSLError: ASN1: NOT_ENOUGH_DATA`）写了临时 `scripts/_pathA_bootstrap.py`（monkeypatch `SSLContext._load_windows_store_certs`）；真实 LLM 调用走 httpx，不受影响。
+
 ## 2026-09-11：新增 FastMCP 工具封装适配器与端到端示例
 
 - 新增 `src/engine_agent/tooling/fastmcp.py`：`FastMcpToolAdapter` 实现既有 `McpToolAdapter` Protocol，通过 `register_tool(spec)` 把 ToolSpec 注册为 FastMCP 工具；`_build_tool_fn` 按 input_model 字段动态生成带真实注解的工具函数（fastmcp 4.x 通过函数签名推断参数 schema，不支持 `**kwargs`），`Tool.from_function(fn, name=..., description=...)` 构造 FunctionTool 后 `add_tool` 注册。
