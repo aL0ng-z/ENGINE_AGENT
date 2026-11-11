@@ -9,15 +9,16 @@ description = "Multi-agent compressor blade design, optimization, and simulation
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
-    # Keep the LangChain/LangGraph family aligned until the 1.x API migration is tested.
-    "langchain==0.3.27",
-    "langchain-core==0.3.75",
-    "langchain-openai==0.3.32",
-    # langmem 0.0.30 提供官方短程摘要接口；固定 langchain-anthropic==0.3.3
-    # 避免其较新版本把 langchain-core 抬升到 0.3.78 以上，破坏上方精确锁定。
+    # 四角色图使用官方 Agent、DeepSeek 集成与独立 SQLite checkpointer。
+    "langchain==1.4.10",
+    "langchain-core==1.7.7",
+    "langchain-openai==1.7.4",
+    "langchain-deepseek==1.1.1",
     "langmem==0.0.30",
-    "langchain-anthropic==0.3.3",
-    "langgraph==0.6.6",
+    "langchain-anthropic==1.7.10",
+    "langgraph==1.2.20",
+    "langgraph-checkpoint==4.3.1",
+    "langgraph-checkpoint-sqlite==3.1.3",
     "Flask==3.1.3",
     "flask-cors==6.0.5",
     "python-dotenv==1.2.2",

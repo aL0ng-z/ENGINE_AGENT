@@ -432,7 +432,7 @@ class _ChatWorkflow:
     def __init__(self, mode: str) -> None:
         self.mode = mode
 
-    def invoke(self, state):
+    def run_turn(self, state, **kwargs):
         if self.mode == "exception":
             raise RuntimeError("fake chat failure")
         if self.mode == "question":
@@ -461,7 +461,7 @@ class _ChatWorkflow:
 
 
 class _ArtifactBoundaryWorkflow:
-    def invoke(self, state):
+    def run_turn(self, state, **kwargs):
         return {
             **state,
             "error_message": None,
@@ -645,7 +645,7 @@ def test_chat_exception_redacts_embedded_paths_from_http_and_progress_sse(tmp_pa
 
     class FailingWorkflow:
         @staticmethod
-        def invoke(_state):
+        def run_turn(_state, **kwargs):
             raise RuntimeError(
                 f"solver failed at {windows_secret}; fallback {posix_secret} unavailable"
             )

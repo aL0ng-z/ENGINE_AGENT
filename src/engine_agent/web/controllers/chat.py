@@ -52,7 +52,9 @@ def handle_chat():
     raw_full_access_mode = data.get("full_access_mode")
     if raw_full_access_mode is not None and not isinstance(raw_full_access_mode, bool):
         return present_chat_turn_response(invalid_request("full_access_mode 必须是布尔值"))
-    workspace_component_id = str(data.get("component_id", "compressor")).strip().lower()
+    workspace_component_id = str(data.get("component_id", "performance")).strip().lower()
+    if workspace_component_id == "chief":
+        workspace_component_id = "performance"
     if not isinstance(user_message, str) or not user_message.strip():
         return present_chat_turn_response(invalid_request("请输入有效的问题"))
     if len(user_message) > services.max_user_message_chars:

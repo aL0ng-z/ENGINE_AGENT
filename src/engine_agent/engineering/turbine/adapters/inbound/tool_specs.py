@@ -62,7 +62,22 @@ class TurbineGeometryInput(TurbineTargetInput, TurbineParamsInput):
     scheme_index: int = Field(default=1, ge=1, le=100)
 
 
+class TurbineVisualizationInput(_StrictInput):
+    geometry_reference: str = Field(min_length=1)
+    scheme_index: int = Field(default=1, ge=1, le=100)
+
+
+class TurbineB2BInput(_StrictInput):
+    source_run_id: str = Field(pattern=r"^r_[0-9a-f]{16}$")
+    variable_keys: list[str] = Field(min_length=1)
+    spans: list[float] = Field(min_length=1)
+
+
 class TurbineSimulationInput(TurbineTargetInput):
+    geometry_reference: str | None = Field(
+        default=None,
+        description="已有已发布涡轮geomTurbo Artifact；提供时复用其质量通过的几何目录，不重新设计/生成",
+    )
     params_66d: list[float] | None = None
     run_optimization: bool = False
     optimization_algorithm: str = "pso"
@@ -104,6 +119,7 @@ def build_tool_specs(
     stop_handler: Callable[..., Any],
     status_handler: Callable[..., Any],
     structural_handler: Callable[..., Any],
+    postprocess_handler: Callable[..., Any],
 ) -> tuple[ToolSpec, ...]:
     """构建涡轮组件的十一个正式工具合同。"""
 
@@ -144,9 +160,17 @@ def build_tool_specs(
             "turbine_visualization_tool",
             COMPONENT_ID,
             "visualization",
-            TurbineGeometryInput,
+            TurbineVisualizationInput,
             lambda p, c: geometry_handler(p, c, runtime, kind="visualization"),
-            "生成完整两排涡轮全周几何可视化。",
+            "只展示已有geomTurbo几何的二维叶型、子午面及全周装配；不生成几何、不启动求解。",
+        ),
+        ToolSpec(
+            "turbine_b2b_tool",
+            COMPONENT_ID,
+            "visualization",
+            TurbineB2BInput,
+            lambda p, c: postprocess_handler(p, c, runtime),
+            "从当前会话指定已完成CFD运行生成B2B云图；只后处理、不启动求解。",
         ),
         ToolSpec(
             "turbine_simulation_tool",

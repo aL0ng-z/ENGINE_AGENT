@@ -845,6 +845,7 @@
       "fields": {
         "artifact_bytes": "integer",
         "chat_images": "array",
+        "collaboration_log": "array",
         "component_id": "string",
         "component_state": "object",
         "continuation": "null",
@@ -1392,6 +1393,19 @@
       "route": "/api/progress/<session_id>/snapshot",
       "scenario": "plain",
       "status": 404
+    },
+    {
+      "fields": {
+        "cancelled": "boolean",
+        "session_id": "string"
+      },
+      "id": "chat_cancel_success",
+      "method": "POST",
+      "mimetype": "application/json",
+      "path": "/api/chat/cancel",
+      "route": "/api/chat/cancel",
+      "scenario": "chat_cancel",
+      "status": 200
     }
   ],
   "contract": "engine-agent-0.3-web-route-scenarios",

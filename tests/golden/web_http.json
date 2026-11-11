@@ -169,6 +169,12 @@
       "methods": [
         "POST"
       ],
+      "route": "/api/chat/cancel"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
       "route": "/api/chat/stream"
     },
     {

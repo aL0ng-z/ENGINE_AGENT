@@ -26,12 +26,14 @@ function componentDisplayName(componentId) {
     const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
     const names = lang === 'en'
         ? {
+            chief: 'Chief',
             performance: 'Overall',
             compressor: 'Compressor',
             turbine: 'Turbine',
             combustion: 'Combustor'
         }
         : {
+            chief: '\u603b\u5e08',
             performance: '总体',
             compressor: '压气机',
             turbine: '涡轮',
@@ -41,6 +43,15 @@ function componentDisplayName(componentId) {
 }
 
 function componentAwareAgentInfo(agentId, componentId) {
+    const role = String(agentId || '').split('.')[0];
+    const specialty = String(agentId || '').split('.')[1];
+    if (['chief', 'compressor', 'combustion', 'turbine'].includes(role)) {
+        const name = componentDisplayName(role);
+        const expert = specialty && nativeExpertInfo(specialty);
+        return expert ? {...expert, name: `${name} · ${expert.name}`} : {
+            icon: '◉', name, nodeId: role === 'chief' ? 'node-chief-agent' : `node-component-${role}`
+        };
+    }
     const base = agentInfo[agentId] || { icon: '🤖', name: agentId, nodeId: null };
     const componentName = componentDisplayName(componentId);
     if (!componentName || agentId === 'user_interface') return base;
@@ -316,7 +327,7 @@ function updateAgentNodeStatus(activeAgent, componentId = '') {
     });
 
     // 设置当前活跃的Agent
-    const info = agentInfo[activeAgent];
+    const info = componentAwareAgentInfo(activeAgent, componentId);
     if (info && info.nodeId) {
         const activeNode = document.getElementById(info.nodeId);
         if (activeNode) {
@@ -329,7 +340,7 @@ function updateAgentNodeStatus(activeAgent, componentId = '') {
 // 标记Agent为已完成
 function markAgentCompleted(agentId) {
     completedAgents.add(agentId);
-    const info = agentInfo[agentId];
+    const info = componentAwareAgentInfo(agentId, '');
     if (info && info.nodeId) {
         const node = document.getElementById(info.nodeId);
         if (node) {
@@ -451,6 +462,10 @@ function addTimelineItem(fromAgent, toAgent, action, isActive = false, component
 
 // 处理Agent状态更新（从SSE接收）- 增强版
 function handleAgentStatus(data) {
+    if (data.role) {
+        handleNativeAgentStatus(data);
+        return;
+    }
     const {
         from_agent,
         to_agent,
@@ -519,6 +534,10 @@ function ensureCollaborationStatusFromResponse(logs, workflowStatus = '') {
     if (!hasLiveTimeline && Array.isArray(logs)) {
         logs.forEach(log => {
             if (!log || typeof log !== 'object') return;
+            if (log.role) {
+                handleNativeAgentStatus(log);
+                return;
+            }
             const componentId = log.component_id || log.details?.component_id || '';
             handleAgentStatus({
                 from_agent: log.from,
@@ -547,6 +566,10 @@ function updateCollaborationLog(logs) {
 
     // 倒序添加日志（新的在上方）
     logs.slice().reverse().forEach((log, idx) => {
+        if (log.role) {
+            handleNativeAgentStatus(log);
+            return;
+        }
         const componentId = log.component_id || log.details?.component_id || '';
         const fromInfo = componentAwareAgentInfo(log.from, componentId);
         const toInfo = componentAwareAgentInfo(log.to, componentId);
@@ -601,3 +624,75 @@ window.addEventListener('load', function() {
     console.log('[Init] 页面加载完成，初始化方案预览');
     SolutionPreview.init();
 });
+
+
+// Native graph events carry role, specialty and phase without inferred routing.
+function nativeExpertInfo(specialty) {
+    const names = {
+        design: ['设计', 'Design', 'design'],
+        geometry: ['几何', 'Geometry', 'geometry'],
+        evaluation: ['评估', 'Evaluation', 'evaluate'],
+        optimization: ['优化', 'Optimization', 'optimize'],
+        simulation: ['仿真', 'Simulation', 'simulate'],
+        visualization: ['展示', 'Visualization', 'visualize']
+    };
+    const spec = names[specialty];
+    if (!spec) return null;
+    const en = typeof getCurrentLang === 'function' && getCurrentLang() === 'en';
+    return {icon: '◉', name: spec[en ? 1 : 0], nodeId: 'node-' + spec[2]};
+}
+
+function handleNativeAgentStatus(data) {
+    const role = String(data.role);
+    const specialty = String(data.expert || '').split('.').pop();
+    const agentId = specialty ? role + '.' + specialty : role;
+    document.querySelectorAll('.component-agent-node, .agent-node').forEach(node => {
+        node.classList.remove('active');
+    });
+    const roleNode = document.getElementById(
+        role === 'chief' ? 'node-chief-agent' : 'node-component-' + role
+    );
+    if (roleNode) roleNode.classList.add('active');
+    const expert = nativeExpertInfo(specialty);
+    if (expert) document.getElementById(expert.nodeId)?.classList.add('active');
+    const en = typeof getCurrentLang === 'function' && getCurrentLang() === 'en';
+    const phases = {
+        decision: ['模型决策', 'Model decision'],
+        delegation: ['委派', 'Delegation'],
+        tool_start: ['工具执行', 'Tool running'],
+        tool_end: ['工具返回', 'Tool result'],
+        waiting: ['等待输入', 'Waiting'],
+        result: ['结果', 'Result']
+    };
+    const phase = phases[data.phase] || [data.phase || '', data.phase || ''];
+    const description = [phase[en ? 1 : 0], data.tool, data.message].filter(Boolean).join(' · ');
+    updateCurrentTaskDisplay(agentId, description, role);
+    const status = document.querySelector('#currentTaskDisplay .current-task-status');
+    if (status) status.textContent = phase[en ? 1 : 0];
+    document.getElementById('taskQueueDisplay').style.display = 'none';
+    if (data.phase !== 'decision' || data.message) {
+        addTimelineItem(data.from_agent || role, data.to_agent || agentId, description, true, role);
+    }
+}
+
+async function cancelAgentGraph() {
+    const button = document.getElementById('cancelGraphButton');
+    if (button) button.disabled = true;
+    try {
+        const response = await fetch('/api/chat/cancel', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({session_id: sessionId})
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Cancel failed');
+        const en = typeof getCurrentLang === 'function' && getCurrentLang() === 'en';
+        showAgentUpdateMessage(data.cancelled
+            ? (en ? 'Cancellation requested; no further graph actions will start.' : '已请求取消，图将停止后续动作。')
+            : (en ? 'No active or waiting task.' : '当前没有运行或等待中的任务。'));
+    } catch (error) {
+        showAgentUpdateMessage(error.message, 'error');
+    } finally {
+        if (button) button.disabled = false;
+    }
+}

@@ -27,6 +27,7 @@ from engine_agent.engineering.combustion.adapters.outbound.geometry_library impo
     _render_geometry,
 )
 from engine_agent.engineering.combustion.application.design import _design_handler
+from engine_agent.engineering.combustion.application.geometry import geometry_handler
 from engine_agent.engineering.combustion.application.simulate import (
     _simulation_handler,
     _simulation_paths,
@@ -74,6 +75,7 @@ def build_combustion_component(
     specs = build_tool_specs(
         runtime,
         design_handler=_design_handler,
+        geometry_handler=geometry_handler,
         visualization_handler=_visualization_handler,
         simulation_handler=_simulation_handler,
         stop_handler=_stop_handler,
@@ -87,7 +89,7 @@ def build_combustion_component(
     module = ComponentModule(
         component_id=COMPONENT_ID,
         display_name="Combustor",
-        capabilities=frozenset({"design", "visualization", "simulation"}),
+        capabilities=frozenset({"design", "geometry", "visualization", "simulation"}),
         prompt_config=MappingProxyType(
             {
                 "domain": "combustor target-driven generative design",

@@ -330,7 +330,7 @@ def test_factory_registers_six_real_blueprints_and_injected_extensions(tmp_path)
         "engine_agent_sessions",
         "engine_agent_simulation",
     }
-    assert len(list(application.url_map.iter_rules())) == 25
+    assert len(list(application.url_map.iter_rules())) == 26
     assert "/api/progress/<session_id>/snapshot" in {
         rule.rule for rule in application.url_map.iter_rules()
     }
@@ -1710,10 +1710,10 @@ def test_chat_route_uses_injected_workflow_registry_and_progress(tmp_path):
     services = WebServices.from_container(_container(tmp_path))
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             return {
                 **state,
-                "messages": [*state["messages"], AIMessage(content="finished")],
+                "messages": [*state.get("messages", []), AIMessage(content="finished")],
                 "final_result": "finished",
                 "waiting_for_user": False,
                 "error_message": None,
@@ -1757,11 +1757,11 @@ def test_chat_planning_mode_is_validated_persisted_and_restored(tmp_path):
     observed_modes: list[str] = []
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             observed_modes.append(state["planning_mode"])
             return {
                 **state,
-                "messages": [*state["messages"], AIMessage(content="finished")],
+                "messages": [*state.get("messages", []), AIMessage(content="finished")],
                 "final_result": "finished",
                 "waiting_for_user": False,
                 "error_message": None,
@@ -1826,11 +1826,11 @@ def test_full_access_mode_is_validated_persisted_and_restored(tmp_path):
     observed_modes: list[bool] = []
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             observed_modes.append(state["full_access_mode"])
             return {
                 **state,
-                "messages": [*state["messages"], AIMessage(content="finished")],
+                "messages": [*state.get("messages", []), AIMessage(content="finished")],
                 "final_result": "finished",
                 "waiting_for_user": False,
                 "error_message": None,
@@ -1912,13 +1912,13 @@ def test_chat_route_does_not_duplicate_messages_recorded_by_workflow(tmp_path):
     services = WebServices.from_container(_container(tmp_path))
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             memory = get_memory()
             memory.add_user_message(state["user_input"])
             memory.add_assistant_message("finished")
             return {
                 **state,
-                "messages": [*state["messages"], AIMessage(content="finished")],
+                "messages": [*state.get("messages", []), AIMessage(content="finished")],
                 "final_result": "finished",
                 "waiting_for_user": False,
                 "error_message": None,
@@ -1950,7 +1950,7 @@ def test_chat_persists_repeated_agent_updates_for_restore_without_deduplication(
     services = WebServices.from_container(_container(tmp_path))
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             callback = get_task_result_callback()
             assert callback is not None
             callback(
@@ -1969,7 +1969,7 @@ def test_chat_persists_repeated_agent_updates_for_restore_without_deduplication(
             )
             return {
                 **state,
-                "messages": [*state["messages"], AIMessage(content="finished")],
+                "messages": [*state.get("messages", []), AIMessage(content="finished")],
                 "final_result": "finished",
                 "waiting_for_user": False,
                 "error_message": None,
@@ -2010,7 +2010,7 @@ def test_chat_rejects_duplicate_turn_id_without_mutating_memory(tmp_path):
     services = WebServices.from_container(_container(tmp_path))
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             return {
                 **state,
                 "final_result": "finished",
@@ -2048,7 +2048,7 @@ def test_chat_persists_user_and_accepted_checkpoint_before_workflow_failure(tmp_
     observed = {}
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             persisted = container.session_repository.load(state["session_id"])
             observed["history"] = persisted["conversation_history"]
             observed["turn"] = container.session_repository.get_turn(state["turn_id"])
@@ -2104,7 +2104,7 @@ def test_waiting_checkpoint_survives_application_restart(tmp_path):
     services = WebServices.from_container(container)
 
     class WaitingWorkflow:
-        def invoke(self, state):
+        def run_turn(self, state, **kwargs):
             return {
                 **state,
                 "intent": "design",

@@ -1,0 +1,534 @@
+"""官方 Agent 子图执行四角色层级；SQLite 是唯一的图恢复位置。"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import re
+import sqlite3
+import threading
+from typing import Annotated, Any, Literal, TypedDict
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import after_model
+from langchain.agents.structured_output import ToolStrategy
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+from langchain.tools import ToolRuntime
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.config import get_config, get_stream_writer
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.types import Command, interrupt
+from pydantic import BaseModel, Field
+
+from engine_agent.core.immutable import thaw
+from engine_agent.tooling.adapters.agent_execution import current_tool_execution
+from engine_agent.tooling.contracts import ExecutionCancelled
+from engine_agent.orchestration.agent_catalog import (
+    ROLES,
+    SPECIALTIES,
+    build_agent_catalog,
+    starts_solver,
+)
+
+
+class Handoff(BaseModel):
+    goal: str = Field(description="本次委派的具体目标")
+    constraints: list[str] = Field(default_factory=list, description="包括禁止求解等用户约束")
+    input_refs: dict[str, Any] = Field(
+        default_factory=dict, description="原样传递已有方案/版本/产物和工具数据，不重新计算数值"
+    )
+    expected_output: str = ""
+    allow_solver: bool = Field(
+        default=False, description="仅用户明确请求求解时为true；展示、已有结果、禁止求解始终为false"
+    )
+
+
+class HandoffResult(BaseModel):
+    """完成委派后必须调用的最终报告；无需再次执行已完成的工程工具。"""
+
+    status: Literal["completed", "needs_input", "needs_support", "failed"]
+    summary: str
+    missing: list[str] = Field(default_factory=list)
+
+
+class Question(BaseModel):
+    question: str
+
+
+@after_model(can_jump_to=["model"])
+def sequential_calls(state, runtime):
+    """供应商忽略 parallel_tool_calls 时由官方 Agent 回到模型重新选择。
+
+    不执行批量调用，也不拆成项目自建任务队列；一次工程副作用对应一个
+    原生工具节点，保证后续确认中断不会重放同节点内先前完成的调用。
+    """
+    calls = getattr(state["messages"][-1], "tool_calls", [])
+    if len(calls) > 1:
+        return {
+            "messages": [
+                ToolMessage(
+                    content="本次调用未执行：系统按顺序处理任务。请只选择一个工具调用，等待它的反馈后再决定下一步。",
+                    tool_call_id=call["id"],
+                    status="error",
+                )
+                for call in calls
+            ],
+            "jump_to": "model",
+        }
+
+
+@after_model(can_jump_to=["model"])
+def require_handoff_result(state, runtime):
+    """思考模式不能强制 tool_choice，使用官方节点补齐结构化交接。"""
+    if not state.get("structured_response") and not getattr(
+        state["messages"][-1], "tool_calls", []
+    ):
+        return {
+            "messages": [
+                HumanMessage(
+                    content=(
+                        "请调用 HandoffResult 工具报告本次委派结果，填写 status、summary 和 missing。"
+                        "已有工程结果仍然有效，不要重新执行已经完成的工程工具。"
+                    )
+                )
+            ],
+            "jump_to": "model",
+        }
+
+
+class GraphState(TypedDict, total=False):
+    messages: Annotated[list, add_messages]
+    request: dict
+    facts: list[dict]
+    answer: str
+
+
+def _json(value):
+    return json.dumps(thaw(value), ensure_ascii=False, default=str)
+
+
+def _facts(messages):
+    facts = []
+    for message in messages:
+        if isinstance(message, ToolMessage) and isinstance(message.content, str):
+            try:
+                value = json.loads(message.content)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(value, dict):
+                if "tool_fact" in value:
+                    facts.append(value["tool_fact"])
+                facts.extend(value.get("facts", []))
+    return facts
+
+
+def _exact_parameters(text):
+    """只解析显式参数赋值语法，不据文本判断意图或部件。"""
+    from engine_agent.engineering.compressor.contracts.blade import BLADE_22D_PARAM_NAMES
+
+    values = {}
+    number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+    for name in BLADE_22D_PARAM_NAMES:
+        matches = re.findall(
+            r"(?<![\w])" + re.escape(name) + r"[\"']?\s*[:=：]\s*(" + number + r")", text
+        )
+        if len(matches) == 1:
+            values[name] = float(matches[0])
+    if len(values) == len(BLADE_22D_PARAM_NAMES):
+        return [values[name] for name in BLADE_22D_PARAM_NAMES]
+    # 也支持明确标注的 JSON 参数向量；未标注数字不猜测含义。
+    match = re.search(r"params_22d[\"']?\s*[:=：]\s*(\[[^\]]+\])", text)
+    if match:
+        try:
+            values = json.loads(match[1])
+            if len(values) == 22 and all(type(v) in (int, float) for v in values):
+                return values
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+class NativeAgentWorkflow:
+    native_checkpointing = True
+
+    def __init__(self, *, settings, checkpoint_path, model_factory=None):
+        self.settings = settings
+        path = Path(checkpoint_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(str(path), check_same_thread=False)
+        self.checkpointer = SqliteSaver(self.connection)
+        self.checkpointer.setup()
+        self.model_factory = model_factory
+        self._active = {}
+        self._lock = threading.RLock()
+
+    def close(self):
+        self.connection.close()
+
+    def cancel(self, session_id):
+        with self._lock:
+            token = self._active.get(session_id)
+            if token is not None:
+                token.cancel()
+            else:
+                self.checkpointer.delete_thread(session_id)
+        return True
+
+    def _model(self, identity, mode):
+        if self.model_factory is not None:
+            return self.model_factory(identity, mode)
+        from engine_agent.platform.chat_models import ConfiguredChatModelFactory
+
+        return ConfiguredChatModelFactory(self.settings).create_agent_model(planning_mode=mode)
+
+    def _build(self, execution, request):
+        catalog = build_agent_catalog(execution.registry)
+        agents = {}
+        locked = _exact_parameters(request.get("parameter_input", request.get("user_input", "")))
+        shared_model = (
+            self._model("chief", request.get("planning_mode", "deep"))
+            if self.model_factory is None
+            else None
+        )
+
+        def emit(identity, phase, message, **extra):
+            execution.context.check_cancelled()
+            role, _, expert = identity.partition(".")
+            get_stream_writer()(
+                {
+                    "stage": "agent_status",
+                    "role": role,
+                    "expert": expert,
+                    "active_agent": identity,
+                    "phase": phase,
+                    "message": message,
+                    **extra,
+                }
+            )
+
+        def engineering_tool(spec, identity):
+            def invoke(**payload):
+                execution.context.check_cancelled()
+                # 原始完整参数沿各层交接保留；执行时直接使用原始值，模型不抄写。
+                if (
+                    locked is not None
+                    and spec.component == "compressor"
+                    and "params_22d" in payload
+                ):
+                    if payload["params_22d"] != locked:
+                        return _json(
+                            {
+                                "status": "failed",
+                                "error": "参数与用户原始输入不符，请使用原始参数。",
+                                "params_22d": locked,
+                            }
+                        )
+                    payload["params_22d"] = list(locked)
+                if starts_solver(spec.component, spec.name, payload):
+                    if not get_config()["configurable"].get("solver_allowed", False):
+                        return _json({"status": "failed", "error": "委派约束禁止启动求解。"})
+                    if not request.get("full_access_mode", False):
+                        approval = interrupt(
+                            {
+                                "kind": "solver_confirmation",
+                                "role": catalog[identity].role,
+                                "expert": identity,
+                                "tool": spec.name,
+                                "payload": payload,
+                                "question": f"是否启动 {spec.name}？请确认或取消。",
+                            }
+                        )
+                        # 确认恢复只接受明确同意，不把任意追问当成授权。
+                        if not (
+                            approval is True
+                            or (
+                                isinstance(approval, str)
+                                and approval.strip().lower()
+                                in {"确认", "同意", "确认启动", "是", "yes", "approve"}
+                            )
+                        ):
+                            return _json(
+                                {"status": "failed", "error": "用户未授权此次求解，未启动。"}
+                            )
+                emit(identity, "tool_start", f"执行 {spec.name}", tool=spec.name)
+                try:
+                    result = execution.request_execution.invoke_tool(
+                        spec.component, spec.name, payload, state=request
+                    )
+                    fact = {
+                        "component": spec.component,
+                        "tool": spec.name,
+                        "status": result.status.value,
+                        "message": result.message,
+                        "data": thaw(result.data),
+                        "artifacts": thaw(result.artifacts),
+                    }
+                except ExecutionCancelled:
+                    raise
+                except Exception as exc:
+                    fact = {
+                        "component": spec.component,
+                        "tool": spec.name,
+                        "status": "error",
+                        "message": str(exc),
+                        "data": {},
+                    }
+                emit(
+                    identity,
+                    "tool_end",
+                    fact["message"] or fact["status"],
+                    tool=spec.name,
+                    status=fact["status"],
+                )
+                return _json({"tool_fact": fact})
+
+            return StructuredTool(
+                name=spec.name,
+                description=spec.description,
+                args_schema=spec.input_model,
+                func=invoke,
+            )
+
+        def delegate_tool(target):
+            def delegate(
+                goal, runtime: ToolRuntime, constraints=None, input_refs=None, expected_output="", allow_solver=False
+            ):
+                emit(target, "delegation", goal)
+                handoff = Handoff(
+                    goal=goal,
+                    constraints=constraints or [],
+                    input_refs=input_refs or {},
+                    expected_output=expected_output,
+                    allow_solver=allow_solver,
+                )
+                allowed = allow_solver and get_config()["configurable"].get("solver_allowed", True)
+                # 程序原样传递已完成结果，模型不需要重抄目标、边界与方案身份。
+                upstream = list(get_config()["configurable"].get("engineering_facts", []))
+                upstream.extend(_facts(runtime.state.get("messages", [])))
+                child = agents[target].invoke(
+                    {
+                        "messages": [
+                            HumanMessage(
+                                content=_json(
+                                    {
+                                        "original_request": request.get("user_input"),
+                                        "handoff": handoff.model_dump(),
+                                        "original_params_22d": locked,
+                                        "completed_context": request.get(
+                                            "component_workspaces", {}
+                                        ),
+                                        "active_design_ref": request.get("active_design_ref"),
+                                        "authoritative_tool_facts": upstream,
+                                    }
+                                )
+                            )
+                        ]
+                    },
+                    config={"configurable": {"solver_allowed": allowed, "engineering_facts": upstream}},
+                )
+                result = child.get("structured_response")
+                if result is None:
+                    raise RuntimeError(f"{target} 未返回委派结果")
+                emit(target, "result", result.summary)
+                return _json({**result.model_dump(), "facts": _facts(child["messages"])})
+
+            return StructuredTool(
+                name="delegate_" + target.replace(".", "_"),
+                description=catalog[target].description,
+                args_schema=Handoff,
+                func=delegate,
+            )
+
+        def ask_user(question):
+            emit("chief", "waiting", question)
+            return _json(
+                {"answer": interrupt({"kind": "question", "role": "chief", "question": question})}
+            )
+
+        common = (
+            "你是 EngineAgent 工程系统。依据实际工具反馈逐步决策，每次只调用一个工具。"
+            "不得同时发起多个工具调用。不得伪造工程数值、产物或成功；工具失败应返回事实。"
+            "完整参数是已有设计，不再调用设计或优化；新几何先由几何专家生成，再由可视化读取引用。"
+            "用户已给出明确现有几何路径时按工具输入合同直接展示；仅需要受管理导入时先委派几何专家。"
+            "二维叶型、子午面和参数名中的span不代表CFD后处理。已有结果云图仅使用B2B工具；缺结果应报告缺失，不能补求解。"
+            "用户的禁止求解和所有约束必须原样传递。跨部件边界数值使用工具返回的 input_refs，不能自行重新计算。"
+            "authoritative_tool_facts为程序原样传入的上游结果，优先使用其中的精确目标、边界和方案身份。"
+            "未提供的必要参数应返回needs_input，由总师统一追问；需要其他专业则返回needs_support。"
+            "无对应工具的能力如总体优化、燃烧室代理评估尚未实现，必须如实说明。燃烧室design仅从库中选型。"
+            "所有几何与结果引用、run_id、方案版本必须来自用户或工具。使用用户语言回答。"
+        )
+        for identity, definition in catalog.items():
+            tools = [
+                engineering_tool(execution.registry.get(*key), identity) for key in definition.tools
+            ]
+            tools += [delegate_tool(target) for target in definition.delegates]
+            if identity == "chief":
+                tools.append(
+                    StructuredTool(
+                        name="ask_user",
+                        description="向用户追问并等待回答",
+                        args_schema=Question,
+                        func=ask_user,
+                    )
+                )
+            missing = [s for s in SPECIALTIES if not catalog[f"{definition.role}.{s}"].tools]
+            agents[identity] = create_agent(
+                (
+                    shared_model
+                    if shared_model is not None
+                    else self._model(identity, request.get("planning_mode", "deep"))
+                ),
+                tools,
+                system_prompt=common
+                + definition.description
+                + " 仅本角色（"
+                + definition.role
+                + "）未提供工具的专业："
+                + ", ".join(missing)
+                + "；这不代表其他部件缺少相应能力。总师遇到部件请求应先委派部件角色，再由该角色委派所属专家。",
+                response_format=None if identity == "chief" else ToolStrategy(HandoffResult),
+                name=identity.replace(".", "_"),
+                middleware=[sequential_calls]
+                + ([] if identity == "chief" else [require_handoff_result]),
+            )
+
+        def chief(state):
+            execution.context.check_cancelled()
+            result = agents["chief"].invoke({"messages": state["messages"]})
+            return {
+                "messages": result["messages"],
+                "answer": result["messages"][-1].content,
+                "facts": _facts(result["messages"]),
+            }
+
+        graph = StateGraph(GraphState)
+        graph.add_node("chief", chief)
+        graph.add_edge(START, "chief")
+        graph.add_edge("chief", END)
+        return graph.compile(checkpointer=self.checkpointer)
+
+    def run_turn(self, initial_state, *, history=None, recursion_limit=128):
+        execution = current_tool_execution()
+        if execution is None:
+            raise RuntimeError("原生图必须在请求级工具执行作用域中运行")
+        session_id = execution.context.session_id
+        config = {
+            "configurable": {"thread_id": session_id},
+            "recursion_limit": max(recursion_limit, 128),
+        }
+        # 先从原生 checkpoint 读取中断上下文；业务库的旧队列不参与恢复。
+        saved = self.checkpointer.get_tuple(config)
+        request = deepcopy(dict(initial_state))
+        # get_state 才是判断原生待恢复任务的权威接口。
+        graph = self._build(execution, request)
+        snapshot = graph.get_state(config)
+        pending = bool(snapshot.next)
+        if pending:
+            request = deepcopy(snapshot.values.get("request") or request)
+            request["planning_mode"] = initial_state.get(
+                "planning_mode", request.get("planning_mode", "deep")
+            )
+            request["full_access_mode"] = initial_state.get("full_access_mode", False)
+            if _exact_parameters(initial_state.get("user_input", "")) is not None:
+                request["parameter_input"] = initial_state["user_input"]
+            # 恢复仍使用新请求的执行标识，工程数据引用保持原样。
+            for key in ("session_id", "turn_id", "execution_id"):
+                request[key] = initial_state.get(key)
+            graph = self._build(execution, request)
+            graph_input = Command(resume=initial_state.get("user_input", ""), update={"request": request})
+        else:
+            messages = []
+            if not saved:
+                for item in history or []:
+                    if item.get("content") and item.get("role") in {"user", "assistant"}:
+                        cls = HumanMessage if item["role"] == "user" else AIMessage
+                        messages.append(cls(content=str(item["content"])))
+            user_input = initial_state.get("user_input", "")
+            if not messages or messages[-1].content != user_input:
+                messages.append(HumanMessage(content=user_input))
+            graph_input = {"messages": messages, "request": request, "facts": [], "answer": ""}
+        with self._lock:
+            self._active[session_id] = execution.context.cancellation_token
+        interrupts = []
+        events = []
+        try:
+            for _namespace, mode, event in graph.stream(
+                graph_input, config, stream_mode=["updates", "custom"], subgraphs=True
+            ):
+                execution.context.check_cancelled()
+                if mode == "custom":
+                    execution.context.report(**event)
+                    events.append(event)
+                elif mode == "updates" and "__interrupt__" in event:
+                    interrupts.extend(event["__interrupt__"])
+            snapshot = graph.get_state(config)
+            output = deepcopy(dict(initial_state))
+            output.update(
+                component_id="chief",
+                current_agent="chief",
+                waiting_for_user=False,
+                pending_interaction=None,
+                final_result=snapshot.values.get("answer", ""),
+                error_message=None,
+                native_graph=True,
+                native_checkpointing=True,
+            )
+            output["collaboration_log"] = events
+            self._project_facts(output, snapshot.values.get("facts", []))
+            if interrupts:
+                value = interrupts[0].value
+                output.update(
+                    waiting_for_user=True,
+                    user_question=value.get("question", "请提供更多信息"),
+                    pending_agent=value.get("expert", "chief"),
+                    pending_interaction=value,
+                )
+            return output
+        except ExecutionCancelled:
+            self.checkpointer.delete_thread(session_id)
+            raise
+        finally:
+            with self._lock:
+                self._active.pop(session_id, None)
+
+    @staticmethod
+    def _project_facts(output, facts):
+        """只保存业务事实和公开产物，模型协议消息留在图数据库。"""
+        workspaces = deepcopy(output.get("component_workspaces") or {})
+        output["tool_results"] = facts
+        for fact in facts:
+            component = fact["component"]
+            data = fact.get("data") or {}
+            workspace = workspaces.setdefault(component, {})
+            workspace.setdefault("tool_results", {})[fact["tool"]] = fact
+            output["workspace_component_id"] = component
+            if fact.get("status") in {"success", "partial"}:
+                component_state = workspace.setdefault("component_state", {})
+                for key, value in data.items():
+                    if not key.startswith("_") and value is not None:
+                        component_state[key] = deepcopy(value)
+                output["component_state"] = component_state
+            if data.get("views"):
+                workspace["_visualization_all_schemes"] = deepcopy(data["views"])
+                output["_visualization_all_schemes"] = deepcopy(data["views"])
+            for key in (
+                "visualization_path",
+                "visualization_json_path",
+                "active_design_ref",
+                "design_params",
+            ):
+                if data.get(key):
+                    output[key] = data[key]
+                    workspace[key] = data[key]
+            # 工程工具通常使用 image/json_path，映射至现有展示接口。
+            for source, target in (
+                ("image_path", "visualization_path"),
+                ("json_path", "visualization_json_path"),
+            ):
+                if data.get(source):
+                    output[target] = data[source]
+                    workspace[target] = data[source]
+        output["component_workspaces"] = workspaces

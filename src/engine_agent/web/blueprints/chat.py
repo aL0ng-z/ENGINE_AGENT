@@ -31,6 +31,22 @@ def chat():
     return handle_chat()
 
 
+@blueprint.route("/api/chat/cancel", methods=["POST"])
+def cancel_chat():
+    """取消图中的后续动作；工程求解器仍通过已有的安全停止入口处理。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "请求体必须是 JSON 对象"}), 400
+    try:
+        session_id = validate_session_id(data.get("session_id", "default"))
+    except ValueError as exc:
+        return jsonify({"error": sanitize_public_text(str(exc))}), 400
+    services = get_web_services()
+    workflow = services.runtime_config.workflow
+    cancelled = bool(workflow and workflow.cancel(session_id))
+    return jsonify({"cancelled": cancelled, "session_id": session_id})
+
+
 def _display_history(memory) -> list[dict]:
     records: list[dict] = []
     pending: dict | None = None

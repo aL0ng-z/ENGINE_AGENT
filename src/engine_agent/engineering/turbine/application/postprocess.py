@@ -12,7 +12,24 @@ from engine_agent.engineering.component_runtime import (
 )
 from engine_agent.engineering.turbine.runtime import TurbineRuntime, _run_root
 from engine_agent.engineering.turbine.domain.identity import COMPONENT_ID
-from engine_agent.tooling.contracts import ExecutionContext
+from engine_agent.tooling.contracts import (
+    ExecutionContext,
+    ExecutionCancelled,
+    TaskResult,
+    TaskStatus,
+)
+
+
+def b2b_tool_handler(payload, context, runtime):
+    try:
+        data = render_b2b_contour(runtime, context, **payload.model_dump())
+        return TaskResult(TaskStatus.SUCCESS, message=data.get("message", ""), data=data)
+    except ExecutionCancelled:
+        raise
+    except Exception as exc:
+        return TaskResult(
+            TaskStatus.ERROR, message=str(exc), data={"error": str(exc), "solver_started": False}
+        )
 
 
 def render_b2b_contour(

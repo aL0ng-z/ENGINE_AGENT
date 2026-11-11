@@ -138,6 +138,8 @@ _FEATURE_BUILDERS = (
     ("visualization.tool", "build_tool_spec"),
     ("optimization.tool", "build_tool_spec"),
     ("geometry.tool", "build_tool_spec"),
+    ("geometry.managed_tools", "build_tool_specs"),
+    ("visualization.postprocess_tool", "build_tool_spec"),
     ("cfd.tool", "build_tool_specs"),
     ("characteristic.tool", "build_tool_spec"),
     ("structural.tool", "build_tool_specs"),

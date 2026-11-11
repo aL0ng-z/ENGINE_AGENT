@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import ipaddress
+import atexit
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from langchain_core.messages import AIMessage, HumanMessage
 
 from engine_agent.orchestration.adapters.langgraph.state import MultiAgentState
-from engine_agent.orchestration.adapters.langgraph.graph import create_multi_agent_app
+from engine_agent.platform.paths import RuntimePaths
 from engine_agent.platform.settings import Settings, load_settings
 
 from .state import SessionStateService
@@ -31,11 +33,21 @@ class RuntimeConfigService:
     ) -> None:
         self.state = state
         self.settings_factory = settings_factory or load_settings
-        self.workflow_factory = workflow_factory or create_multi_agent_app
+        self.workflow_factory = workflow_factory or self._create_workflow
         self.connection_tester = connection_tester or self._test_connection
         self.settings = self.settings_factory()
         self.workflow: Any | None = None
         self.initialized = False
+
+    def _create_workflow(self):
+        from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
+
+        workflow = NativeAgentWorkflow(
+            settings=self.settings,
+            checkpoint_path=RuntimePaths.from_settings(self.settings).state_dir / "agent_graph.sqlite3",
+        )
+        atexit.register(workflow.close)
+        return workflow
 
     def validate_base_url(self, base_url: str) -> str:
         if not isinstance(base_url, str) or not base_url.strip() or len(base_url) > 2048:
@@ -82,16 +94,11 @@ class RuntimeConfigService:
 
     @staticmethod
     def _test_connection(api_key: str, base_url: str, model_name: str) -> None:
-        from langchain_openai import ChatOpenAI
+        from engine_agent.platform.chat_models import ConfiguredChatModelFactory
 
-        test_llm = ChatOpenAI(
-            model=model_name,
-            api_key=api_key,
-            base_url=base_url,
-            temperature=0.0,
-            timeout=30.0,
-            max_retries=0,
-        )
+        test_llm = ConfiguredChatModelFactory(SimpleNamespace(
+            openai_model_name=model_name, openai_api_key=api_key, openai_base_url=base_url,
+        )).create_agent_model(planning_mode="fast", max_retries=0)
         result = test_llm.invoke([HumanMessage(content="测试连接")])
         if not result or not result.content:
             raise RuntimeError("API测试调用失败：未能获取有效响应")
@@ -169,6 +176,8 @@ class RuntimeConfigService:
             self.initialized = previous_initialized
             raise
         print("[Web] 多智能体工作流已初始化")
+        if previous_workflow is not self.workflow and callable(getattr(previous_workflow, "close", None)):
+            previous_workflow.close()
         return model_name
 
     @staticmethod

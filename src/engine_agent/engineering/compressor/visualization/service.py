@@ -332,6 +332,55 @@ def _render_assembly(
     }
 
 
+def visualize_existing_geometry(
+    geometry_reference: str,
+    *,
+    runtime: RuntimeProtocol,
+    context: Any,
+) -> dict[str, Any]:
+    """纯展示入口：消费明确几何，绝不补生成或启动求解。"""
+    from engine_agent.engineering.geometry_references import resolve_geometry_reference
+
+    source = resolve_geometry_reference(geometry_reference, context, component="compressor")
+    with _binding(runtime, context) as bound:
+        bound.check_cancelled()
+        source_reference = (
+            geometry_reference
+            if geometry_reference.startswith("/api/artifacts/")
+            else bound.publish_artifact(source, category="geometry")
+        )
+        diagnostics = _render_section_meridional(str(source), runtime=runtime, context=bound)
+        _report(
+            "visualization_image",
+            50,
+            diagnostics["message"],
+            context=bound,
+            reporter=None,
+            image_path=diagnostics["image_path"],
+            json_path="",
+            label="二维叶型截面与子午面",
+        )
+        bound.check_cancelled()
+        rendered = _render_assembly(str(source), runtime=runtime, context=bound)
+        rendered["diagnostic_image_path"] = diagnostics["image_path"]
+        rendered["diagnostic_summary"] = diagnostics
+        rendered["views"] = _ordered_geometry_views(diagnostics, rendered, scheme_label="已有几何")
+        rendered["geometry_reference"] = source_reference
+        rendered["geomturbo_path"] = source_reference
+        rendered["solver_started"] = False
+        _report(
+            "visualization_image",
+            100,
+            rendered["message"],
+            context=bound,
+            reporter=None,
+            image_path=rendered["image_path"],
+            json_path=rendered["json_path"],
+            label="完整离心压气机",
+        )
+        return rendered
+
+
 def visualize_from_params(
     params_22d: list[float],
     scheme_name: str = "custom",

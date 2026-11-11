@@ -25,6 +25,9 @@ TOOL_NAMES = (
     "characteristic_line_tool",
     "structural_simulation_tool",
     "structural_status_check_tool",
+    "compressor_geometry_tool",
+    "compressor_geometry_import_tool",
+    "compressor_b2b_tool",
 )
 
 TOOL_CAPABILITIES: Mapping[str, str] = MappingProxyType(
@@ -40,6 +43,9 @@ TOOL_CAPABILITIES: Mapping[str, str] = MappingProxyType(
         "characteristic_line_tool": "simulation",
         "structural_simulation_tool": "simulation",
         "structural_status_check_tool": "simulation",
+        "compressor_geometry_tool": "geometry",
+        "compressor_geometry_import_tool": "geometry",
+        "compressor_b2b_tool": "visualization",
     }
 )
 COMPRESSOR_CAPABILITIES = frozenset(TOOL_CAPABILITIES.values())
@@ -54,6 +60,8 @@ _RUN_KINDS: Mapping[str, str] = MappingProxyType(
         "cfd_simulation_tool": "cfd",
         "characteristic_line_tool": "characteristic",
         "structural_simulation_tool": "structural",
+        "compressor_geometry_tool": "geomturbo",
+        "compressor_geometry_import_tool": "geometry_import",
     }
 )
 

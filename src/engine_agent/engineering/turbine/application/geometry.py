@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from typing import Any
+from pathlib import Path
+import shutil
 
 from engine_agent.engineering.component_runtime import (
     artifact_payload,
@@ -13,6 +15,7 @@ from engine_agent.engineering.component_runtime import (
 )
 from engine_agent.engineering.turbine.adapters.inbound.tool_specs import (
     TurbineGeometryInput,
+    TurbineVisualizationInput,
 )
 from engine_agent.engineering.turbine.adapters.outbound.geometry_library import (
     _find_geomturbo,
@@ -26,11 +29,17 @@ from engine_agent.engineering.turbine.geometry_preview import (
 )
 from engine_agent.engineering.turbine.pipeline import run_geometry_stage
 from engine_agent.engineering.turbine.runtime import TurbineRuntime, _pipeline_settings
-from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
+from engine_agent.tooling.contracts import (
+    ExecutionContext,
+    ExecutionCancelled,
+    TaskResult,
+    TaskStatus,
+)
+from engine_agent.engineering.geometry_references import resolve_geometry_reference
 
 
 def _geometry_handler(
-    payload: TurbineGeometryInput,
+    payload: TurbineGeometryInput | TurbineVisualizationInput,
     context: ExecutionContext,
     runtime: TurbineRuntime,
     *,
@@ -53,20 +62,46 @@ def _geometry_handler(
                 run_id=run.run_id,
                 generation_id=run.run_id,
             )
-        table = _write_design_table(
-            run.bundle_dir / "geometry" / "input" / "design_table.csv",
-            payload.params_66d,
-            payload.target(),
+        context.check_cancelled()
+        if kind == "geometry":
+            table = _write_design_table(
+                run.bundle_dir / "geometry" / "input" / "design_table.csv",
+                payload.params_66d,
+                payload.target(),
+            )
+            result = run_geometry_stage(
+                table,
+                run.bundle_dir,
+                settings=_pipeline_settings(runtime, run.bundle_dir.parent),
+                run_id=run.bundle_dir.name,
+            )
+            if len(result.downstream_case_ids) != 1:
+                raise RuntimeError("涡轮参数化几何未通过质量门控")
+            geomturbo = _find_geomturbo(run.bundle_dir)
+            records = publish_component_run(
+                run, result_name="turbine_geometry", include_all_files=True
+            )
+            reference = artifact_url_for_name(records, Path(geomturbo).name)
+            return TaskResult(
+                TaskStatus.SUCCESS,
+                message="涡轮几何已生成，尚未绘图或求解",
+                data={
+                    "component_id": COMPONENT_ID,
+                    "run_id": run.run_id,
+                    "params_66d": payload.params_66d,
+                    "target": payload.target(),
+                    "geometry_reference": reference,
+                    "selected_scheme_index": payload.scheme_index,
+                    "artifacts": artifact_payload(records),
+                    "solver_started": False,
+                },
+                artifacts={"geometry": reference} if reference else {},
+            )
+        geomturbo = resolve_geometry_reference(
+            payload.geometry_reference, context, component=COMPONENT_ID
         )
-        result = run_geometry_stage(
-            table,
-            run.bundle_dir,
-            settings=_pipeline_settings(runtime, run.bundle_dir.parent),
-            run_id=run.bundle_dir.name,
-        )
-        if len(result.downstream_case_ids) != 1:
-            raise RuntimeError("涡轮参数化几何未通过质量门控")
-        geomturbo = _find_geomturbo(run.bundle_dir)
+        if not payload.geometry_reference.startswith("/api/artifacts/"):
+            shutil.copy2(geomturbo, run.bundle_dir / geomturbo.name)
         diagnostic_summary = render_turbine_diagnostics(
             geomturbo,
             run.bundle_dir / "turbine_2d_sections_meridional.png",
@@ -120,9 +155,12 @@ def _geometry_handler(
             data={
                 "component_id": COMPONENT_ID,
                 "run_id": run.run_id,
-                "params_66d": payload.params_66d,
-                "design_params": params_by_name(payload.params_66d),
-                "target": payload.target(),
+                "geometry_reference": (
+                    payload.geometry_reference
+                    if payload.geometry_reference.startswith("/api/artifacts/")
+                    else artifact_url_for_name(records, geomturbo.name)
+                ),
+                "solver_started": False,
                 "selected_scheme_index": payload.scheme_index,
                 "visualization_path": image_url,
                 "visualization_json_path": json_url,
@@ -156,6 +194,9 @@ def _geometry_handler(
                 if value
             },
         )
+    except ExecutionCancelled as exc:
+        fail_component_run(run, exc)
+        raise
     except Exception as exc:
         fail_component_run(run, exc)
         return TaskResult(

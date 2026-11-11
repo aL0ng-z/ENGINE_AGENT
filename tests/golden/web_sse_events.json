@@ -12,6 +12,7 @@
     "display_target": "string",
     "error_code": "string",
     "event_id": "string",
+    "expert": "string",
     "generation_id": "string",
     "history_path": [
       "null",
@@ -41,6 +42,7 @@
       "string"
     ],
     "retryable": "boolean",
+    "role": "string",
     "run_id": "string",
     "scheme_index": "integer",
     "selected": "boolean",
@@ -59,6 +61,7 @@
     "task_type": "string",
     "thinking_type": "string",
     "token_usage": "object",
+    "tool": "string",
     "total_schemes": "integer",
     "version": [
       "integer",

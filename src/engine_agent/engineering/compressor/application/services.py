@@ -319,6 +319,8 @@ class CompressorServices:
         if result_path is None:
             repository = manager.repository
             explicit = repository.get_run(source_run_id) if source_run_id else None
+            if source_run_id and not isinstance(explicit, Mapping):
+                raise RuntimeError("明确指定的 CFD 来源运行不存在")
             runs = (
                 [explicit]
                 if isinstance(explicit, Mapping)

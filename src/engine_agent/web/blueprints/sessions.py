@@ -99,15 +99,16 @@ def _checkpoint_continuation(checkpoint: dict | None) -> dict | None:
     continuation = {
         "stage": checkpoint["stage"],
         "revision": checkpoint.get("revision"),
-        "resumable": checkpoint["stage"] == "waiting",
+        "resumable": (
+            checkpoint["stage"] == "waiting"
+            and bool((checkpoint.get("state") or {}).get("native_checkpointing"))
+        ),
     }
     state = checkpoint.get("state")
     if isinstance(state, dict):
         for key in (
             "pending_agent",
             "user_question",
-            "task_queue",
-            "current_task_index",
         ):
             if key in state:
                 continuation[key] = state[key]
@@ -750,6 +751,8 @@ def restore_session(session_id):
         requested_component_id = (
             str(request.args.get("component_id") or latest_component_id).strip().lower()
         )
+        if requested_component_id == "chief":
+            requested_component_id = str(restored_state.get("workspace_component_id") or "performance")
         if requested_component_id not in COMPONENT_IDS:
             return (
                 jsonify(
@@ -814,6 +817,7 @@ def restore_session(session_id):
                     "component_state": selected_workspace.get("component_state") or {},
                     "design_params": selected_workspace.get("design_params"),
                     "conversation_history": snapshot.get("conversation_history", []),
+                    "collaboration_log": restored_state.get("collaboration_log", []),
                     "task_count": len(snapshot.get("task_executions", [])),
                     "design_count": len(design_tasks),
                     "has_design": (selected_workspace.get("design_params") is not None),

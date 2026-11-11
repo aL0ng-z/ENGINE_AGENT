@@ -310,52 +310,33 @@ def test_compress_after_context_length_returns_rebuilt_context():
 # ==================== Section 1: state/memory atomicity through the chat layer ====================
 
 
-def test_chat_turn_rolls_back_memory_on_node_failure(tmp_path):
-    """节点 2 修改 Memory 后异常：state、Memory 恢复到节点 1。"""
+def test_native_chat_failure_preserves_history_without_business_graph_checkpoint(tmp_path):
     from engine_agent.bootstrap import create_application_container
     from engine_agent.platform import Settings
     from engine_agent.web.app import create_app
+    from engine_agent.web.services import WebServices
 
-    settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
-    container = create_application_container(settings)
-    services = __import__(
-        "engine_agent.web.services", fromlist=["WebServices"]
-    ).WebServices.from_container(container)
-    observed = {}
+    container = create_application_container(Settings.from_env({}, project_root=tmp_path, warn_legacy=False))
+    services = WebServices.from_container(container)
 
-    class FailingStreamWorkflow:
-        def stream(self, *args, **kwargs):
-            # 节点 1 成功写入 state，随后节点 2 修改 Memory 后抛异常。
-            memory = services.container.session_registry.get("atomic-failure")
-            memory.add_assistant_message("node-1-result")
-            yield {
-                **args[0],
-                "final_result": "node-1-done",
-                "error_message": None,
-                "waiting_for_user": False,
-            }
-            memory.add_assistant_message("node-2-partial")
-            observed["node2_memory"] = len(memory.conversation_history)
-            raise RuntimeError("node 2 failed after modifying memory")
+    class FailingWorkflow:
+        native_checkpointing = True
 
-    services.runtime_config.workflow = FailingStreamWorkflow()
-    response = (
-        create_app({"TESTING": True}, services=services, initialize=False)
-        .test_client()
-        .post(
-            "/api/chat",
-            json={"session_id": "atomic-failure", "message": "start", "language": "zh"},
-        )
+        def run_turn(self, state, **kwargs):
+            assert state["component_id"] == "chief"
+            assert "task_queue" not in state
+            raise RuntimeError("model connection failed")
+
+    services.runtime_config.workflow = FailingWorkflow()
+    response = create_app({"TESTING": True}, services=services, initialize=False).test_client().post(
+        "/api/chat", json={"session_id": "native-failure", "message": "start"},
     )
-
     assert response.status_code == 500
-    restored = services.container.session_registry.get("atomic-failure")
-    # 失败节点的未完成 Memory 写入被回滚：只保留用户消息 + 节点 1 的结果。
-    contents = [item["content"] for item in restored.conversation_history]
-    assert "start" in contents
-    assert "node-1-result" in contents
-    assert "node-2-partial" not in contents
-    # terminal checkpoint 恢复到节点 1 的 state。
-    checkpoint = container.session_repository.get_checkpoint("atomic-failure")
+    assert "model connection failed" in response.get_json()["error"]
+    history = services.container.session_registry.get("native-failure").conversation_history
+    assert [item["content"] for item in history] == ["start"]
+    checkpoint = container.session_repository.get_checkpoint("native-failure")
     assert checkpoint["stage"] == "terminal"
-    assert checkpoint["state"]["final_result"] == "node-1-done"
+    assert "messages" not in checkpoint["state"]
+    assert "task_queue" not in checkpoint["state"]
+    container.close()

@@ -20,6 +20,9 @@ const I18N = {
     
     // 翻译表
     translations: {
+        "agent_short_geometry": {"zh": "几何", "en": "Geometry"},
+        "agent_short_visualize": {"zh": "展示", "en": "Visualize"},
+        "cancel_graph": {"zh": "取消任务", "en": "Cancel task"},
         // ==================== 页面标题和状态 ====================
         "page_title": {
             "zh": "航空发动机生成式设计平台",
@@ -30,8 +33,8 @@ const I18N = {
             "en": "Multi-Agent Collaboration Active"
         },
         "planning_mode_label": {
-            "zh": "规划模式",
-            "en": "Planning mode"
+            "zh": "思考模式",
+            "en": "Thinking mode"
         },
         "planning_mode_deep": {
             "zh": "深度思考",
@@ -42,20 +45,20 @@ const I18N = {
             "en": "Fast mode"
         },
         "planning_mode_deep_title": {
-            "zh": "统一智能规划，适合复杂、模糊和多步骤任务",
-            "en": "Unified intelligent planning for complex, ambiguous and multi-step tasks"
+            "zh": "开启 DeepSeek 原生思考",
+            "en": "Enable DeepSeek native thinking"
         },
         "planning_mode_fast_title": {
-            "zh": "确定性本地规划，适合明确的常见任务",
-            "en": "Deterministic local planning for clear, common tasks"
+            "zh": "关闭 DeepSeek 原生思考",
+            "en": "Disable DeepSeek native thinking"
         },
         "planning_mode_deep_hint": {
-            "zh": "统一智能规划，适合复杂和多步骤任务",
-            "en": "Unified intelligent planning for complex and multi-step tasks"
+            "zh": "开启模型原生思考，逐步调用工具",
+            "en": "Native thinking enabled; iterative tool use"
         },
         "planning_mode_fast_hint": {
-            "zh": "本地规则规划，适合明确的常见任务",
-            "en": "Local rule planning for clear, common tasks"
+            "zh": "关闭模型原生思考，逐步调用工具",
+            "en": "Native thinking disabled; iterative tool use"
         },
         "full_access_mode": {
             "zh": "完全访问",
@@ -74,8 +77,8 @@ const I18N = {
             "en": "👋 Start with the Complete Aircraft Engine"
         },
         "welcome_desc": {
-            "zh": "先定义总体飞行工况和推力目标；总体方案完成后，系统自动形成压气机、燃烧室和涡轮的设计目标及进出口条件。",
-            "en": "Define the overall flight condition and thrust target first. The resulting overall scheme supplies design targets and inlet/outlet interfaces to the compressor, combustor and turbine."
+            "zh": "所有请求先交给总师；可提供总体目标、已有方案或完整部件参数，由总师组织相关专家逐步处理。",
+            "en": "Every request starts with the Chief. Provide overall targets, an existing scheme or complete component parameters; the Chief delegates to the appropriate experts."
         },
         "welcome_kicker": {
             "zh": "目标驱动整机协同设计",
@@ -98,8 +101,8 @@ const I18N = {
             "en": "Overall Design"
         },
         "welcome_overall_desc": {
-            "zh": "航空发动机总体生成式设计、性能计算及协同优化",
-            "en": "Generative overall aero-engine design, performance calculation and collaborative optimization"
+            "zh": "总体设计、性能计算、弱耦合与装配展示",
+            "en": "Overall design, performance calculation, weak coupling and assembly views"
         },
         "welcome_compressor_title": {
             "zh": "压气机设计",
@@ -114,8 +117,8 @@ const I18N = {
             "en": "Combustor Design"
         },
         "welcome_combustion_desc": {
-            "zh": "燃烧室生成式设计、建模、仿真及优化",
-            "en": "Generative combustor design, modeling, simulation and optimization"
+            "zh": "燃烧室库选型、几何导出、展示与 Fluent 仿真",
+            "en": "Combustor library selection, geometry export, visualization and Fluent simulation"
         },
         "welcome_turbine_title": {
             "zh": "涡轮设计",

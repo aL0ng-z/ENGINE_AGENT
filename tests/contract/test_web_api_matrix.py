@@ -39,7 +39,10 @@ class _Workflow:
     def __init__(self, mode: str = "response") -> None:
         self.mode = mode
 
-    def invoke(self, state):
+    def cancel(self, session_id):
+        return True
+
+    def run_turn(self, state, **kwargs):
         if self.mode == "exception":
             raise RuntimeError("fake workflow failure")
         if self.mode == "question":

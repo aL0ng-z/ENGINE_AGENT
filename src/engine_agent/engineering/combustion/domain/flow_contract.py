@@ -17,6 +17,7 @@ COMPONENT_ID = "combustion"
 
 TOOL_NAMES = (
     "combustion_design_tool",
+    "combustion_geometry_tool",
     "combustion_visualization_tool",
     "combustion_simulation_tool",
     "combustion_solve_stop_tool",

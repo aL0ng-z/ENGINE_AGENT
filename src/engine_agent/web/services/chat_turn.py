@@ -8,17 +8,14 @@ from datetime import datetime, timezone
 import json
 from uuid import uuid4
 
-from engine_agent.orchestration.adapters.langgraph.entries import resolve_component_intent
 from engine_agent.agents.session import use_session_registry
 from engine_agent.agents.session._utils import ensure_message_id as _ensure_message_id
 from engine_agent.agents.session.revision import RevisionTracker
-from engine_agent.agents.session.runner import run_multi_agent_workflow
 from engine_agent.agents.session.workspace import attach_component_workspace
 from engine_agent.orchestration.adapters.langgraph.state import GRAPH_RECURSION_LIMIT
 from engine_agent.tooling.adapters.agent_execution import new_execution_id
 from engine_agent.application.ports.workflow_runner import WorkflowRunOutcome
 from engine_agent.application.turns.handle_chat_turn import HandleChatTurn
-from engine_agent.orchestration.adapters.langgraph.state_factory import build_accepted_state
 from engine_agent.platform.public_payload import (
     public_artifact_url_or_none,
     sanitize_public_payload,
@@ -26,6 +23,7 @@ from engine_agent.platform.public_payload import (
 )
 
 from .runtime import RuntimeConfigService
+from .native_state import build_native_accepted_state, project_native_display
 
 
 def _now() -> str:
@@ -267,18 +265,15 @@ class WebWorkflowRunner:
         recursion_limit: int,
         revision_tracker,
     ) -> WorkflowRunOutcome:
-        result = run_multi_agent_workflow(
-            workflow,
+        final_state = project_native_display(workflow.run_turn(
             initial_state,
-            memory=memory,
-            persist_memory=persist_memory,
+            history=memory.conversation_history,
             recursion_limit=recursion_limit,
-            revision_tracker=revision_tracker,
-        )
+        ))
+        persist_memory()
         from engine_agent.tooling.adapters.agent_execution import current_tool_execution
 
         execution = current_tool_execution()
-        final_state = dict(result.state) if result.state is not None else None
         if execution is not None and final_state is not None:
             run_ids = list(final_state.get("_turn_run_ids") or [])
             for run_id in execution.request_execution.run_ids:
@@ -287,11 +282,10 @@ class WebWorkflowRunner:
             final_state["_turn_run_ids"] = run_ids
         return WorkflowRunOutcome(
             state=final_state,
-            recovery_state=result.recovery_state,
-            recovery_memory=result.recovery_memory,
-            failed=result.failed,
-            node_count=result.node_count,
-            error=result.error,
+            recovery_state=None,
+            recovery_memory=None,
+            failed=False,
+            node_count=0,
         )
 
 
@@ -337,8 +331,8 @@ def build_chat_turn_use_case(services) -> HandleChatTurn:
         ids=WebIdGenerator(),
         graph_recursion_limit=GRAPH_RECURSION_LIMIT,
         settings=services.runtime_config.settings,
-        build_state=build_accepted_state,
-        resolve_component=resolve_component_intent,
+        build_state=build_native_accepted_state,
+        resolve_component=lambda *_args, **_kwargs: "chief",
         attach_workspace=attach_component_workspace,
         extract_final=RuntimeConfigService.extract_final_message,
         stamp_messages=_stamp_new_messages,

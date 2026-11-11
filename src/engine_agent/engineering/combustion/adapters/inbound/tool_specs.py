@@ -61,6 +61,7 @@ def build_tool_specs(
     runtime: CombustionRuntime,
     *,
     design_handler: Callable[..., Any],
+    geometry_handler: Callable[..., Any],
     visualization_handler: Callable[..., Any],
     simulation_handler: Callable[..., Any],
     stop_handler: Callable[..., Any],
@@ -75,7 +76,15 @@ def build_tool_specs(
             "design",
             CombustionDesignInput,
             lambda payload, context: design_handler(payload, context, runtime),
-            "依据燃烧效率、总压损失、温升和空气流量目标生成燃烧室方案。",
+            "依据目标从现有燃烧室几何库选型；不是参数化生成或代理性能评估。",
+        ),
+        ToolSpec(
+            "combustion_geometry_tool",
+            COMPONENT_ID,
+            "geometry",
+            CombustionVisualizationInput,
+            lambda payload, context: geometry_handler(payload, context, runtime),
+            "导出所选几何库方案的现有STEP文件为Artifact；不生成新几何，不启动求解。",
         ),
         ToolSpec(
             "combustion_visualization_tool",
@@ -83,7 +92,7 @@ def build_tool_specs(
             "visualization",
             CombustionVisualizationInput,
             lambda payload, context: visualization_handler(payload, context, runtime),
-            "生成完整燃烧室环形几何预览。",
+            "读取所选库方案已有STEP并绘制完整燃烧室环形预览；不生成几何、不启动求解。",
         ),
         ToolSpec(
             "combustion_simulation_tool",

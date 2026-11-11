@@ -88,14 +88,14 @@
                         <div class="welcome-card welcome-card-engine">
                             <span class="engine-welcome-kicker" data-i18n="welcome_kicker">目标驱动整机协同设计</span>
                             <h2 data-i18n="welcome">👋 从航空发动机整机设计开始</h2>
-                            <p data-i18n="welcome_desc">先定义总体飞行工况和推力目标；总体方案完成后，系统自动形成压气机、燃烧室和涡轮的设计目标及进出口条件。</p>
+                            <p data-i18n="welcome_desc">所有请求先交给总师；可提供总体目标、已有方案或完整部件参数，由总师组织相关专家逐步处理。</p>
                             <div class="engine-design-path" data-i18n-title="welcome_flow_label">
                                 <button type="button" class="engine-design-entry recommended" onclick="setEngineDesignHint('performance')">
                                     <span class="engine-design-step">01</span>
                                     <span class="engine-design-icon agent-component-icon agent-component-icon--overall" aria-hidden="true"></span>
                                     <span class="engine-design-copy">
                                         <strong><span data-i18n="welcome_overall_title">总体设计</span><span class="engine-design-badge" data-i18n="welcome_recommended">推荐起点</span></strong>
-                                        <small data-i18n="welcome_overall_desc">航空发动机总体生成式设计、性能计算及协同优化</small>
+                                        <small data-i18n="welcome_overall_desc">总体设计、性能计算、弱耦合与装配展示</small>
                                     </span>
                                 </button>
                                 <button type="button" class="engine-design-entry" onclick="setEngineDesignHint('compressor')">
@@ -111,7 +111,7 @@
                                     <span class="engine-design-icon agent-component-icon agent-component-icon--combustion" aria-hidden="true"></span>
                                     <span class="engine-design-copy">
                                         <strong data-i18n="welcome_combustion_title">燃烧室设计</strong>
-                                        <small data-i18n="welcome_combustion_desc">燃烧室生成式设计、建模、仿真及优化</small>
+                                        <small data-i18n="welcome_combustion_desc">燃烧室库选型、几何导出、展示与 Fluent 仿真</small>
                                     </span>
                                 </button>
                                 <button type="button" class="engine-design-entry" onclick="setEngineDesignHint('turbine')">
@@ -189,10 +189,11 @@
                         <span aria-hidden="true">⚡</span>
                         <span data-i18n="planning_mode_fast">快速模式</span>
                     </button>
-                    <span class="planning-mode-hint" id="planningModeHint" data-i18n="planning_mode_deep_hint">统一智能规划，适合复杂和多步骤任务</span>
+                    <span class="planning-mode-hint" id="planningModeHint" data-i18n="planning_mode_deep_hint">开启模型原生思考，逐步调用工具</span>
                 </div>
                 <div class="input-wrapper">
                     <textarea id="userInput" data-i18n-placeholder="input_placeholder" placeholder="输入您的设计需求..." rows="1"></textarea>
+                    <button id="cancelGraphButton" type="button" onclick="cancelAgentGraph()" data-i18n="cancel_graph">取消任务</button>
                     <button id="sendButton">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M22 2L11 13M22 2L15 22L11 13L2 9L22 2Z"/>
@@ -386,10 +387,6 @@
                 </div>
                 <div class="agent-hierarchy-branch" aria-hidden="true"></div>
                 <div class="component-agent-grid" id="componentAgentNodes">
-                    <div class="component-agent-node" id="node-component-performance" data-component="performance">
-                        <span class="component-agent-icon agent-component-icon agent-component-icon--overall" aria-hidden="true"></span>
-                        <span data-i18n="overall_agent">总体智能体</span>
-                    </div>
                     <div class="component-agent-node" id="node-component-compressor" data-component="compressor">
                         <span class="component-agent-icon agent-component-icon agent-component-icon--compressor" aria-hidden="true"></span>
                         <span data-i18n="compressor_agent">压气机智能体</span>
@@ -412,9 +409,9 @@
                 <!-- Agent 节点状态展示 -->
                 <div class="agent-flow-container">
                     <div class="agent-nodes" id="agentNodes">
-                        <div class="agent-node" id="node-coordinator" data-agent="coordinator">
-                            <span class="agent-icon">◉</span>
-                            <span data-i18n="agent_short_coordinator">规划</span>
+                        <div class="agent-node" id="node-geometry" data-agent="geometry_expert">
+                            <span class="agent-icon">G</span>
+                            <span data-i18n="agent_short_geometry">几何</span>
                         </div>
                         <div class="agent-node" id="node-design" data-agent="design_expert">
                             <span class="agent-icon">◉</span>
@@ -432,14 +429,9 @@
                             <span class="agent-icon">◉</span>
                             <span data-i18n="agent_short_simulate">验证</span>
                         </div>
-                        <!-- 隐藏节点：后端仍会推送这些agent状态，保留DOM避免JS报错 -->
-                        <div class="agent-node" id="node-visualize" data-agent="visualization_expert" style="display:none;">
+                        <div class="agent-node" id="node-visualize" data-agent="visualization_expert">
                             <span class="agent-icon">◉</span>
-                            <span>可视化</span>
-                        </div>
-                        <div class="agent-node" id="node-chat" data-agent="chat_expert">
-                            <span class="agent-icon">◉</span>
-                            <span data-i18n="agent_short_chat">知识</span>
+                            <span data-i18n="agent_short_visualize">展示</span>
                         </div>
                     </div>
                 </div>

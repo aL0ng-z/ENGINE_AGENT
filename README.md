@@ -7,7 +7,7 @@ EngineAgent 是一个由 LangGraph 编排的航空发动机多部件设计与仿
 - 涡轮；
 - 燃烧室。
 
-网页只有一套前端。工作区通过下拉菜单切换部件，仿真监控和仿真结果也在同一页面按部件筛选。
+网页只有一套前端。总师统一接收请求，并委派压气机、燃烧室、涡轮角色或自己的总体专家；四个角色共用六类专家定义与官方 Agent 执行机制。工作区选择提供上下文，仿真监控和结果仍按工程组件筛选。当前生产入口采用原生 Agent 图，开发阶段和验收记录见 [实施计划](docs/PLAN.md)。
 
 ## 功能概览
 
@@ -29,13 +29,15 @@ EngineAgent 是一个由 LangGraph 编排的航空发动机多部件设计与仿
 
 ### 离心压气机
 
-压气机沿用原有 11 个工具入口，生产链已从轴流方案替换为离心压气机：
+压气机提供 14 个正式工具入口，生产链使用离心压气机：
 
 - 唯一设计契约为 `centrifugal-22d-v1`，叶根和叶顶各 11 个参数；
 - 设计、版本、优化和工程任务统一使用 `params_22d`；
 - 原生性能指标为流量 `MassOut`、总压比 `PressRatio`、等熵效率 `IsEff2`；
 - FM-CFG 负责目标驱动生成，ViT 负责性能预测；
 - 几何包含主叶片、分流叶片、径向扩压器、轴向扩压器、轮毂和机匣；
+- 完整参数可独立生成几何，明确指定的 geomTurbo 可受管理导入；二维叶型、子午面及三维展示只读取已有几何；
+- 已有 CFD 的 B2B 云图使用独立后处理工具，缺少结果时不补启动求解；
 - 全周叶片数为 11、11、23、65，交互场景使用基础网格和旋转实例；
 - CFD 覆盖叶轮、径向扩压器和轴向扩压器三个计算域；
 - 结构链为 `Blade_DTrans.exe → Blade_mesh.exe → Solve_3D20.exe`。
@@ -48,6 +50,7 @@ EngineAgent 是一个由 LangGraph 编排的航空发动机多部件设计与仿
 
 - 生成式设计、代理模型评估和 PSO/GA/DE 等优化；
 - 两排叶片、轮毂和机匣的全周参数化几何；
+- 几何生成与展示分离，仿真可复用具有质量清单的明确已有几何，B2B 工具只消费已有 CFD 结果；
 - NUMECA AutoGrid 17.1 网格；
 - CFX 21.2 设计点求解和 CFD-Post 后处理；
 - 热—离心结构计算，转速在写入结构边界前转换为 rad/s；
@@ -57,11 +60,11 @@ EngineAgent 是一个由 LangGraph 编排的航空发动机多部件设计与仿
 
 ### 燃烧室
 
-燃烧室在产品界面中统一称为“目标驱动生成式设计”。当前版本根据效率、总压损失、温升和空气流量目标，从 10 个已有几何方案中生成一个设计方案；未来生成模型可在不改变工具和前端契约的情况下替换当前方案生成实现。
+燃烧室当前使用 10 项已有几何库选型，记录效率、总压损失、温升和空气流量目标。当前选型由候选数量和 seed 控制，目标不参与随机选型；没有参数化生成算法、独立代理评估或优化器。
 
 燃烧室提供：
 
-- 目标驱动方案生成；
+- 库内方案选择和已有 STEP 几何导出；
 - 完整环形燃烧室几何预览；
 - Fluent 21.2 固定设计点仿真与后处理；
 - 仿真停止和状态查询。
@@ -112,9 +115,10 @@ ENGINE_AGENT_CFX_MAX_ITERATIONS=100
 系统以模块化单体组织：`composition` 装配应用依赖，`application` 管理对话和计划执行，`orchestration` 组织智能体、规划与展示，`engineering` 实现总体、压气机、燃烧室和涡轮的工程能力，`tooling`/`platform` 连接工具、配置、进程和存储。
 
 - 应用装配入口：`composition/container.py`；Flask 工厂：`web/factory.py`。
-- 工作流和专家实现：`orchestration/adapters/langgraph/`。
+- 生产工作流：`orchestration/adapters/langgraph/native_graph.py`；角色、专家与 36 个工具的许可映射：`orchestration/agent_catalog.py`。
+- 模型使用官方 `ChatDeepSeek`；`planning_mode=fast/deep` 分别关闭/开启原生思考，均由 LLM 决策。图恢复由独立的 `state/agent_graph.sqlite3` 与官方 `SqliteSaver` 管理。
 - 会话、SQLite 和多轮上下文的实际实现：`agents/session/`。
-- 完整系统图、模块职责、执行流程和数据关系见 [项目架构](docs/ARCHITECTURE.md)。
+- 系统图、模块职责、执行流程、四角色与六类专家、完整工具清单及能力限制统一见 [项目架构](docs/ARCHITECTURE.md)。旧规则规划与计划执行模块保留为兼容库，不再决定 Web 新请求的生产路由。
 
 ## 启动网页
 
@@ -130,12 +134,12 @@ conda run -n turbo-agent python -c "from engine_agent.cli import web_main; raise
 
 ## 开发验证
 
-非外部测试在收集前隔离默认 Settings、SQLite 和运行目录，并拒绝访问真实 `.env`、`var`、网络或商业程序。三项仍依赖本机 WP100 资产的测试通过 `external_assets` 单独排除；外部验收待另行授权。全部使用现有 `turbo-agent`，不安装或升级依赖：
+非外部测试在收集前隔离默认 Settings、SQLite 和运行目录，并拒绝访问真实 `.env`、`var`、网络或商业程序。依赖本机资产的测试通过 `external_assets` 单独排除；商业求解器验收另行遵守授权边界。使用 `turbo-agent` 环境及 `pyproject.toml` 锁定的 LangChain/LangGraph 1.x、DeepSeek 与 SQLite 集成依赖：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\src"
 conda run -n turbo-agent python -m pytest -q --ignore=tests/external
-conda run -n turbo-agent python -m pytest -q tests/contract/test_agent_routing.py
+conda run -n turbo-agent python -m pytest -q tests/integration/test_native_geometry_tools.py
 conda run -n turbo-agent python -m pytest -q tests/contract/test_architecture_boundaries.py
 ```
 

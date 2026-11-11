@@ -39,6 +39,7 @@ from engine_agent.engineering.turbomachinery_characteristics import (
     write_wp100_characteristic,
 )
 from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
+from engine_agent.engineering.geometry_references import resolve_geometry_reference
 
 
 def _artifact_url_ending_with(records: Any, suffix: str) -> str | None:
@@ -420,6 +421,25 @@ def _simulation_handler(
             analysis_type="characteristic" if run_characteristic else "cfd",
             target_task=("turbine_characteristic" if run_characteristic else "turbine_cfd"),
         )
+        geometry_source = None
+        if payload.geometry_reference:
+            if payload.run_optimization:
+                raise ValueError("使用已有几何时不能同时重新优化参数")
+            source = resolve_geometry_reference(
+                payload.geometry_reference, context, component=COMPONENT_ID
+            )
+            geometry_source = next(
+                (
+                    parent
+                    for parent in source.parents
+                    if (parent / "geometry_stage_manifest.json").is_file()
+                ),
+                None,
+            )
+            if geometry_source is None:
+                raise ValueError(
+                    "已有几何缺少质量通过的 geometry_stage_manifest.json，不能直接用于仿真"
+                )
         result = run_turbine_pipeline(
             case_id=run.bundle_dir.name,
             target_mass_flow=target["mass_flow"],
@@ -431,6 +451,7 @@ def _simulation_handler(
             run_cfd_design_point=True,
             run_characteristic=run_characteristic,
             initial_params_66d=payload.params_66d,
+            geometry_source=geometry_source,
             inlet_total_temperature_k=payload.inlet_total_temperature_k,
             inlet_total_pressure_pa=payload.inlet_total_pressure_pa,
             outlet_static_pressure_pa=payload.outlet_static_pressure_pa,

@@ -11,6 +11,7 @@ TOOL_NAMES = (
     "turbine_optimization_tool",
     "turbine_geometry_tool",
     "turbine_visualization_tool",
+    "turbine_b2b_tool",
     "turbine_simulation_tool",
     "turbine_characteristic_line_tool",
     "turbine_solve_stop_tool",

@@ -228,6 +228,11 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
 
             // 恢复对话记录到界面
             const restoredCount = restoreConversation ? restoreConversationMessages(data.conversation_history || []) : 0;
+            if (restoreConversation && typeof ensureCollaborationStatusFromResponse === 'function') {
+                const terminalStatus = data.last_turn_status === 'succeeded'
+                    ? 'completed' : data.last_turn_status;
+                ensureCollaborationStatusFromResponse(data.collaboration_log || [], terminalStatus);
+            }
             if (typeof finalizeAgentUpdateGroup === 'function') finalizeAgentUpdateGroup();
 
             // 恢复仅在聊天区展示的流场云图；这些图片不进入几何图库。

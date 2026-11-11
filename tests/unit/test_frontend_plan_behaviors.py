@@ -28,6 +28,44 @@ def _run_node(script: str, *args: Path) -> str:
     return completed.stdout.strip()
 
 
+def test_session_restore_replays_collaboration_and_keeps_terminal_status():
+    source = WEB_ROOT / "static" / "js" / "app" / "sessions.js"
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert/strict');
+const source = fs.readFileSync(process.argv[1], 'utf8');
+const start = source.indexOf('async function tryRestoreSession(');
+const end = source.indexOf('async function startNewSession(', start);
+const events = [{role: 'compressor', expert: 'geometry', phase: 'tool_end', message: 'geometry ready'}];
+const seen = [];
+const context = vm.createContext({
+    sessionRestoreRequest: 0, sessionViewEpoch: 0, sessionId: 'restored',
+    activeComponentId: 'compressor', COMPONENT_CONFIG: {compressor: {}},
+    PLANNING_MODES: ['fast', 'deep'], SESSION_ID_PATTERN: /^[a-z]+$/,
+    sessionStorage: {getItem() { return null; }, setItem() {}},
+    resetSessionBoundView() {}, resetWorkspaceBoundView() {}, persistActiveSession() {},
+    setPlanningMode() {}, setFullAccessMode: async () => {}, updateComponentWorkspace() {},
+    restoreConversationMessages() { return 0; },
+    ensureCollaborationStatusFromResponse(logs, status) { seen.push({logs, status}); },
+    fetch: async () => ({ok: true, json: async () => ({
+        status: 'success', component_id: 'compressor', planning_mode: 'fast',
+        conversation_history: [], collaboration_log: events, last_turn_status: 'succeeded'
+    })}),
+    console: {log() {}}, encodeURIComponent
+});
+vm.runInContext(source.slice(start, end), context);
+(async () => {
+    assert.equal(await vm.runInContext("tryRestoreSession('restored', {skipExistenceCheck: true})", context), true);
+    assert.deepEqual(seen, [{logs: events, status: 'completed'}]);
+    await vm.runInContext("tryRestoreSession('restored', {skipExistenceCheck: true, restoreConversation: false})", context);
+    assert.equal(seen.length, 1);
+    process.stdout.write('ok');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    assert _run_node(script, source) == "ok"
+
+
 def test_solution_refresh_keeps_trailing_commit_and_force_refreshes_immediately():
     source = WEB_ROOT / "static" / "js" / "app" / "solutions.js"
     script = r"""

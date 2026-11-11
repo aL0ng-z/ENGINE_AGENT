@@ -51,10 +51,7 @@ def test_real_visualization_tool_returns_registered_artifact_urls(tmp_path, monk
     monkeypatch.setattr(
         geometry_step,
         "generate_geometry_from_params",
-        lambda *_args, **_kwargs: {
-            "status": "success",
-            "geomturbo_file": str(geomturbo),
-        },
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("展示不得生成几何")),
     )
 
     def fake_render(_path, *, runtime, context):
@@ -80,7 +77,7 @@ def test_real_visualization_tool_returns_registered_artifact_urls(tmp_path, monk
     )
 
     result = build_tool_spec(runtime).invoke(
-        {"params_22d": list(BLADE_22D_BASELINE)}, context
+        {"geometry_reference": str(geomturbo)}, context
     )
 
     assert result.status is TaskStatus.SUCCESS
@@ -93,12 +90,15 @@ def test_real_visualization_tool_returns_registered_artifact_urls(tmp_path, monk
         "diagnostic_image_path",
         "diagnostic_summary",
         "views",
+        "geometry_reference",
+        "solver_started",
+        "geomturbo_path",
     }
-    assert result.data["image_path"] == "/api/artifacts/a_0000000000000001"
-    assert result.data["json_path"] == "/api/artifacts/a_0000000000000002"
+    assert result.data["image_path"] == "/api/artifacts/a_0000000000000002"
+    assert result.data["json_path"] == "/api/artifacts/a_0000000000000003"
     assert result.artifacts == {}
-    assert [call[4] for call in store.calls] == ["images", "images"]
-    assert [call[0].suffix for call in store.calls] == [".png", ".json"]
+    assert [call[4] for call in store.calls] == ["geometry", "images", "images"]
+    assert [call[0].suffix for call in store.calls] == [".geomTurbo", ".png", ".json"]
     assert all(
         call[1:4]
         == ("session_1", "task_20260720_120000", "task_20260720_120000")

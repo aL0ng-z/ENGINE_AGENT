@@ -196,13 +196,14 @@ class HandleChatTurn:
             presentation_sink = self._make_presentation_sink(session_id, turn_id)
             execution_metadata = {
                 "settings": self._settings,
-                "checkpoint_callback": self._repository.build_checkpoint_callback(
+            }
+            if not getattr(workflow, "native_checkpointing", False):
+                execution_metadata["checkpoint_callback"] = self._repository.build_checkpoint_callback(
                     session_id=session_id,
                     turn_id=turn_id,
                     execution_id=execution_id,
                     revision_tracker=revision_tracker,
-                ),
-            }
+                )
             if presentation_sink is not None:
                 execution_metadata["presentation_sink"] = presentation_sink
 

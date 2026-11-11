@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import MappingProxyType
 from functools import partial
-from engine_agent.engineering.turbine.application.postprocess import render_b2b_contour
+from engine_agent.engineering.turbine.application.postprocess import render_b2b_contour, b2b_tool_handler
 from engine_agent.engineering.turbine.adapters.outbound.boundaries import (
     read_design_boundary_conditions,
 )
@@ -128,6 +128,7 @@ def build_turbine_component(
         stop_handler=_stop_handler,
         status_handler=_status_handler,
         structural_handler=_structural_handler,
+        postprocess_handler=b2b_tool_handler,
     )
 
     def register_tools(registry: ToolRegistry) -> None:

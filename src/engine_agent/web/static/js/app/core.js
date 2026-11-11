@@ -267,8 +267,8 @@ function syncPlanningModeControls() {
         hint.textContent = typeof t === 'function'
             ? t(key)
             : planningMode === 'deep'
-                ? '统一智能规划，适合复杂和多步骤任务'
-                : '本地规则规划，适合明确的常见任务';
+                ? '开启模型原生思考，逐步调用工具'
+                : '关闭模型原生思考，逐步调用工具';
     }
 }
 
@@ -421,8 +421,8 @@ const hintTexts = Object.freeze({
     },
     combustion: {
         design: {
-            zh: '根据当前总体方案派生的燃烧室设计目标和进出口条件，生成3个燃烧室方案并展示全部完整几何',
-            en: 'Use the current overall scheme\'s combustor targets and interfaces to generate three combustor schemes and show all complete geometries'
+            zh: '根据当前总体方案的燃烧室目标和边界，从现有库中选择3个燃烧室方案并展示完整几何',
+            en: 'Use the current overall scheme\'s combustor targets and interfaces to select three combustor schemes from the existing library and show their complete geometries'
         },
         evaluate: {
             zh: '对当前燃烧室方案执行固定设计点仿真，使用24核',

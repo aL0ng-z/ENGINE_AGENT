@@ -1,6 +1,6 @@
 {
   "contract": "engine-agent-0.1-langchain-tools",
-  "count": 11,
+  "count": 14,
   "tools": [
     {
       "input_schema": {
@@ -106,18 +106,15 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "params_22d": {
-            "items": {
-              "type": "number"
-            },
-            "maxItems": 22,
-            "minItems": 22,
-            "title": "Params 22D",
-            "type": "array"
+          "geometry_reference": {
+            "description": "已生成/导入的geomTurbo Artifact引用或明确现有文件路径",
+            "minLength": 1,
+            "title": "Geometry Reference",
+            "type": "string"
           }
         },
         "required": [
-          "params_22d"
+          "geometry_reference"
         ],
         "title": "blade_visualization_tool",
         "type": "object"
@@ -702,6 +699,88 @@
         "type": "object"
       },
       "name": "structural_status_check_tool"
+    },
+    {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "params_22d": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 22,
+            "minItems": 22,
+            "title": "Params 22D",
+            "type": "array"
+          },
+          "scheme_name": {
+            "default": "custom",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Scheme Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "params_22d"
+        ],
+        "title": "CompressorGeometryInput",
+        "type": "object"
+      },
+      "name": "compressor_geometry_tool"
+    },
+    {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "geomturbo_path": {
+            "minLength": 1,
+            "title": "Geomturbo Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "geomturbo_path"
+        ],
+        "title": "CompressorGeometryImportInput",
+        "type": "object"
+      },
+      "name": "compressor_geometry_import_tool"
+    },
+    {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "source_run_id": {
+            "pattern": "^r_[0-9a-f]{16}$",
+            "title": "Source Run Id",
+            "type": "string"
+          },
+          "spans": {
+            "items": {
+              "type": "number"
+            },
+            "minItems": 1,
+            "title": "Spans",
+            "type": "array"
+          },
+          "variable_keys": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Variable Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source_run_id",
+          "variable_keys",
+          "spans"
+        ],
+        "title": "B2BInput",
+        "type": "object"
+      },
+      "name": "compressor_b2b_tool"
     }
   ]
 }

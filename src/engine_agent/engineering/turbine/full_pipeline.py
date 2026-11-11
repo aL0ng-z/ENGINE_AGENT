@@ -73,8 +73,28 @@ from .postprocess import (
 
 from .full_pipeline_contracts import TurbineConditionResult, TurbinePipelineResult
 
-
 _CASE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _copy_existing_geometry(source: Path, destination: RunContext):
+    """复制已通过质量门控的几何输入，不修改原运行，也不重建几何。"""
+    from .pipeline.geometry_stage import _read_manifest, _validate_reusable_geometry
+    from .pipeline.contracts import GeometryStageResult
+
+    source = Path(source).resolve()
+    manifest = _read_manifest(source / "geometry_stage_manifest.json")
+    case_ids = tuple(str(value) for value in manifest["case_ids"])
+    accepted = tuple(str(value) for value in manifest["downstream_case_ids"])
+    if len(accepted) != 1:
+        raise ValueError("已有几何必须包含唯一质量通过的涡轮方案")
+    _validate_reusable_geometry(
+        RunContext(str(manifest["run_id"]), source.parent), case_ids, accepted
+    )
+    shutil.copytree(source, destination.geometry_dir, dirs_exist_ok=True)
+    manifest["run_id"] = destination.run_id
+    output = destination.geometry_dir / "geometry_stage_manifest.json"
+    atomic_write_json(output, manifest)
+    return GeometryStageResult(destination.root, output, case_ids, accepted)
 
 
 def _notify_progress(
@@ -103,6 +123,7 @@ def run_turbine_pipeline(
     run_cfd_design_point: bool = True,
     run_characteristic: bool = True,
     initial_params_66d: Sequence[float] | None = None,
+    geometry_source: Path | None = None,
     inlet_total_temperature_k: float | None = None,
     inlet_total_pressure_pa: float | None = None,
     outlet_static_pressure_pa: float | None = None,
@@ -179,7 +200,18 @@ def run_turbine_pipeline(
     monitor_lifecycle = None
     execution_errors: list[str] = []
     try:
-        if initial_params_66d is None:
+        if geometry_source is not None:
+            if run_optimization:
+                raise ValueError("已有几何不能与重新优化同时执行")
+            result.design = TurbineDesignResult(
+                status="success",
+                message="使用明确的已有几何，不调用设计/评估模型",
+                target=dict(target),
+                selected_params_66d=[],
+                predicted_performance={},
+                generated_count=0,
+            )
+        elif initial_params_66d is None:
             result.design = run_turbine_design_stage(
                 target=target,
                 output_dir=run_context.design_dir,
@@ -237,17 +269,20 @@ def run_turbine_pipeline(
 
         _notify_progress(progress_callback, "geometry_start")
         final_parameters = run_context.geometry_input_dir / "design_table.csv"
-        result.selected_parameters_csv = _write_final_parameters_csv(
-            final_parameters,
-            result.selected_params_66d,
-            target,
-        )
-        result.geometry = run_geometry_stage(
-            result.selected_parameters_csv,
-            run_dir,
-            settings=settings,
-            run_id=normalized_case_id,
-        )
+        if geometry_source is not None:
+            result.geometry = _copy_existing_geometry(geometry_source, run_context)
+        else:
+            result.selected_parameters_csv = _write_final_parameters_csv(
+                final_parameters,
+                result.selected_params_66d,
+                target,
+            )
+            result.geometry = run_geometry_stage(
+                result.selected_parameters_csv,
+                run_dir,
+                settings=settings,
+                run_id=normalized_case_id,
+            )
         geometry_ids = tuple(result.geometry.downstream_case_ids)
         if (
             len(geometry_ids) != 1
