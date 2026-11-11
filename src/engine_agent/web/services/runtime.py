@@ -44,7 +44,7 @@ class RuntimeConfigService:
 
         workflow = NativeAgentWorkflow(
             settings=self.settings,
-            checkpoint_path=RuntimePaths.from_settings(self.settings).state_dir / "agent_graph.sqlite3",
+            checkpoint_path=RuntimePaths.from_settings(self.settings).graph_state_db,
         )
         atexit.register(workflow.close)
         return workflow

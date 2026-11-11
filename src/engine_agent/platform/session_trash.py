@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from engine_agent.core.identifiers import validate_session_id
 
 from .paths import RuntimePaths
+from .native_checkpoints import delete_native_thread
 
 
 class SessionTrashError(RuntimeError):
@@ -255,6 +256,9 @@ class SessionTrashManager:
         )
         move = self._move(trash_root, staging)
         try:
+            delete_native_thread(
+                self._contained(self.runtime_paths.graph_state_db), safe_session
+            )
             if not self.repository.purge_trashed_session(safe_session):
                 raise SessionTrashError(f"session purge was rejected: {safe_session}")
         except Exception:

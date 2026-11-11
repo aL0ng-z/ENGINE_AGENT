@@ -996,7 +996,10 @@ def test_characteristic_scheme_root_is_manifested_as_an_artifact_url(tmp_path):
         container.runtime_paths.data_dir / result_manifest["relative_path"]
     ).read_text(encoding="utf-8")
     assert str(tmp_path) not in result_document
-    assert result_document.count("artifact-manifest://") >= 3
+    assert "artifact-manifest://" not in result_document
+    document = json.loads(result_document)
+    published_root = (container.runtime_paths.data_dir / result_manifest["relative_path"]).parent
+    assert (published_root / document["result"]["data"]["multi_speed_plot"]).is_file()
 
 
 def test_versioned_design_operation_registers_directory_and_key_file(tmp_path):

@@ -26,7 +26,7 @@ def test_application_results_have_no_http_policy_and_ids_are_injected(
     monkeypatch.setattr(WebIdGenerator, "new_turn_id", lambda self: "injected-turn")
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **_kwargs):
             assert state["turn_id"] == "injected-turn"
             return {**state, "final_result": "done", "waiting_for_user": False}
 

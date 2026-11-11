@@ -113,7 +113,10 @@ def test_run_cfd_solve_reports_actual_monitor_port_and_cleans_handles(monkeypatc
         **_kwargs,
     ):
         del self, executable
-        assert Path(definition_file) == def_path
+        private_definition = Path(definition_file)
+        assert private_definition == Path(output_directory) / def_path.name
+        assert private_definition != def_path
+        assert private_definition.read_bytes() == def_path.read_bytes()
         (Path(output_directory) / f"{fullname}.res").write_text("result", encoding="utf-8")
         return FakeRunningCommand()
 
@@ -153,6 +156,8 @@ def test_run_cfd_solve_reports_actual_monitor_port_and_cleans_handles(monkeypatc
 
     assert solve_dir.is_dir()
     assert result["status"] == "success"
+    assert Path(result["def_path"]) == solve_dir / def_path.name
+    assert def_path.read_text(encoding="utf-8") == "definition"
     assert result["web_monitor_url"] == "https://monitor.example.test:54321/view"
     solve_start = next(
         event for event in sink.events if event.get("stage") == "simulation_solve_start"

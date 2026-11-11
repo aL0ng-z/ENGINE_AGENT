@@ -85,6 +85,10 @@ def progress_snapshot(session_id):
                 "session_id": session_id,
                 "turn_id": turn_id,
                 "turn_status": turn.get("status"),
+                "workflow_status": (
+                    "completed" if turn.get("status") == "succeeded" else turn.get("status")
+                ),
+                "issues": state.get("issues", []) if state.get("turn_id") == turn_id else [],
                 **services.progress.snapshot(session_id, turn_id),
                 "conversation_history": memory.get("conversation_history", []),
                 "component_workspaces": state.get("component_workspaces", {}),

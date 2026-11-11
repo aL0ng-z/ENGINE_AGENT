@@ -23,7 +23,7 @@ def request_turbine_stop_details(
             "matched_stop_handles": 0,
             "matched_run_ids": [],
             "stop_state": "idle",
-            "stop_confirm_timeout_seconds": (runtime.settings.cfx_stop_confirm_timeout_seconds),
+            "stop_confirm_timeout_seconds": None,
         }
     record = repository.get_run(run_id)
     if (
@@ -35,7 +35,7 @@ def request_turbine_stop_details(
             "matched_stop_handles": 0,
             "matched_run_ids": [],
             "stop_state": "idle",
-            "stop_confirm_timeout_seconds": (runtime.settings.cfx_stop_confirm_timeout_seconds),
+            "stop_confirm_timeout_seconds": None,
         }
     directories = sorted(_run_root(runtime, run_id).glob("cfd/solve/**/*.dir"))
     executable = _path(
@@ -54,12 +54,29 @@ def request_turbine_stop_details(
         except (OSError, subprocess.SubprocessError):
             continue
         stopped += int(completed.returncode == 0)
-    return {
+    details = {
         "matched_stop_handles": len(directories),
         "matched_run_ids": [run_id] if directories else [],
         "stop_state": (
-            "graceful_stopping" if stopped else ("stop_requested" if directories else "idle")
+            "graceful_stopping" if stopped else ("stop_error" if directories else "idle")
         ),
-        "stop_confirm_timeout_seconds": (runtime.settings.cfx_stop_confirm_timeout_seconds),
+        "stop_confirm_timeout_seconds": None,
         "stopped": stopped,
     }
+    if directories:
+        repository.add_run_event(
+            run_id,
+            "stop_requested" if stopped else "stop_failed",
+            session_id=session_id,
+            stage="stopping",
+            status=details["stop_state"],
+            detail={
+                **details,
+                "message": (
+                    "涡轮 CFX 停止命令已接受，等待求解结束。"
+                    if stopped
+                    else "涡轮 CFX 停止命令执行失败。"
+                ),
+            },
+        )
+    return details

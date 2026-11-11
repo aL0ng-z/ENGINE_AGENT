@@ -109,6 +109,7 @@ def test_compressor_post_result_uses_projection_and_preserves_raw(monkeypatch) -
         lambda: SimpleNamespace(
             settings=SimpleNamespace(
                 cfx_solve_partitions=30,
+                cfx_min_iterations=100,
                 cfx_max_iterations=10,
                 demo_performance_projection=True,
             )
@@ -124,6 +125,7 @@ def test_compressor_post_result_uses_projection_and_preserves_raw(monkeypatch) -
         performance_projection_seed="video-seed",
     )
 
+    assert result["status"] == "success", result.get("message")
     post = result["results"]["post"]
     assert post["raw_performance"] == raw
     assert result["raw_performance"] == raw

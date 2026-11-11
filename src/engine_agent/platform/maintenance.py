@@ -18,6 +18,7 @@ from engine_agent.tooling.contracts import RunContext
 
 from .paths import RuntimePaths, validate_run_id
 from .run_manager import ArtifactRecord, RunManager
+from .session_trash import SessionTrashManager
 
 _DATABASE_TABLES = (
     "sessions",
@@ -951,7 +952,14 @@ class StorageMaintenance:
         purge_sessions = self._expired_trash_sessions()
         purged_sessions: list[str] = []
         if apply:
+            session_trash_paths = {
+                self._relative(self.runtime_paths.trash_dir / session_id)
+                for session_id in purge_sessions
+            }
             for candidate in candidates:
+                if candidate["path"] in session_trash_paths:
+                    # 已登记会话须先清图和业务记录，再删除文件；与 Web 共用顺序。
+                    continue
                 path = self._contained(candidate["path"])
                 if not path.exists():
                     continue
@@ -992,10 +1000,13 @@ class StorageMaintenance:
                     )
             for session_id in purge_sessions:
                 trash_path = self._contained(self.runtime_paths.trash_dir / session_id)
-                if trash_path.exists():
-                    continue
-                if self.repository.purge_trashed_session(session_id):
-                    purged_sessions.append(session_id)
+                had_files = trash_path.exists()
+                result = SessionTrashManager(self.runtime_paths, self.repository).purge(session_id)
+                purged_sessions.append(session_id)
+                if result["warning"]:
+                    skipped_apply.append({"session_id": session_id, "reason": result["warning"]})
+                elif had_files:
+                    removed.append(self._relative(trash_path))
         return {
             "operation": "prune",
             "dry_run": not apply,

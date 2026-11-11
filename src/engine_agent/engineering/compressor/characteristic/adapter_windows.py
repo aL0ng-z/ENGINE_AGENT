@@ -371,7 +371,7 @@ def run_cfx_characteristic_solve_post(
             solve_result = None
             while running_command.running:
                 if running_command.timed_out:
-                    solve_result = running_command.wait()
+                    solve_result = running_command.terminate_tree(timed_out=True)
                     break
                 if stop_event.is_set():
                     cfd_paths = getattr(runtime.paths, "cfd", None)

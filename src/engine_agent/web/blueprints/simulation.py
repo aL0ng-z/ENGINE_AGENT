@@ -14,6 +14,14 @@ from engine_agent.platform.public_payload import sanitize_public_text
 
 blueprint = Blueprint("engine_agent_simulation", __name__)
 
+_STOP_TOOLS = {
+    "cfd": ("compressor", "cfd_solve_stop_tool"),
+    "characteristic": ("compressor", "cfd_solve_stop_tool"),
+    "turbine_simulation": ("turbine", "turbine_solve_stop_tool"),
+    "turbine_characteristic": ("turbine", "turbine_solve_stop_tool"),
+    "combustion_simulation": ("combustion", "combustion_solve_stop_tool"),
+}
+
 
 @blueprint.route(
     "/api/sessions/<session_id>/simulation-runs/<run_id>/monitor/activate",
@@ -51,18 +59,26 @@ def request_solve_stop(
         session_id=session_id,
         task_id=new_execution_task_id("web_stop"),
     )
-    result = services.container.tool_registry.invoke(
-        "compressor",
-        "cfd_solve_stop_tool",
-        {
-            "scheme_index": scheme_index,
-            "run_id": run_id,
-        },
-        context,
-    )
+    component, tool = _STOP_TOOLS["cfd"]
+    if run_id:
+        record = services.container.session_repository.get_run(run_id)
+        if (
+            record is None
+            or record.get("session_id") != session_id
+            or record.get("kind") not in _STOP_TOOLS
+        ):
+            raise ValueError("未找到当前会话中的可停止仿真任务")
+        component, tool = _STOP_TOOLS[record["kind"]]
+    tool_payload = {"run_id": run_id}
+    if component == "compressor":
+        tool_payload["scheme_index"] = scheme_index
+    result = services.container.tool_registry.invoke(component, tool, tool_payload, context)
     if result.status is TaskStatus.ERROR:
         raise RuntimeError(result.message or str(result.data.get("error", "停止请求失败")))
     payload = dict(result.data)
+    payload.setdefault("component_id", component)
+    payload.setdefault("message", result.message)
+    payload.setdefault("stop_confirm_timeout_seconds", None)
     try:
         payload["matched_stop_handles"] = max(
             0,
@@ -115,7 +131,7 @@ def stop_simulation():
             if (
                 run is None
                 or run.get("session_id") != session_id
-                or run.get("kind") not in {"cfd", "characteristic"}
+                or run.get("kind") not in _STOP_TOOLS
             ):
                 return (
                     jsonify(
@@ -178,7 +194,8 @@ def stop_simulation():
                 "stop_confirm_timeout_seconds": 60.0,
             }
         )
-        stop_confirm_timeout = float(stop_result.get("stop_confirm_timeout_seconds", 60.0))
+        timeout = stop_result.get("stop_confirm_timeout_seconds")
+        stop_confirm_timeout = float(timeout) if timeout is not None else None
         matched_stop_handles = int(stop_result["matched_stop_handles"])
         if matched_stop_handles <= 0:
             return (
@@ -196,7 +213,11 @@ def stop_simulation():
                 ),
                 409,
             )
-        message = "正在安全停止 CFX；" f"若 {stop_confirm_timeout:g} 秒内未退出，将自动强制终止。"
+        message = str(stop_result.get("message") or "停止请求已接受，正在等待求解器结束。")
+        if stop_confirm_timeout is not None:
+            message = (
+                "正在安全停止 CFX；" f"若 {stop_confirm_timeout:g} 秒内未退出，将自动强制终止。"
+            )
         print(f"[Web] ✅ CFX提前结束请求: {message}")
         return (
             jsonify(

@@ -1,5 +1,22 @@
 # 开发日志
 
+## 2026-11-11：修复原生图恢复、工程重算与多部件停止（CR-01～11）
+
+- 原生图 request 使用覆盖 reducer，连续追问/求解确认可恢复；区分真实 interrupt 与异常节点，异常后的新指令清除旧待执行链，保留历史及已完成工具事实。使用官方 InjectedToolCallId 记录调用身份，兼容正式工具的严格输入校验。
+- 总师增加 TurnResult，明确 completed/partial/failed，注入当前工作区和结果引用；partial 以 HTTP 200、issues、SQLite partial 终态、SSE complete 和前端“部分完成”贯通，全部失败沿用 HTTP 422，模型异常沿用 HTTP 500。
+- CFD 与特性线超时直接调用已有进程树终止流程；重算在新 Run 内复制正式 DEF 并生成当前参数的私有 CCL，返回实际配置。发布 result.json 使用 bundle 相对引用，旧记录仅在受管目录内进行有限匹配，排除模板 DEF 并拒绝歧义；纯后处理继续使用源工况。
+- Web 停止按五类 run kind 分派，前端逐个精确 run ID 请求；涡轮区分停止请求与退出确认，Fluent 停止校验会话归属。燃烧室性能无效时保留诊断，但返回 PARTIAL 与 results_usable=false。
+- 永久删除与 CLI 回收站清理统一清除原生图 thread，详见下条日志。更新架构文档、API/SSE golden 和相关测试接线；原有生产链集成测试改用真实 NativeAgentWorkflow、受控模型与真实 registry/RunManager/SQLite。
+- 分组验证：原生图/HTTP/恢复/partial 前端 24 项通过；相关 API/SSE/SQLite/架构合同 153 项通过，新增字段 golden 更新后相关 9 项通过；多部件停止/Fluent 89 项及迁移生产链 7 项通过；新 CFD 受管复用 7 项通过，既有相关组合 96 项通过、1 项跳过，CFX/特性线另一组 73 项通过。组间存在覆盖重叠，不相加作为全量计数；最终全量对照见 BugLog 修复验收条目。
+- 最终全量原始结果为 `1929 passed, 10 failed, 9 skipped, 3 deselected`；其中 5 项本次相关失败修复后分别定向通过（规范 golden LF、partial 静态签名、私有 DEF 断言、缺失 DEF 早期错误、投影测试最小迭代配置），剩余 5 项均为已知历史失败。没有重复全量；具体 node ID 和验证限制列入 BugLog。
+- 所有工程测试均使用临时运行目录、替身或无害 Python 进程，未调用真实 LLM、商业求解器或修改本机资产，未提交 Git。
+
+## 2026-11-11：修复 CR-05 会话永久删除与独立图清理
+
+- 为原生图数据库路径增加统一入口，永久清除会话时通过官方 SQLite checkpointer 删除该 thread 的全部 checkpoint namespace 与中间写入，无需初始化模型。
+- Web 回收站与 CLI 过期会话清理共用“文件暂存、图清理、业务库清理、文件删除”顺序；图清理失败保留回收站记录和文件，业务库失败后可以幂等重试。普通移入回收站与恢复保留原生图。
+- 验证：会话回收站、存储维护、存储 CLI 和运行目录合同合计 `43 passed, 3 skipped`；跳过项均为本机符号链接权限。覆盖其他会话不受影响、子图与 writes 清除、图库损坏回滚、业务删除失败重试和 CLI dry-run 无写入。未启动模型或商业求解器。
+
 ## 2026-11-11：合并架构基线与能力清单为统一架构文档
 
 - 将四角色与六类专家的职责、层级权限、交接和模型模式纳入 `docs/ARCHITECTURE.md`，保留系统组成、源码边界、执行流程、持久化和产物关系。

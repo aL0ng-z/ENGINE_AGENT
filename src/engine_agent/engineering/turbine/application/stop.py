@@ -20,7 +20,11 @@ def _stop_handler(
 ) -> TaskResult:
     repository = context.metadata.get("session_repository")
     record = repository.get_run(payload.run_id) if repository is not None else None
-    if record is None or record.get("session_id") != context.session_id:
+    if (
+        record is None
+        or record.get("session_id") != context.session_id
+        or record.get("kind") not in {"turbine_simulation", "turbine_characteristic"}
+    ):
         return TaskResult(TaskStatus.ERROR, message="未找到当前会话中的涡轮任务。")
     details = request_turbine_stop_details(
         runtime,
@@ -33,16 +37,22 @@ def _stop_handler(
     if not matched:
         return TaskResult(
             TaskStatus.PARTIAL,
-            message="停止请求已记录，但当前尚未发现活动的 CFX 求解目录。",
-            data={"component_id": COMPONENT_ID, "run_id": payload.run_id, "matched": 0},
+            message="当前未发现可停止的涡轮 CFX 求解目录。",
+            data={"component_id": COMPONENT_ID, "run_id": payload.run_id, **details},
         )
+    message = (
+        f"已向 {stopped}/{matched} 个涡轮 CFX 求解实例发送停止命令，等待求解结束。"
+        if stopped
+        else "涡轮 CFX 停止命令执行失败，求解状态尚未改变。"
+    )
     return TaskResult(
-        TaskStatus.STOPPED if stopped else TaskStatus.PARTIAL,
-        message=f"已向 {stopped}/{matched} 个涡轮 CFX 求解实例发送停止命令。",
+        TaskStatus.RUNNING if stopped else TaskStatus.ERROR,
+        message=message,
         data={
             "component_id": COMPONENT_ID,
             "run_id": payload.run_id,
             "matched": matched,
             "stopped": stopped,
+            **details,
         },
     )

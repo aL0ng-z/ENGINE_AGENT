@@ -319,12 +319,16 @@ class RunningCommand:
         self._terminate_process(grace_seconds=grace_seconds)
         return self._complete(terminated=was_running)
 
-    def terminate_tree(self, *, timeout_seconds: float = 10.0) -> CommandResult:
+    def terminate_tree(
+        self, *, timeout_seconds: float = 10.0, timed_out: bool = False
+    ) -> CommandResult:
         """Terminate the complete process tree and collect the launcher result.
 
         On Windows this deliberately invokes ``taskkill.exe /PID <pid> /T /F``
         without a shell. The existing :meth:`terminate` behavior remains
         unchanged for callers that only intend to stop the launcher process.
+        ``timed_out`` preserves the timeout outcome when a polling caller has
+        already observed its deadline before requesting tree termination.
         """
 
         if timeout_seconds <= 0:
@@ -341,7 +345,7 @@ class RunningCommand:
 
             if os.name != "nt":
                 self._terminate_process(grace_seconds=timeout_seconds)
-                return self._complete(terminated=True)
+                return self._complete(terminated=True, timed_out=timed_out)
 
             try:
                 completed = subprocess.run(
@@ -374,7 +378,7 @@ class RunningCommand:
                 self._process.wait(timeout=timeout_seconds)
             except subprocess.TimeoutExpired as exc:
                 raise RuntimeError("process tree termination was not confirmed") from exc
-            return self._complete(terminated=True)
+            return self._complete(terminated=True, timed_out=timed_out)
 
     def cancel(self, *, grace_seconds: float = 5.0) -> CommandResult:
         """Alias for ``terminate`` used by cancellation-aware adapters."""

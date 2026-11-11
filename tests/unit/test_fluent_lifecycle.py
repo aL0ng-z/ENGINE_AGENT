@@ -210,3 +210,29 @@ def test_log_write_failure_terminates_process():
             process, BrokenLog(), io.StringIO(), timeout_seconds=1, terminator=terminate
         )
     assert process.terminations == 1
+
+
+@pytest.mark.parametrize("performance_status", ["valid", "invalid", "partial", "not_reported"])
+def test_completed_fluent_process_requires_valid_performance(
+    tmp_path, monkeypatch, performance_status
+):
+    monkeypatch.setattr(
+        fluent_runner,
+        "check_artifacts",
+        lambda *a, **k: (True, {fluent_runner.PERFORMANCE_HISTORY_NAME: {"ok": True}}),
+    )
+    monkeypatch.setattr(fluent_runner, "render_performance_probe_journal", lambda *a: "probe")
+    result = fluent_runner.run_case(
+        prepared_case(tmp_path),
+        root=tmp_path,
+        popen_factory=lambda *a, **k: FakeProcess([], 0),
+        console=io.StringIO(),
+        postprocess_func=lambda path: {
+            "performance_status": performance_status,
+            "invalid_reasons": [] if performance_status == "valid" else ["invalid_performance"],
+        },
+    )
+    assert result.succeeded is (performance_status == "valid")
+    assert result.status["performance_status"] == performance_status
+    if not result.succeeded:
+        assert "invalid_performance" in result.status["failure_reason"]

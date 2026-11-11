@@ -15,6 +15,15 @@ class CfxSolverSettingsError(ValueError):
     """Raised when a CCL template cannot receive the configured settings."""
 
 
+def resolve_iteration_limits(settings, max_iterations: int | None = None) -> tuple[int, int]:
+    """解析本次求解迭代数，并将最小迭代数限制在请求上限内。"""
+
+    maximum = settings.cfx_max_iterations if max_iterations is None else max_iterations
+    if isinstance(maximum, bool) or not isinstance(maximum, int) or not 1 <= maximum <= 1_000_000:
+        raise ValueError("max_iterations must be an integer from 1 to 1000000")
+    return min(settings.cfx_min_iterations, maximum), maximum
+
+
 def _validated_max_iterations(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise CfxSolverSettingsError("CFX 最大迭代次数必须为正整数")
@@ -193,4 +202,5 @@ __all__ = [
     "CfxSolverSettingsError",
     "apply_cfx_solver_settings",
     "inject_cfx_pre_solver_settings",
+    "resolve_iteration_limits",
 ]

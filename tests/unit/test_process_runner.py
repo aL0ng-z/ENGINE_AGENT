@@ -194,7 +194,8 @@ def test_running_command_can_be_cancelled_explicitly():
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process-tree contract")
-def test_running_command_terminate_tree_kills_parent_and_child_python(tmp_path):
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_running_command_terminate_tree_kills_parent_and_child_python(tmp_path, timed_out):
     child_pid_file = tmp_path / "child.pid"
     parent_script = (
         "import pathlib, subprocess, sys, time; "
@@ -214,9 +215,12 @@ def test_running_command_terminate_tree_kills_parent_and_child_python(tmp_path):
         assert child_pid_file.is_file()
         child_pid = int(child_pid_file.read_text(encoding="utf-8"))
 
-        result = command.terminate_tree(timeout_seconds=10.0)
+        result = command.terminate_tree(timeout_seconds=10.0, timed_out=timed_out)
 
         assert result.terminated
+        assert result.timed_out is timed_out
+        if timed_out:
+            assert result.returncode is None
         assert not command.running
         import ctypes
 

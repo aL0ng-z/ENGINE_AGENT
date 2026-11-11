@@ -9,12 +9,13 @@ import re
 import sqlite3
 import threading
 from typing import Annotated, Any, Literal, TypedDict
+from uuid import uuid4
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import after_model
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from langchain_core.tools import StructuredTool
+from langchain_core.tools import InjectedToolCallId, StructuredTool
 from langchain.tools import ToolRuntime
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.config import get_config, get_stream_writer
@@ -58,6 +59,21 @@ class Question(BaseModel):
     question: str
 
 
+class TurnResult(BaseModel):
+    """总师对本次逻辑请求的最终结论，不把中间重试当成最终失败。"""
+
+    status: Literal["completed", "partial", "failed"]
+    summary: str
+    issues: list[str] = Field(default_factory=list)
+
+
+class NativeWorkflowError(RuntimeError):
+    def __init__(self, cause, recovery_state):
+        super().__init__(str(cause))
+        self.cause = cause
+        self.recovery_state = recovery_state
+
+
 @after_model(can_jump_to=["model"])
 def sequential_calls(state, runtime):
     """供应商忽略 parallel_tool_calls 时由官方 Agent 回到模型重新选择。
@@ -99,11 +115,36 @@ def require_handoff_result(state, runtime):
         }
 
 
+@after_model(can_jump_to=["model"])
+def require_turn_result(state, runtime):
+    if not state.get("structured_response") and not getattr(
+        state["messages"][-1], "tool_calls", []
+    ):
+        return {
+            "messages": [
+                HumanMessage(
+                    content=(
+                        "请调用 TurnResult 报告本次请求最终状态、完整答复 summary 和未解决的 issues。"
+                        "全部完成为 completed，部分完成为 partial，全部失败为 failed。"
+                        "成功重试已经解决的错误不算未解决问题；不要重跑已完成工具。"
+                        "仍需用户回答时先调用 ask_user。"
+                    )
+                )
+            ],
+            "jump_to": "model",
+        }
+
+
+def _replace_request(_previous, current):
+    return current
+
+
 class GraphState(TypedDict, total=False):
     messages: Annotated[list, add_messages]
-    request: dict
+    request: Annotated[dict, _replace_request]
     facts: list[dict]
     answer: str
+    outcome: dict
 
 
 def _json(value):
@@ -123,6 +164,17 @@ def _facts(messages):
                     facts.append(value["tool_fact"])
                 facts.extend(value.get("facts", []))
     return facts
+
+
+def _merge_facts(*groups):
+    facts = {}
+    for group in groups:
+        for fact in group:
+            key = (fact.get("request_id"), fact.get("fact_id"))
+            if key[1] is None:
+                key = ("legacy", len(facts))
+            facts[key] = fact
+    return list(facts.values())
 
 
 def _exact_parameters(text):
@@ -210,7 +262,7 @@ class NativeAgentWorkflow:
             )
 
         def engineering_tool(spec, identity):
-            def invoke(**payload):
+            def invoke(tool_call_id: Annotated[str, InjectedToolCallId], **payload):
                 execution.context.check_cancelled()
                 # 原始完整参数沿各层交接保留；执行时直接使用原始值，模型不抄写。
                 if (
@@ -276,6 +328,10 @@ class NativeAgentWorkflow:
                         "message": str(exc),
                         "data": {},
                     }
+                fact.update(
+                    request_id=request["request_id"],
+                    fact_id=f"{identity}:{tool_call_id}",
+                )
                 emit(
                     identity,
                     "tool_end",
@@ -294,7 +350,12 @@ class NativeAgentWorkflow:
 
         def delegate_tool(target):
             def delegate(
-                goal, runtime: ToolRuntime, constraints=None, input_refs=None, expected_output="", allow_solver=False
+                goal,
+                runtime: ToolRuntime,
+                constraints=None,
+                input_refs=None,
+                expected_output="",
+                allow_solver=False,
             ):
                 emit(target, "delegation", goal)
                 handoff = Handoff(
@@ -327,7 +388,9 @@ class NativeAgentWorkflow:
                             )
                         ]
                     },
-                    config={"configurable": {"solver_allowed": allowed, "engineering_facts": upstream}},
+                    config={
+                        "configurable": {"solver_allowed": allowed, "engineering_facts": upstream}
+                    },
                 )
                 result = child.get("structured_response")
                 if result is None:
@@ -375,6 +438,30 @@ class NativeAgentWorkflow:
                     )
                 )
             missing = [s for s in SPECIALTIES if not catalog[f"{definition.role}.{s}"].tools]
+            workspace_context = ""
+            if identity == "chief":
+                component = request.get("workspace_component_id", "performance")
+                workspace = request.get("component_workspaces", {}).get(component, {})
+                workspace_context = (
+                    " 当前工作区上下文："
+                    + _json(
+                        {
+                            "workspace_component_id": component,
+                            "active_design_ref": workspace.get("active_design_ref"),
+                            "selected_scheme_indices": workspace.get("selected_scheme_indices", []),
+                            "existing_results": {
+                                name: {
+                                    "status": fact.get("status"),
+                                    "run_id": (fact.get("data") or {}).get("run_id"),
+                                }
+                                for name, fact in (workspace.get("tool_results") or {}).items()
+                            },
+                        }
+                    )
+                    + "。用户未指定部件时采用当前工作区；明确指定部件或跨部件任务时以用户请求为准。"
+                    "工作区切换不改变已等待批准的工具参数。最后用 TurnResult 报告结果；"
+                    "只有部分要求完成时报告 partial 并列出未解决的 issues。"
+                )
             agents[identity] = create_agent(
                 (
                     shared_model
@@ -388,20 +475,35 @@ class NativeAgentWorkflow:
                 + definition.role
                 + "）未提供工具的专业："
                 + ", ".join(missing)
-                + "；这不代表其他部件缺少相应能力。总师遇到部件请求应先委派部件角色，再由该角色委派所属专家。",
-                response_format=None if identity == "chief" else ToolStrategy(HandoffResult),
+                + "；这不代表其他部件缺少相应能力。总师遇到部件请求应先委派部件角色，再由该角色委派所属专家。"
+                + workspace_context,
+                response_format=ToolStrategy(TurnResult if identity == "chief" else HandoffResult),
                 name=identity.replace(".", "_"),
                 middleware=[sequential_calls]
-                + ([] if identity == "chief" else [require_handoff_result]),
+                + ([require_turn_result] if identity == "chief" else [require_handoff_result]),
             )
 
         def chief(state):
             execution.context.check_cancelled()
             result = agents["chief"].invoke({"messages": state["messages"]})
+            outcome = result["structured_response"].model_dump()
+            facts = _merge_facts(
+                [
+                    fact
+                    for fact in _facts(result["messages"])
+                    if fact.get("request_id") == request["request_id"]
+                ]
+            )
+            if facts and all(fact.get("status") == "error" for fact in facts):
+                outcome["status"] = "failed"
+                outcome["issues"] = outcome["issues"] or [
+                    fact.get("message") or "工程工具执行失败" for fact in facts
+                ]
             return {
                 "messages": result["messages"],
-                "answer": result["messages"][-1].content,
-                "facts": _facts(result["messages"]),
+                "answer": outcome["summary"],
+                "facts": facts,
+                "outcome": outcome,
             }
 
         graph = StateGraph(GraphState)
@@ -425,35 +527,72 @@ class NativeAgentWorkflow:
         # get_state 才是判断原生待恢复任务的权威接口。
         graph = self._build(execution, request)
         snapshot = graph.get_state(config)
-        pending = bool(snapshot.next)
+        pending = bool(snapshot.interrupts)
+        recovered = []
+        prior_failure = []
         if pending:
             request = deepcopy(snapshot.values.get("request") or request)
+            request.setdefault("request_id", uuid4().hex)
+            recovered = self._checkpoint_facts(config, snapshot, request["request_id"])
             request["planning_mode"] = initial_state.get(
                 "planning_mode", request.get("planning_mode", "deep")
             )
             request["full_access_mode"] = initial_state.get("full_access_mode", False)
+            request["workspace_component_id"] = initial_state.get(
+                "workspace_component_id", request.get("workspace_component_id", "performance")
+            )
             if _exact_parameters(initial_state.get("user_input", "")) is not None:
                 request["parameter_input"] = initial_state["user_input"]
             # 恢复仍使用新请求的执行标识，工程数据引用保持原样。
             for key in ("session_id", "turn_id", "execution_id"):
                 request[key] = initial_state.get(key)
             graph = self._build(execution, request)
-            graph_input = Command(resume=initial_state.get("user_input", ""), update={"request": request})
+            graph_input = Command(
+                resume=initial_state.get("user_input", ""), update={"request": request}
+            )
         else:
+            if snapshot.next:
+                previous_request = snapshot.values.get("request") or {}
+                recovered = self._checkpoint_facts(
+                    config, snapshot, previous_request.get("request_id")
+                )
+                self._project_facts(request, recovered)
+                request["workspace_component_id"] = initial_state.get(
+                    "workspace_component_id", "performance"
+                )
+                graph.update_state(config, None, as_node=END)
+                prior_failure = [
+                    AIMessage(
+                        content=(
+                            "上次请求因异常中止，未完成步骤已取消。已完成的工程结果仍有效："
+                            + _json(recovered)
+                        )
+                    )
+                ]
+            request["request_id"] = uuid4().hex
+            graph = self._build(execution, request)
             messages = []
             if not saved:
                 for item in history or []:
                     if item.get("content") and item.get("role") in {"user", "assistant"}:
                         cls = HumanMessage if item["role"] == "user" else AIMessage
                         messages.append(cls(content=str(item["content"])))
+            messages.extend(prior_failure)
             user_input = initial_state.get("user_input", "")
             if not messages or messages[-1].content != user_input:
                 messages.append(HumanMessage(content=user_input))
-            graph_input = {"messages": messages, "request": request, "facts": [], "answer": ""}
+            graph_input = {
+                "messages": messages,
+                "request": request,
+                "facts": [],
+                "answer": "",
+                "outcome": {},
+            }
         with self._lock:
             self._active[session_id] = execution.context.cancellation_token
         interrupts = []
         events = []
+        observed = [fact for fact in recovered if fact.get("request_id") == request["request_id"]]
         try:
             for _namespace, mode, event in graph.stream(
                 graph_input, config, stream_mode=["updates", "custom"], subgraphs=True
@@ -462,8 +601,18 @@ class NativeAgentWorkflow:
                 if mode == "custom":
                     execution.context.report(**event)
                     events.append(event)
-                elif mode == "updates" and "__interrupt__" in event:
-                    interrupts.extend(event["__interrupt__"])
+                elif mode == "updates":
+                    interrupts.extend(event.get("__interrupt__", []))
+                    for update in event.values():
+                        if isinstance(update, dict):
+                            observed = _merge_facts(
+                                observed,
+                                [
+                                    fact
+                                    for fact in _facts(update.get("messages", []))
+                                    if fact.get("request_id") == request["request_id"]
+                                ],
+                            )
             snapshot = graph.get_state(config)
             output = deepcopy(dict(initial_state))
             output.update(
@@ -477,11 +626,19 @@ class NativeAgentWorkflow:
                 native_checkpointing=True,
             )
             output["collaboration_log"] = events
-            self._project_facts(output, snapshot.values.get("facts", []))
+            self._project_facts(output, _merge_facts(observed, snapshot.values.get("facts", [])))
+            outcome = snapshot.values.get("outcome") or {}
+            output["workflow_status"] = outcome.get("status", "completed")
+            output["issues"] = outcome.get("issues", [])
+            if output["workflow_status"] == "failed":
+                output["error_message"] = (
+                    "；".join(output["issues"]) or output["final_result"] or "任务执行失败"
+                )
             if interrupts:
                 value = interrupts[0].value
                 output.update(
                     waiting_for_user=True,
+                    workflow_status="waiting_for_user",
                     user_question=value.get("question", "请提供更多信息"),
                     pending_agent=value.get("expert", "chief"),
                     pending_interaction=value,
@@ -490,9 +647,43 @@ class NativeAgentWorkflow:
         except ExecutionCancelled:
             self.checkpointer.delete_thread(session_id)
             raise
+        except Exception as exc:
+            snapshot = graph.get_state(config)
+            facts = _merge_facts(
+                observed, self._checkpoint_facts(config, snapshot, request["request_id"])
+            )
+            recovery = deepcopy(dict(initial_state))
+            self._project_facts(recovery, facts)
+            recovery.update(
+                error_message=str(exc),
+                waiting_for_user=False,
+                collaboration_log=events,
+                workflow_status="failed",
+                issues=[str(exc)],
+            )
+            raise NativeWorkflowError(exc, recovery) from exc
         finally:
             with self._lock:
                 self._active.pop(session_id, None)
+
+    def _checkpoint_facts(self, config, snapshot, request_id):
+        """读取本次未完成外层节点下已提交的子工具结果，支持进程重开。"""
+        if not request_id:
+            return []
+        cutoff = snapshot.config["configurable"].get("checkpoint_id", "")
+        namespaces = set()
+        facts = []
+        for saved in self.checkpointer.list(config):
+            checkpoint_config = saved.config["configurable"]
+            if checkpoint_config["checkpoint_id"] < cutoff:
+                break
+            namespace = checkpoint_config.get("checkpoint_ns", "")
+            if namespace in namespaces:
+                continue
+            namespaces.add(namespace)
+            messages = saved.checkpoint.get("channel_values", {}).get("messages", [])
+            facts.extend(fact for fact in _facts(messages) if fact.get("request_id") == request_id)
+        return _merge_facts(facts)
 
     @staticmethod
     def _project_facts(output, facts):

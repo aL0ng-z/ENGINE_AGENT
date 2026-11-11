@@ -482,11 +482,13 @@
     {
       "id": "complete",
       "optional_fields": {
+        "issues": "array",
         "progress": [
           "integer",
           "number"
         ],
-        "token_usage": "object"
+        "token_usage": "object",
+        "workflow_status": "string"
       },
       "required_fields": {
         "message": "string",
@@ -501,10 +503,12 @@
     {
       "id": "error",
       "optional_fields": {
+        "issues": "array",
         "progress": [
           "integer",
           "number"
-        ]
+        ],
+        "workflow_status": "string"
       },
       "required_fields": {
         "message": "string",
@@ -565,6 +569,7 @@
         ],
         "full_access_mode": "boolean",
         "intent": "string",
+        "issues": "array",
         "message": "string",
         "performance_by_scheme": "object",
         "planning_mode": "string",
@@ -629,6 +634,7 @@
         ],
         "full_access_mode": "boolean",
         "intent": "string",
+        "issues": "array",
         "message": "string",
         "performance_by_scheme": "object",
         "planning_mode": "string",

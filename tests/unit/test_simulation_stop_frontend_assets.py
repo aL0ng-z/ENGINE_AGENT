@@ -68,8 +68,9 @@ def test_stop_assets_use_one_backend_owned_confirmation_window() -> None:
 
     assert "暂停" not in source
     assert "停止求解" not in source
-    assert "正在安全停止 CFX" in source
-    assert "秒内未退出，将自动强制终止" in source
+    pause = _javascript_function(source, "pauseSimulation")
+    assert "result.message" in pause
+    assert "自动强制终止" not in pause
     assert "提前结束，结果可用" in source
     assert "继续等待并保留结果" not in source
     assert "强制终止，可能无法获得结果" not in source
@@ -192,7 +193,8 @@ async function fetch(url, options) {{
       return {{
         status: 'accepted',
         matched_stop_handles: 1,
-        stop_confirm_timeout_seconds: 75
+        stop_confirm_timeout_seconds: 75,
+        message: '正在安全停止 CFX；若 75 秒内未退出，将自动强制终止。'
       }};
     }}
   }};
@@ -212,6 +214,52 @@ async function fetch(url, options) {{
   console.error(error);
   process.exitCode = 1;
 }});
+"""
+    _run_node(script)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_stop_all_sends_each_exact_run_and_preserves_nullable_timeout():
+    pause = _javascript_function(_source(), "pauseSimulation")
+    script = f"""
+const assert = require('node:assert/strict');
+const sessionId = 'batch-stop';
+const visualizationViewGeneration = 0;
+const targets = [
+  {{key: 'a', persistentRunId: 'r_1111111111111111', schemeIndex: 2}},
+  {{key: 'b', persistentRunId: 'r_2222222222222222', schemeIndex: 2}}
+];
+const bodies = [], messages = [], marked = [], polled = [];
+const document = {{getElementById: () => ({{disabled: false, innerHTML: ''}})}};
+function isCurrentVisualizationView() {{ return true; }}
+function collectSimulationStopTargets() {{ return targets; }}
+async function hydrateSimulationStopTargets() {{}}
+function markSimulationStopTargets(items, status) {{ marked.push([items[0].key, status]); }}
+function restoreSimulationStopRetry() {{ throw new Error('unexpected stop failure'); }}
+function ensureSimulationStopPolling(target) {{ polled.push(target.key); }}
+function addMessage(role, message) {{ messages.push(message); }}
+async function fetch(url, options) {{
+  const body = JSON.parse(options.body);
+  bodies.push(body);
+  const fluent = body.run_id === targets[1].persistentRunId;
+  return {{status: 202, json: async () => ({{
+    status: 'accepted', matched_stop_handles: 1,
+    stop_state: fluent ? 'stopped' : 'graceful_stopping',
+    stop_confirm_timeout_seconds: null,
+    message: fluent ? 'Fluent 已停止' : '等待涡轮求解结束'
+  }})}};
+}}
+{pause}
+(async () => {{
+  await pauseSimulation(null);
+  assert.deepEqual(bodies, targets.map(target => ({{
+    session_id: sessionId, run_id: target.persistentRunId, scheme_index: 2
+  }})));
+  assert.deepEqual(marked, [['a', 'stopping'], ['b', 'confirmed']]);
+  assert.deepEqual(polled, ['a', 'b']);
+  assert.ok(targets.every(target => target.stopConfirmTimeoutSeconds === null));
+  assert.deepEqual(messages, ['等待涡轮求解结束', 'Fluent 已停止']);
+}})().catch(error => {{ console.error(error); process.exitCode = 1; }});
 """
     _run_node(script)
 

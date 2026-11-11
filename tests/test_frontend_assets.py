@@ -55,8 +55,9 @@ def test_collaboration_panel_displays_component_scoped_experts():
     assert "updateAgentNodeStatus(displayAgent, component_id)" in collaboration
     assert "componentNames[data.component_id]" in progress
     assert "`${componentLabel} · ${taskLabelBase}`" in progress
-    assert "function finalizeAgentWorkflowStatus(outcome = 'completed')" in collaboration
-    assert "finalizeAgentWorkflowStatus('completed')" in progress
+    assert "function finalizeAgentWorkflowStatus(outcome = 'completed', issues = [])" in collaboration
+    assert "data.workflow_status || 'completed'" in progress
+    assert "data.issues || []" in progress
     assert "finalizeAgentWorkflowStatus('failed')" in progress
 
 

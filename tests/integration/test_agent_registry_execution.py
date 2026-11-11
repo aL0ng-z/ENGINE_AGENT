@@ -23,7 +23,8 @@ from engine_agent.web.app import create_app
 
 
 class _ExpertWorkflow:
-    def invoke(self, state):
+    def run_turn(self, state, **_kwargs):
+        state["messages"] = []  # 本测试直接调用兼容参数扫描函数，其协议消息不写入业务投影。
         base = {parameter: metadata["default"] for parameter, metadata in BLADE_22D_PARAMS.items()}
         swept_parameter = BLADE_22D_PARAMS_ORDER[-1]
         minimum, maximum = BLADE_22D_PARAMS[swept_parameter]["range"]

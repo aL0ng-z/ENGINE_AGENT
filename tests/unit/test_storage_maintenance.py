@@ -670,6 +670,18 @@ def test_expired_database_trash_is_removed_and_purged_even_with_fresh_mtime(tmp_
     (trash / "data.bin").write_bytes(b"trash")
     _age(trash, timedelta())
 
+    from langgraph.checkpoint.base import empty_checkpoint
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    config = {"configurable": {"thread_id": session_id, "checkpoint_ns": ""}}
+    with SqliteSaver.from_conn_string(str(paths.graph_state_db)) as saver:
+        saver.put(config, empty_checkpoint(), {"source": "input", "step": 0}, {})
+
+    dry_run = maintenance.prune()
+    assert dry_run["purged_sessions"] == []
+    with SqliteSaver.from_conn_string(str(paths.graph_state_db)) as saver:
+        assert saver.get_tuple(config) is not None
+
     report = maintenance.prune(apply=True)
 
     assert any(item["path"] == f"trash/{session_id}" for item in report["candidates"])
@@ -679,6 +691,30 @@ def test_expired_database_trash_is_removed_and_purged_even_with_fresh_mtime(tmp_
         item["session_id"]
         for item in repository.list_sessions(include_archived=True, include_trashed=True)
     }
+    with SqliteSaver.from_conn_string(str(paths.graph_state_db)) as saver:
+        assert saver.get_tuple(config) is None
+
+
+def test_prune_keeps_registered_trash_when_native_checkpoint_cleanup_fails(tmp_path):
+    paths, repository, _, maintenance = _storage(tmp_path)
+    session_id = "expired-graph-failure"
+    repository.begin_turn(session_id, "turn_graph_failure")
+    repository.trash_session(session_id)
+    with sqlite3.connect(paths.state_db) as connection:
+        connection.execute(
+            "UPDATE sessions SET trashed_at = ? WHERE session_id = ?",
+            ((NOW - timedelta(days=8)).isoformat(), session_id),
+        )
+    trash = paths.trash_dir / session_id
+    trash.mkdir()
+    (trash / "data.bin").write_bytes(b"keep until graph cleanup succeeds")
+    paths.graph_state_db.write_bytes(b"invalid sqlite database")
+
+    with pytest.raises(sqlite3.DatabaseError):
+        maintenance.prune(apply=True)
+
+    assert (trash / "data.bin").is_file()
+    assert repository.get_session_metadata(session_id)["status"] == "trashed"
 
 
 def test_maintenance_refuses_assets_as_runtime_root(tmp_path):

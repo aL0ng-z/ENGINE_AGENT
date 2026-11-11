@@ -320,7 +320,7 @@ def test_real_chat_scope_commits_rolling_workspace_in_next_checkpoint(
     monkeypatch.setitem(container.registry._tools, original.key, replace(original, handler=handler))
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **_kwargs):
             request = current_tool_execution().request_execution
             scope = ExecutionScopeSnapshot(
                 state["session_id"], state["turn_id"], request.context.execution_id

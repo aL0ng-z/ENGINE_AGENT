@@ -1,5 +1,139 @@
 # 缺陷记录
 
+## 2026-11-11：修复验收｜CR-01～11 已完成，保留 5 项既有测试失败
+
+- **修复状态**：本轮 11 项缺陷均已修复并通过对应隔离回归；下方保留原始触发、定位与复现证据，各条状态更新为 FIXED。实现与分组测试见 DevLog 本日记录。
+- **用户确定的行为**：模型异常后的消息作为新指令，保留已完成事实并结束旧待执行链；部分完成以独立 partial 状态贯通 HTTP、SQLite、SSE 和前端。范围为 11 项与相关测试，不清理所有历史失败。
+- **全量对照**：`turbo-agent` 执行一次 `python -m pytest -q --ignore=tests/external --tb=short`，原始结果为 **1929 passed、10 failed、9 skipped、3 deselected、1 warning，135.25 秒**，日志 `%TEMP%/engine_agent_fixes_pytest_20261111.log`。
+- **全量后的针对性收口**：其中 5 项本次相关失败已修复并分别定向通过：golden JSON 改为规范 UTF-8/LF；partial 前端签名断言更新；CFD 监控验证当前 Run 私有 DEF；缺失 DEF 在复制前明确报错并释放句柄；性能投影测试补齐最小迭代配置，保留原数值和来源断言。未重复运行全量；收口后的有效剩余失败集合与原基线中的以下 5 项一致，无已知新增失败。
+- **剩余历史失败（不在本轮修复范围）**：
+  - `tests/test_frontend_assets.py::test_sidebar_config_is_collapsed_while_agent_hierarchy_and_logs_remain_visible`：仍断言旧 `node-component-performance` 节点。
+  - `tests/test_frontend_assets.py::test_combustion_workspace_renders_candidate_table_and_multi_geometry_gallery_contract`：仍断言旧燃烧室推荐语。
+  - `tests/unit/test_cfx_adapters.py::test_main_solve_assesses_convergence_even_when_dashboard_is_disabled`：实际 `converged` 与预期 `not_converged` 的既有阈值分歧。
+  - `tests/unit/test_pymoo_optimization.py::test_each_pymoo_algorithm_runs_vectorized_and_keeps_initial_seed[isres]`：Windows 编译扩展 `long/long long` dtype 不匹配。
+  - `tests/unit/test_viewer_layers.py::test_structural_facade_preserves_parsing_stats_defaults_and_rendering`：PyVista `extract_surface` algorithm 的 FutureWarning。
+- **覆盖与限制**：新增验证包含连续追问/确认/重开、失败后新指令、正式严格工具输入、partial 全链路、图删除失败保留、五类 run 停止、异会话停止拒绝、无害父子进程超时及三次受管 CFD Run 复用。9 项跳过均为符号链接权限；3 项资产相关排除。未运行真实 LLM、商业求解器或模型数值精度验收，未修改本机资产、提交或推送。
+
+## 2026-11-11：全面 Code Review｜范围、结果与验证边界
+
+- **审查基线**：`3d296e4`，EngineAgent `0.3.0`；审查开始时工作区无改动。本次审查当前实现，不限于最近一次 diff。
+- **范围**：四路并行阅读生产原生图、应用层、工具注册、会话与数据库、Web/API/前端、压气机设计/优化/工程链、总体/涡轮/燃烧室、Viewer、进程与产物管理。沿生产调用链核查，未把仅存在于兼容规划器的问题直接判为新 Web 缺陷。
+- **确认结果**：下列 **11 项新增缺陷（6 项 P1、5 项 P2）**；每项包含用户触发场景、代码位置和复现证据。P1 应优先修复；P2 为随后处理的明确功能/状态/隔离问题。本次未修改业务代码。
+- **测试基线**：在 `turbo-agent` Python 3.11 执行一次 `python -m pytest -q --ignore=tests/external --tb=short`，结果 **21 failed、1875 passed、9 skipped、3 deselected、1 warning，127.81 秒**。完整日志：`%TEMP%/engine_agent_review_pytest_20261111.log`。
+- **失败归因**：15 项仍向新 Web runner 注入旧 `Workflow`/`CompiledStateGraph`，在缺少 `run_turn` 处失败，没有验证到原来的业务断言；2 项前端静态断言仍针对旧节点/提示语；1 项原生图多次确认失败对应 CR-01；其余 3 项为既有 ISRES dtype、CFX 收敛阈值断言和 Viewer FutureWarning。测试基线目前不能作为完整的生产回归门禁，需迁移测试接线并保留原业务场景，不能简单删除失败测试。
+- **历史问题复核**：Windows ISRES 仍出现 `Buffer dtype mismatch, expected 'long' but got 'long long'`（`pymoo_runner.py:62`）；CFX 测试仍实际得到 `converged` 而断言 `not_converged`，需核对预期阈值；Viewer 仍因未显式指定 `extract_surface` 的 algorithm 触发 FutureWarning。历史涡轮流量桥接问题只找到兼容执行链引用，本次未证明原生生产链仍受影响，不计入新增清单。
+- **验证边界**：未启动商业求解器，未调用真实 LLM/网络，未读取真实 `.env` 或模型资产；数据库、工程替身和进程树实验均使用系统临时目录。9 项跳过来自本机符号链接权限，3 项为资产相关排除。数值模型精度、真实软件许可证及整条真实仿真链不在本次已验证范围。
+- **历史结论更正**：下方本日“原生思考、层级交接及恢复问题已修复”中关于逐次求解确认已通过的结论，被 CR-01 在当前基线的复现推翻；不据此否定其他已验证的修复。
+
+## 2026-11-11：编排｜CR-01 第二次追问或求解确认触发状态冲突
+
+- **严重度**：P1；**状态**：FIXED（2026-11-11，连续追问、两次求解确认及重开回归通过）。
+- **触发与影响**：总师先追问流量，用户回答后再追问压比，用户第二次回答时失败；逐次批准两个仿真也受影响，第一个任务可能已经执行，后续无法继续。
+- **位置**：`src/engine_agent/orchestration/adapters/langgraph/native_graph.py:440-441`，关联 `GraphState.request` 的 LastValue 通道定义。
+- **根因**：外层 chief 节点尚未完成时，每次恢复均通过 `Command(resume=..., update={"request": request})` 更新同一个未定义 reducer 的通道；同一外层 step 的第二次恢复产生重复写入。
+- **证据**：纯脚本模型连续两次 `ask_user` 得到 `turn1 waiting=True`、`turn2 waiting=True`、`turn3 InvalidUpdateError: At key 'request': Can receive only one value per step`。现有 `tests/unit/test_native_graph.py::test_multiple_solver_calls_confirm_without_duplicate_execution` 在全量与隔离运行均失败，排除测试串扰。
+- **建议**：调整恢复时的状态更新方式，使同一节点多次中断可恢复；保留已完成工具结果，避免通过重跑整个节点重复执行工程动作。
+
+## 2026-11-11：编排｜CR-02 模型异常后的新请求被丢弃，实际续跑旧任务
+
+- **严重度**：P1；**状态**：FIXED（2026-11-11，新指令接收及已完成事实保留回归通过）。
+- **触发与影响**：第一轮要求生成压气机时模型服务异常，下一轮用户改为只解释涡轮知识；系统记录新请求，却把旧任务再次交给模型。新的任务限制或禁止执行指令可能失效。
+- **位置**：`src/engine_agent/orchestration/adapters/langgraph/native_graph.py:427-430`、`:441`。
+- **根因**：仅用 `snapshot.next` 判断是否需要 `Command(resume)`；它也包含异常退出后未完成的节点。无真正 interrupt 时，新消息既未加入 messages，也无人消费 resume 值。
+- **证据**：第一轮输入 `OLD: generate a compressor` 并注入 `provider unavailable`；第二轮输入 `NEW: explain turbine physics only`。模型看到的用户消息仍只有 OLD，而返回状态 `user_input` 已是 NEW。
+- **建议**：区分等待用户的 interrupt 与失败节点；异常后的新消息必须进入真实模型上下文，重试旧任务也必须遵守新一轮输入。
+
+## 2026-11-11：编排｜CR-03 工程工具全部失败仍被持久化为成功
+
+- **严重度**：P2；**状态**：FIXED（2026-11-11，成功/部分完成/失败及 HTTP、持久化、SSE、恢复一致性回归通过）。
+- **触发与影响**：唯一工程工具失败，专家和部件交接均返回 failed，总师文本也说明失败；API、会话状态和完成事件却显示任务成功，前端与自动化调用方无法依赖结构化结果判断任务成败。
+- **位置**：`src/engine_agent/orchestration/adapters/langgraph/native_graph.py:469-480`（尤其 `:475`）；`src/engine_agent/application/turns/handle_chat_turn.py:353-362`。
+- **根因**：图输出固定设置 `error_message=None`，未把最终工程失败投影到应用状态；应用层仅据该字段决定 `failed/succeeded`。
+- **证据**：经真实 Flask `/api/chat`，唯一几何工具抛 `ValueError("missing geometry")`，两层 HandoffResult 均 failed；返回 `workflow_status=completed`、`error=null`，SQLite `turn.status=succeeded`，但 checkpoint 中工具事实 `status=error`。HTTP 200 本身不是本条问题，错误在完成状态。
+- **建议**：根据本轮最终工程结果投影工作流成败，并保留具体失败事实；不要直接汇总全部历史错误，否则会污染后续成功轮次。
+
+## 2026-11-11：编排与前端｜CR-04 总师看不到用户选定的部件工作区
+
+- **严重度**：P2；**状态**：FIXED（2026-11-11，总师工作区上下文及显式部件指令优先规则回归通过）。
+- **触发与影响**：用户切换到涡轮或燃烧室工作区后输入“按默认参数生成设计”，总师无法获得所选部件，只能猜测或再次询问，工作区选择无法提供 README 承诺的上下文。
+- **位置**：`src/engine_agent/orchestration/adapters/langgraph/native_graph.py:398-400`。
+- **根因**：`workspace_component_id` 虽进入 request，chief 调用仅传 `messages`，system prompt 也没有注入当前工作区。
+- **证据**：两个新会话分别设置 `workspace_component_id=turbine/combustion`，输入相同请求；记录到的 chief 全部模型消息逐字相同：`turbine_vs_combustion_model_inputs_identical=True`。
+- **建议**：为总师提供当前工作区及必要的当前设计引用；部件选择作为上下文，不应覆盖用户明确指定的其他部件。
+
+## 2026-11-11：会话与存储｜CR-05 永久删除未清理原生图，旧对话仍进入新请求
+
+- **严重度**：P1；**状态**：FIXED（2026-11-11，全部 namespace/writes 清除、回收站恢复、失败保留与 CLI 清理回归通过）。
+- **触发与影响**：删除会话并清空回收站后，界面和业务库显示已删除，但独立图数据库保留原始对话；复用同一 session ID 时，旧消息重新发送给模型。永久删除语义失效，也留下不可由会话列表管理的图数据。
+- **位置**：`src/engine_agent/web/blueprints/sessions.py:638-650`；底层 `src/engine_agent/agents/session/repository.py:1591-1597`。
+- **根因**：清空回收站只删除业务库、文件和内存缓存，没有删除 `agent_graph.sqlite3` 中对应的 thread；新请求按同一 session ID 读取旧图状态。
+- **证据**：真实 Flask 调用 `/api/chat` → `DELETE /api/sessions/<id>` → `DELETE /api/sessions/trashed` 均返回 200。随后 `session_exists_after_purge=False`、`graph_exists_after_purge=True`；相同 ID 的新聊天模型输入仍包含旧 `PRIVATE-DESIGN-123` 及旧 AI 回答。
+- **建议**：把独立图 thread 纳入永久删除生命周期及其失败处理；回收站的可恢复删除应保留恢复所需信息，永久清除则不能继续残留该上下文。
+
+## 2026-11-11：Web 与工程控制｜CR-06 网页停止接口拒绝涡轮和燃烧室运行
+
+- **严重度**：P2；**状态**：FIXED（2026-11-11，五类 run 分派、跨部件精确停止、nullable timeout 和确认状态回归通过）。
+- **触发与影响**：用户在仿真卡片点击提前结束涡轮 CFD、涡轮特性线或燃烧室 Fluent；前端发送正式 run ID，但 API 报无活动任务，停止逻辑没有被调用。
+- **位置**：`src/engine_agent/web/blueprints/simulation.py:114-128`，关联 `:54-56`；前端 `src/engine_agent/web/static/js/app/visualization.js:2162-2171`。
+- **根因**：路由只接受 `kind in {"cfd", "characteristic"}`，拒绝已注册的 `turbine_simulation`、`turbine_characteristic`、`combustion_simulation`；后续调用也固定为 compressor 的停止工具。仅放宽 kind 检查仍不足以完成部件分派。
+- **证据**：临时真实 SQLite/RunManager 创建同一活动会话下四类 running run，注入记录调用的停止替身：`cfd -> 202/handler_called=True`；上述三类均为 `409/handler_called=False`，未启动求解器。
+- **建议**：按 run 的组件和类型分派对应停止服务，同时保留会话归属、精确 run 和 scheme 校验。
+
+## 2026-11-11：压气机与进程｜CR-07 CFD 超时只杀 launcher，子进程继续运行
+
+- **严重度**：P1；**状态**：FIXED（2026-11-11，无害父子进程树、CFD 与特性线超时路径回归通过）。
+- **触发与影响**：CFD 超过配置时限，系统返回超时并认为命令已终止，但 launcher 启动的计算子进程仍可能占用 CPU、许可证并继续写结果；后续任务可能与残留求解器同时运行。
+- **位置**：`src/engine_agent/platform/process.py:295-309`；生产调用 `src/engine_agent/engineering/compressor/cfd/step_solve.py:663-668`。
+- **根因**：超时分支走 `RunningCommand.wait()`，仅对父 Popen 调用 terminate/kill，没有使用已有的进程树终止能力；正常用户停止走另一条清理路径，不能覆盖超时。
+- **证据**：用无害 Python launcher 启动 Python child，设置 `timeout=0.5`。返回 `timed_out=True`、`terminated=True`、`launcher_running=False` 后，child 仍继续运行并写出 marker。该实验只证明平台进程树行为及 CFD 的调用路径，未启动真实 CFX。
+- **建议**：工程命令超时必须复用包含子进程树确认的终止流程，并在确认清理后再报告终态。
+
+## 2026-11-11：压气机 CFD｜CR-08 强制重算未应用新的出口压力与迭代次数
+
+- **严重度**：P1；**状态**：FIXED（2026-11-11，三次受管 Run 的私有 DEF/CCL、实际参数与源文件不变回归通过）。
+- **触发与影响**：已有 CFD 结果后，用户改变出口压力和迭代上限并要求强制重算。新 run 和返回 config 显示新参数，实际求解仍消费旧 CCL，产生与用户要求工况不符的结果。
+- **位置**：`src/engine_agent/engineering/compressor/cfd/stage.py:162-164`；参数仅在 `:227-235` 的 mesh/pre 步骤生效。
+- **根因**：有 def/res 时 `force_recalculate=True` 从 solve 开始，跳过更新边界与求解设置的 mesh/pre；solve 不接收新的 `outlet_pressure/max_iterations`。
+- **证据**：临时 Settings + SQLite + RunManager 发布旧 CFD，调用正式 runtime-bound `cfd_simulation_tool`，参数 `force_recalculate=True, outlet_pressure=3, max_iterations=200, target_task=solve`，仅以记录器替代工程 steps。确认生成了不同的新 run，但 solver 收到旧 CCL `pressure=1.8, iterations=100`，返回 config 却为 `3/200`。
+- **建议**：复用网格时仍需根据本次输入更新求解边界和迭代设置；执行配置与返回的实际配置必须一致。
+
+## 2026-11-11：压气机 CFD｜CR-09 再次求解可能选中模板 _base.def
+
+- **严重度**：P1；**状态**：FIXED（2026-11-11，正式引用、模板排除、旧 token、歧义拒绝与会话隔离回归通过）。
+- **触发与影响**：正常 CFD solve 目录同时含 `<case>.def` 和 `<case>_base.def`，后续复用已有结果重算时选择到模板定义，可能因缺少匹配 CCL 失败，或按错误的网格/配置求解。
+- **位置**：`src/engine_agent/engineering/compressor/cfd/stage.py:110-114`；模板与最终定义同时生成于 `src/engine_agent/engineering/compressor/cfd/step_mesh.py:125-132`。
+- **根因**：遍历目录时让最后一个 `.def` 覆盖 `def_path`，没有识别模板和正式求解定义；正确性依赖目录枚举顺序。
+- **证据**：按正常输出集合创建并发布旧 CFD，本机目录枚举为 `case.ccl, case.def, case.res, case_base.def`。经真实受管新 run 的强制求解路径，记录到实际使用 `case_base.def`，配对 CCL 为 `None`。不是仅对状态 helper 的推断。
+- **建议**：从明确的求解产物引用解析正式 def/CCL 对，至少排除模板定义；不要以枚举顺序决定求解输入。
+
+## 2026-11-11：燃烧室｜CR-10 性能已判无效仍返回成功和结果可用
+
+- **严重度**：P2；**状态**：FIXED（2026-11-11，核心文件齐全仍拒绝无效性能、保留诊断产物回归通过）。
+- **触发与影响**：后处理检测到质量不平衡超过 1%、报告值缺失或效率越界，已经写出 `performance_status=invalid`，正式仿真工具仍返回 SUCCESS 和“结果可用”，误导后续性能判断。
+- **位置**：`src/engine_agent/engineering/combustion/fluent_runner.py:695-702`；上层 `src/engine_agent/engineering/combustion/application/simulate.py:133`、`:156-158`。
+- **根因**：最终成功条件只检查求解、探针和后处理是否完成，未纳入后处理明确给出的性能有效性；上层直接根据 `result.succeeded` 报告成功。
+- **证据**：成功进程/探针替身配合实际后处理返回契约 `performance_status=invalid, invalid_reasons=[mass_imbalance_exceeds_1pct]`，输出同时为 `succeeded=True`、`execution_status=succeeded`、`performance_status=invalid`。未实际运行 Fluent。
+- **建议**：保留诊断和可视化产物，但无效性能应明确标为 partial/error 或独立不可用状态，避免将执行完成等同于性能结果可用。
+
+## 2026-11-11：燃烧室｜CR-11 停止工具忽略会话归属
+
+- **严重度**：P2；**状态**：FIXED（2026-11-11，同会话停止及异会话/异组件/缺失 repository 无副作用回归通过）。
+- **触发与影响**：另一会话引用已有燃烧室 run ID，经正式停止工具可设置该 run 的停止信号；存在真实进程时，底层还会终止其进程树。会话间混用 run ID 会误停别的任务。
+- **位置**：`src/engine_agent/engineering/combustion/application/stop.py:19-20`。
+- **根因**：处理函数直接 `del context`，只凭用户提供的 run ID 访问应用共享的 CombustionRuntime；只校验 ID 格式，没有查询 run 的会话归属和组件类型。
+- **证据**：在临时容器注册目标 run 的 FluentProcessScope，从 `session_id=other-session` 经正式 `container.invoke_registered_tool()` 调用，得到 `status=stopped, matched=True, foreign_token_set=True`。实验只设置停止 Event，没有终止真实工程进程。直接工具入口也可达，独立于 CR-06 的网页路由缺陷。
+- **建议**：停止前核验 run 存在、属于 `context.session_id` 且为燃烧室仿真；不匹配时不得修改取消 token 或进程。
+
+## 2026-11-11：Code Review｜隔离复现材料与修复顺序
+
+- 编排 CR-01～04：`%TEMP%/engine_agent_review_orchestration_20261111.py`；各场景已分别执行，汇总脚本由已执行片段整理，未为重复增加信心再跑一遍。
+- 会话 CR-05：`%TEMP%/engine_agent_review_lifecycle_20261111.py`。
+- 停止 API CR-06：`%TEMP%/engine_agent_review_stop_20261111.py`。
+- 压气机 CR-07～09：`%TEMP%/engine_agent_review_compressor_20261111.py`；CR-08 的记录器在启动求解前主动返回 error，只验证实际传入的旧 CCL 与返回的新 config，不声称完成真实数值求解。
+- 燃烧室 CR-10～11：`%TEMP%/engine_agent_review_20261111_components/proof_components.py`。
+- 复现统一使用 `C:/Users/DTRC-ZXL/miniconda3/envs/turbo-agent/python.exe`，设置 `PYTHONPATH=src`；临时路径不是发布依赖。压气机复现细节见 CR-07～09，均为替身或无害 Python 进程。
+- **建议顺序**：先修复多次恢复/失败后新输入（CR-01、02），再处理超时进程清理、DEF 选择和实际 CFD 工况（CR-07～09），同步补齐永久删除（CR-05）；随后处理其余 P2，并迁移仍使用旧接口的回归测试。每项只补能捕获该根因的必要验证。
+
 ## 2026-11-11：编排与模型｜原生思考、层级交接及恢复问题已修复
 
 - **已修复**：快速模式和深度模式均经过真实模型；移除 Web 规则预分类及模型失败规则回退。总师专家仅处理 performance，部件请求先委派对应角色。

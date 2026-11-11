@@ -528,12 +528,12 @@ async function recoverProgressSnapshot(recovery) {
             }
         }
         if (typeof restoreSimulationRuns === 'function') restoreSimulationRuns(snapshot.simulation_runs || []);
-        const terminal = ['succeeded', 'failed', 'cancelled', 'interrupted', 'waiting'].includes(snapshot.turn_status);
+        const terminal = ['succeeded', 'partial', 'failed', 'cancelled', 'interrupted', 'waiting'].includes(snapshot.turn_status);
         if (terminal) {
             restoredProgressTurnId = recovery.turnId;
             if (typeof streamOutputCompleted !== 'undefined') streamOutputCompleted = true;
             if (typeof finalizeAgentWorkflowStatus === 'function') {
-                finalizeAgentWorkflowStatus(snapshot.turn_status === 'succeeded' ? 'completed' : snapshot.turn_status === 'waiting' ? 'waiting_for_user' : 'failed');
+                finalizeAgentWorkflowStatus(snapshot.turn_status === 'succeeded' ? 'completed' : snapshot.turn_status === 'waiting' ? 'waiting_for_user' : snapshot.turn_status === 'partial' ? 'partial' : 'failed', snapshot.issues || []);
             }
             closeProgressStream();
             activeProgressTurnId = null;
@@ -1469,7 +1469,7 @@ function connectProgressStream(turnId = null, resume = false) {
                 if (data.stage === 'all_complete' || data.type === 'complete') {
                     console.log('[SSE] ✅ 整体任务完成，固定执行动态并关闭SSE');
                     if (typeof finalizeAgentWorkflowStatus === 'function') {
-                        finalizeAgentWorkflowStatus('completed');
+                        finalizeAgentWorkflowStatus(data.stage === 'waiting_for_user' ? 'waiting_for_user' : (data.workflow_status || 'completed'), data.issues || []);
                     }
                     hideProgress();
                     finalizeAgentUpdateGroup();
@@ -1580,7 +1580,8 @@ async function sendMessage() {
         if (typeof ensureCollaborationStatusFromResponse === 'function') {
             ensureCollaborationStatusFromResponse(
                 data.collaboration_log,
-                data.workflow_status
+                data.workflow_status,
+                data.issues || []
             );
         }
         if (data.planning_mode) setPlanningMode(data.planning_mode);
@@ -1726,7 +1727,9 @@ async function sendMessage() {
                 }
 
                 const isEnStatus = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
-                statusText.textContent = isEnStatus ? 'Task completed, continue asking' : '任务完成，可以继续提问';
+                statusText.textContent = data.workflow_status === 'partial'
+                    ? (isEnStatus ? 'Task partially completed, continue asking' : '任务部分完成，可以继续提问')
+                    : (isEnStatus ? 'Task completed, continue asking' : '任务完成，可以继续提问');
                 statusIndicator.className = 'status-indicator ready';
 
                 // 🪙 Token消耗（API响应兜底）

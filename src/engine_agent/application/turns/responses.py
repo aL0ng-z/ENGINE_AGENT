@@ -9,6 +9,7 @@ from typing import Any, Mapping
 
 class ChatTurnKind(StrEnum):
     COMPLETED = "completed"
+    PARTIAL = "partial"
     WAITING_FOR_USER = "waiting_for_user"
     INVALID_REQUEST = "invalid_request"
     TOO_LARGE = "too_large"

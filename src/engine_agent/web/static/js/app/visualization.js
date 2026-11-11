@@ -1092,9 +1092,8 @@ function restoreSimulationRuns(items) {
             stopMode: item.stop?.mode || '',
             stopUsable: item.stop?.usable,
             resultFileValid: item.stop?.result_file_valid,
-            stopConfirmTimeoutSeconds: Number(
-                item.stop?.stop_confirm_timeout_seconds || 60
-            )
+            stopConfirmTimeoutSeconds: item.stop?.stop_confirm_timeout_seconds == null
+                ? null : Number(item.stop.stop_confirm_timeout_seconds)
         });
         const computationIsTerminal = SIMULATION_TERMINAL_STATUSES.has(
             run.computationStatus
@@ -1221,11 +1220,7 @@ function renderSimulationRunCards() {
         const status = document.createElement('p');
         status.className = 'simulation-monitor-hint';
         const computeLabel = run.stopStatus === 'stopping'
-            ? (
-                `正在安全停止 CFX；若 ${Number(
-                    run.stopConfirmTimeoutSeconds || 60
-                )} 秒内未退出，将自动强制终止`
-            )
+            ? (run.stopMessage || '停止请求已接受，正在等待求解结束')
             : run.stopStatus === 'confirmed'
                 ? simulationStopOutcomeText(run)
             : run.stopStatus === 'unconfirmed'
@@ -1870,15 +1865,13 @@ function markSimulationStopTargets(targets, stopStatus) {
         const tracked = target.key ? runningSolves[target.key] : null;
         if (tracked) {
             tracked.stopping = stopStatus === 'stopping';
+            if (stopStatus === 'confirmed') delete runningSolves[target.key];
         }
         const run = target.key ? simulationRunsById[target.key] : null;
         if (run) {
             run.stopStatus = stopStatus;
-            run.stopConfirmTimeoutSeconds = Number(
-                target.stopConfirmTimeoutSeconds
-                || run.stopConfirmTimeoutSeconds
-                || 60
-            );
+            run.stopConfirmTimeoutSeconds = target.stopConfirmTimeoutSeconds;
+            if (target.stopMessage) run.stopMessage = target.stopMessage;
         }
     }
     if (hasRunningSimulationSolves()) updateSimulationPauseButton();
@@ -1946,11 +1939,8 @@ function projectPersistedSimulationStop(target, item) {
     run.stopMode = String(item.stop?.mode || '');
     run.stopUsable = item.stop?.usable;
     run.resultFileValid = item.stop?.result_file_valid;
-    run.stopConfirmTimeoutSeconds = Number(
-        item.stop?.stop_confirm_timeout_seconds
-        || run.stopConfirmTimeoutSeconds
-        || 60
-    );
+    run.stopConfirmTimeoutSeconds = item.stop?.stop_confirm_timeout_seconds == null
+        ? null : Number(item.stop.stop_confirm_timeout_seconds);
     target.stopConfirmTimeoutSeconds = run.stopConfirmTimeoutSeconds;
     run.viewerStatus = String(item.presentation?.status || run.viewerStatus || 'none');
     run.artifactId = String(item.presentation?.artifact_id || run.artifactId || '');
@@ -2152,66 +2142,56 @@ async function pauseSimulation(schemeIndex, runId = null) {
     try {
         await hydrateSimulationStopTargets(stopTargets, requestedSessionId);
         if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
-        if (
-            stopTargets.length === 1
-            && (runId || safeSchemeIndex)
-            && !stopTargets[0].persistentRunId
-        ) {
-            throw new Error('无法唯一确认目标运行，未发送提前结束请求');
+        if (!stopTargets.length || stopTargets.some(target => !target.persistentRunId)) {
+            throw new Error('无法唯一确定目标运行，未发送提前结束请求');
         }
-        const body = {session_id: requestedSessionId};
-        if (safeSchemeIndex) body.scheme_index = safeSchemeIndex;
-        const persistentRunId = stopTargets.length === 1
-            ? stopTargets[0].persistentRunId
-            : '';
-        if (persistentRunId) body.run_id = persistentRunId;
-        const response = await fetch('/api/simulation/stop', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
-        });
-
-        const result = await response.json();
-        if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
-        console.log('[Simulation] 提前结束响应:', result);
-
-        if (
-            response.status === 202
-            && result.status === 'accepted'
-            && Number(result.matched_stop_handles) > 0
-        ) {
-            const stopConfirmTimeoutSeconds = Number(
-                result.stop_confirm_timeout_seconds || 60
-            );
-            for (const target of stopTargets) {
-                target.stopConfirmTimeoutSeconds = stopConfirmTimeoutSeconds;
+        for (const target of stopTargets) {
+            if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
+            try {
+                const body = {
+                    session_id: requestedSessionId,
+                    run_id: target.persistentRunId
+                };
+                if (target.schemeIndex) body.scheme_index = target.schemeIndex;
+                const response = await fetch('/api/simulation/stop', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(body)
+                });
+                const result = await response.json();
+                if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
+                if (
+                    response.status === 202
+                    && result.status === 'accepted'
+                    && Number(result.matched_stop_handles) > 0
+                ) {
+                    target.stopConfirmTimeoutSeconds = result.stop_confirm_timeout_seconds == null
+                        ? null : Number(result.stop_confirm_timeout_seconds);
+                    target.stopMessage = result.message || '停止请求已接受，正在等待求解结束。';
+                    markSimulationStopTargets(
+                        [target], result.stop_state === 'stopped' ? 'confirmed' : 'stopping'
+                    );
+                    addMessage('assistant', target.stopMessage);
+                    ensureSimulationStopPolling(
+                        target,
+                        `方案${target.schemeIndex || ''}`,
+                        requestedSessionId,
+                        requestedGeneration
+                    );
+                } else {
+                    restoreSimulationStopRetry([target], '');
+                    addMessage('assistant', `提前结束请求未生效：${result.message || '未知错误'}`);
+                }
+            } catch (error) {
+                if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
+                restoreSimulationStopRetry([target], '');
+                addMessage('assistant', `提前结束请求失败：${error.message}`);
             }
-            markSimulationStopTargets(stopTargets, 'stopping');
-            addMessage(
-                'assistant',
-                `⏳ 正在安全停止 CFX；若 ${stopConfirmTimeoutSeconds} 秒内未退出，`
-                + '将自动强制终止。'
-            );
-            for (const target of stopTargets) {
-                ensureSimulationStopPolling(
-                    target,
-                    safeSchemeIndex ? label : `方案${target.schemeIndex || ''}`,
-                    requestedSessionId,
-                    requestedGeneration
-                );
-            }
-        } else {
-            restoreSimulationStopRetry(stopTargets, '');
-            const prefix = response.status === 409 && result.status === 'idle'
-                ? '当前没有匹配的活动求解'
-                : '提前结束请求发送失败';
-            addMessage('assistant', `⚠️ ${prefix}：${result.message || '未知错误'}`);
         }
-    } catch (e) {
+    } catch (error) {
         if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
-        console.error('[Simulation] 提前结束失败:', e);
         restoreSimulationStopRetry(stopTargets, '');
-        addMessage('assistant', '❌ 提前结束请求发送失败：' + e.message);
+        addMessage('assistant', `提前结束请求失败：${error.message}`);
     }
 }
 

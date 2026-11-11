@@ -11,6 +11,7 @@ from engine_agent.engineering.performance_projection import (
 from engine_agent.tooling.contracts import ExecutionCancelled
 
 from ..context import current_compressor_runtime, current_engineering_context
+from .solver_settings import resolve_iteration_limits
 
 
 def cfd_simulation_tool(
@@ -93,22 +94,13 @@ def cfd_simulation_tool(
 
         settings = current_compressor_runtime().settings
         resolved_partition = settings.cfx_solve_partitions if partition is None else partition
-        resolved_max_iterations = (
-            settings.cfx_max_iterations if max_iterations is None else max_iterations
-        )
+        _, resolved_max_iterations = resolve_iteration_limits(settings, max_iterations)
         if (
             isinstance(resolved_partition, bool)
             or not isinstance(resolved_partition, int)
             or not 1 <= resolved_partition <= 256
         ):
             raise ValueError("partition must be an integer from 1 to 256")
-        if (
-            isinstance(resolved_max_iterations, bool)
-            or not isinstance(resolved_max_iterations, int)
-            or not 1 <= resolved_max_iterations <= 1_000_000
-        ):
-            raise ValueError("max_iterations must be an integer from 1 to 1000000")
-
         result = run_full_simulation(
             csv_path=csv_path,
             scheme_index=scheme_index,
@@ -133,11 +125,6 @@ def cfd_simulation_tool(
                 post.update(provenance)
                 result.setdefault("performance", dict(actual_performance))
                 result.setdefault("performance_source", "cfd")
-            config = result.setdefault("config", {})
-            if isinstance(config, dict):
-                config.setdefault("outlet_pressure", float(outlet_pressure))
-                config.setdefault("partition", resolved_partition)
-                config.setdefault("max_iterations", resolved_max_iterations)
             if settings.demo_performance_projection:
                 nested_results = result.get("results")
                 post = nested_results.get("post") if isinstance(nested_results, dict) else None

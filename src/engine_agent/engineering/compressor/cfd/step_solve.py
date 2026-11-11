@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import threading
 from typing import Any, Dict
 
@@ -13,6 +14,8 @@ from ..context import current_compressor_runtime, current_engineering_context
 from ..paths import current_cfd_paths as CFDPaths
 from ..paths import current_versioned_paths as VersionedPaths
 from .adapter import CfxRunner, cfx_solve_error_detail
+from .centrifugal import read_centrifugal_ccl_config, render_centrifugal_ccl
+from .solver_settings import resolve_iteration_limits
 from .atomic_solve import _clear_stale_solver_outputs
 from .atomic_stop import start_cfx5_stop
 from .control import stop_request_started_at
@@ -160,6 +163,9 @@ def _run_cfd_solve(
     web_port: int = 5001,
     task_id: str = None,
     version: int = None,
+    *,
+    outlet_pressure: float | None = None,
+    max_iterations: int | None = None,
 ) -> Dict[str, Any]:
     """
     执行CFD求解
@@ -246,7 +252,18 @@ def _run_cfd_solve(
             solve_dir = CFDPaths.get_solve_dir(task_timestamp)
             os.makedirs(solve_dir, exist_ok=True)
 
-        def_basename = os.path.splitext(os.path.basename(def_path))[0]
+        source_def = Path(def_path).resolve()
+        if not source_def.is_file():
+            result["message"] = f"CFD 求解定义文件不存在: {source_def}"
+            return result
+        solve_root = Path(solve_dir)
+        solve_root.mkdir(parents=True, exist_ok=True)
+        private_def = solve_root / source_def.name
+        if source_def != private_def.resolve():
+            shutil.copy2(source_def, private_def)
+        def_path = str(private_def)
+        result["def_path"] = def_path
+        def_basename = private_def.stem
         out_file = os.path.join(solve_dir, f"{def_basename}.out")
         res_file = os.path.join(solve_dir, f"{def_basename}.res")
         dir_folder = os.path.join(solve_dir, f"{def_basename}.dir")
@@ -254,7 +271,28 @@ def _run_cfd_solve(
         result["out_path"] = out_file
         result["res_path"] = res_file
 
-        private_ccl = Path(def_path).with_suffix(".ccl")
+        private_ccl = private_def.with_suffix(".ccl")
+        if outlet_pressure is not None or max_iterations is not None:
+            minimum, maximum = resolve_iteration_limits(runtime.settings, max_iterations)
+            pressure = 1.8010919 if outlet_pressure is None else outlet_pressure
+            private_ccl.write_text(
+                render_centrifugal_ccl(
+                    Path(runtime.paths.cfx_seed_dir) / "centrifugal_template.ccl",
+                    outlet_pressure_atm=pressure,
+                    rotation_speed_rpm=runtime.settings.compressor_rotation_speed_rpm,
+                    inlet_total_pressure_atm=runtime.settings.cfx_inlet_total_pressure_atm,
+                    inlet_total_temperature_k=runtime.settings.cfx_inlet_total_temperature_k,
+                    minimum_iterations=minimum,
+                    maximum_iterations=maximum,
+                ),
+                encoding="utf-8",
+            )
+        else:
+            # 直接调用低层 solve 时，原有 CCL 仍是明确指定的求解条件。
+            source_ccl = source_def.with_suffix(".ccl")
+            if source_ccl != private_ccl.resolve() and source_ccl.is_file():
+                shutil.copy2(source_ccl, private_ccl)
+        result["config"] = {**read_centrifugal_ccl_config(private_ccl), "partition": partition}
         initial_file = Path(runtime.paths.cfx_seed_dir) / "initial.res"
         result["ccl_path"] = str(private_ccl)
         result["initial_file"] = str(initial_file)
@@ -287,10 +325,6 @@ def _run_cfd_solve(
             return result
 
         if platform.system() == "Windows":
-            if not os.path.isfile(def_path):
-                result["message"] = f"CFD 求解定义文件不存在: {def_path}"
-                return result
-
             _clear_stale_solver_outputs(solve_dir, def_basename)
             # 目录可在 CFX 启动后才出现；这里只登记目标路径，绝不清除
             # 已经到达的提前结束请求。
@@ -662,7 +696,7 @@ def _run_cfd_solve(
 
                 while running_command.running:
                     if running_command.timed_out:
-                        solve_command_result = running_command.wait()
+                        solve_command_result = running_command.terminate_tree(timed_out=True)
                         result["status"] = "error"
                         result["message"] = "CFD solver timed out"
                         break
@@ -997,6 +1031,8 @@ def run_cfd_solve(
     task_id: str | None = None,
     version: int | None = None,
     *,
+    outlet_pressure: float | None = None,
+    max_iterations: int | None = None,
     runtime: Any = None,
     context: Any = None,
 ) -> dict[str, Any]:
@@ -1010,6 +1046,8 @@ def run_cfd_solve(
             web_port,
             task_id=task_id,
             version=version,
+            outlet_pressure=outlet_pressure,
+            max_iterations=max_iterations,
         )
 
 

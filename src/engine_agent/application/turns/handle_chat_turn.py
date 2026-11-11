@@ -198,11 +198,13 @@ class HandleChatTurn:
                 "settings": self._settings,
             }
             if not getattr(workflow, "native_checkpointing", False):
-                execution_metadata["checkpoint_callback"] = self._repository.build_checkpoint_callback(
-                    session_id=session_id,
-                    turn_id=turn_id,
-                    execution_id=execution_id,
-                    revision_tracker=revision_tracker,
+                execution_metadata["checkpoint_callback"] = (
+                    self._repository.build_checkpoint_callback(
+                        session_id=session_id,
+                        turn_id=turn_id,
+                        execution_id=execution_id,
+                        revision_tracker=revision_tracker,
+                    )
                 )
             if presentation_sink is not None:
                 execution_metadata["presentation_sink"] = presentation_sink
@@ -351,6 +353,12 @@ class HandleChatTurn:
                 return ChatTurnResponse(ChatTurnKind.WAITING_FOR_USER, response_data)
 
             final_error = final_state.get("error_message")
+            workflow_status = (
+                "failed"
+                if final_error
+                else "partial" if final_state.get("workflow_status") == "partial" else "completed"
+            )
+            issues = final_state.get("issues") or []
             assistant_message = self._extract_final(final_state)
             if not any(
                 item.get("role") == "assistant"
@@ -359,7 +367,7 @@ class HandleChatTurn:
                 for item in memory.conversation_history[history_start:]
             ):
                 memory.add_assistant_message(assistant_message, turn_id=turn_id)
-            terminal_status = "failed" if final_error else "succeeded"
+            terminal_status = "succeeded" if workflow_status == "completed" else workflow_status
             terminal_expected = revision_tracker.expected()
             with repository.unit_of_work() as uow:
                 uow.save_memory(session_id, memory)
@@ -383,7 +391,7 @@ class HandleChatTurn:
             self._log_response(
                 turn_id=turn_id,
                 assistant_message=assistant_message,
-                workflow_status="failed" if final_error else "completed",
+                workflow_status=workflow_status,
             )
             token_summary = (
                 memory.get_token_summary() if hasattr(memory, "get_token_summary") else {}
@@ -416,7 +424,8 @@ class HandleChatTurn:
                 "error": final_error,
                 "timestamp": self._clock.now(),
                 "turn_id": turn_id,
-                "workflow_status": "failed" if final_error else "completed",
+                "workflow_status": workflow_status,
+                "issues": issues,
                 "token_usage": token_summary,
             }
             response_data = self._sanitize_payload(response_data)
@@ -426,13 +435,24 @@ class HandleChatTurn:
                     "type": "error" if final_error else "complete",
                     "stage": "error" if final_error else "all_complete",
                     "progress": 0 if final_error else 100,
-                    "message": final_error or "任务已完成",
+                    "message": final_error
+                    or ("任务部分完成" if workflow_status == "partial" else "任务已完成"),
+                    "workflow_status": workflow_status,
+                    "issues": issues,
                     "token_usage": token_summary,
                 },
                 turn_id=turn_id,
             )
             return ChatTurnResponse(
-                ChatTurnKind.WORKFLOW_FAILED if final_error else ChatTurnKind.COMPLETED,
+                (
+                    ChatTurnKind.WORKFLOW_FAILED
+                    if final_error
+                    else (
+                        ChatTurnKind.PARTIAL
+                        if workflow_status == "partial"
+                        else ChatTurnKind.COMPLETED
+                    )
+                ),
                 response_data,
             )
         except Exception as exc:

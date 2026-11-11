@@ -247,18 +247,24 @@ function resetAgentStatus() {
     // 会话分隔符在 addSessionDivider() 中添加
 }
 
-function finalizeAgentWorkflowStatus(outcome = 'completed') {
+function finalizeAgentWorkflowStatus(outcome = 'completed', issues = []) {
     const display = document.getElementById('currentTaskDisplay');
     if (!display || display.style.display === 'none') return;
     const status = display.querySelector('.current-task-status');
     const action = document.getElementById('currentTaskAction');
     const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
     const completed = outcome === 'completed';
+    const partial = outcome === 'partial';
+    const waiting = outcome === 'waiting_for_user';
     if (status) status.textContent = completed
         ? (lang === 'en' ? 'Completed' : '已完成')
+        : partial ? (lang === 'en' ? 'Partially completed' : '部分完成')
+        : waiting ? (lang === 'en' ? 'Waiting for your answer' : '等待您的回答')
         : (lang === 'en' ? 'Failed' : '失败');
     if (action) action.textContent = completed
         ? (lang === 'en' ? 'All planned stages are complete' : '全部计划阶段已完成')
+        : partial ? (issues.length ? issues.join('；') : (lang === 'en' ? 'Some requested stages remain incomplete' : '部分请求尚未完成'))
+        : waiting ? (lang === 'en' ? 'Please answer the pending question' : '请回答待确认的问题')
         : (lang === 'en' ? 'The workflow ended with an error' : '任务因错误结束');
     document.querySelectorAll('.task-queue-item').forEach(item => {
         item.classList.remove('active');
@@ -528,7 +534,7 @@ function handleAgentStatus(data) {
 }
 
 // HTTP 终态响应是 SSE 的兜底：网络抖动时仍恢复协作时间线和最终状态。
-function ensureCollaborationStatusFromResponse(logs, workflowStatus = '') {
+function ensureCollaborationStatusFromResponse(logs, workflowStatus = '', issues = []) {
     const timeline = document.getElementById('collaborationTimeline');
     const hasLiveTimeline = Boolean(timeline?.querySelector('.timeline-item'));
     if (!hasLiveTimeline && Array.isArray(logs)) {
@@ -553,6 +559,7 @@ function ensureCollaborationStatusFromResponse(logs, workflowStatus = '') {
     }
     if (workflowStatus === 'completed') finalizeAgentWorkflowStatus('completed');
     if (workflowStatus === 'failed') finalizeAgentWorkflowStatus('failed');
+    if (workflowStatus === 'partial') finalizeAgentWorkflowStatus('partial', issues);
 }
 
 // 兼容旧的协作日志更新（用于API响应中的完整日志）- 保留历史记录

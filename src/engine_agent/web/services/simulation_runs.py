@@ -52,6 +52,7 @@ def _stop_projection(
     event: Mapping[str, Any] | None,
     *,
     default_timeout_seconds: float = 60.0,
+    run: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     if event is None:
         return {
@@ -72,24 +73,28 @@ def _stop_projection(
     status = _STOP_EVENT_STATUS.get(event_type, "idle")
     if event_type == "stop_failed" and state != "stop_error":
         status = "stopping"
+    message = str(detail.get("message") or detail.get("error") or "")
+    if (
+        status == "stopping"
+        and run is not None
+        and run.get("kind") in {"turbine_simulation", "turbine_characteristic"}
+        and run.get("status") in {"succeeded", "failed", "cancelled"}
+    ):
+        status = "confirmed"
+        state = "ended"
+        message = "涡轮计算已结束，停止等待已完成；结果状态见计算记录。"
     usable = detail.get("usable")
     result_file_valid = detail.get("result_file_valid")
+    timeout = detail.get("stop_confirm_timeout_seconds", default_timeout_seconds)
     return {
         "status": status,
         "state": state,
         "event_type": event_type,
         "mode": detail.get("stop_mode"),
         "usable": usable if isinstance(usable, bool) else None,
-        "result_file_valid": (
-            result_file_valid if isinstance(result_file_valid, bool) else None
-        ),
-        "stop_confirm_timeout_seconds": float(
-            detail.get(
-                "stop_confirm_timeout_seconds",
-                default_timeout_seconds,
-            )
-        ),
-        "message": str(detail.get("message") or detail.get("error") or ""),
+        "result_file_valid": (result_file_valid if isinstance(result_file_valid, bool) else None),
+        "stop_confirm_timeout_seconds": float(timeout) if timeout is not None else None,
+        "message": message,
         "updated_at": event.get("created_at"),
     }
 
@@ -154,9 +159,7 @@ def _result_view_projection(
     for artifact in artifacts:
         if artifact.get("is_directory") or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES:
             continue
-        name = str(
-            artifact.get("name") or artifact.get("relative_path") or ""
-        ).casefold()
+        name = str(artifact.get("name") or artifact.get("relative_path") or "").casefold()
         kind = str(artifact.get("kind") or "").casefold()
         if not name.endswith(".png"):
             continue
@@ -289,6 +292,7 @@ def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, An
                 },
                 "stop": _stop_projection(
                     stop_event,
+                    run=run,
                     default_timeout_seconds=float(
                         getattr(
                             getattr(services.container, "settings", None),

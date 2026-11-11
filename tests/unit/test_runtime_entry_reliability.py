@@ -20,7 +20,7 @@ def test_busy_restore_does_not_replace_running_turn_memory(isolated_container):
     started, finish = Event(), Event()
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **_kwargs):
             started.set()
             assert finish.wait(10)
             return {**state, "final_result": "done", "waiting_for_user": False}

@@ -1834,7 +1834,7 @@ def _finalize_success(
                 sanitized_result,
                 tool_name=tool_name,
                 run_context=run_context,
-                pending_paths=pending_paths,
+                pending_paths={**pending_paths, **deferred},
             ),
             encoding="utf-8",
             newline="\n",

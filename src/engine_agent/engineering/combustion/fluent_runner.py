@@ -699,7 +699,16 @@ def run_case(
             status["performance_status"] = "not_evaluated"
             status["performance_invalid_reasons"] = ["solver_artifacts_not_accepted"]
 
-        succeeded = bool(solver_ok and performance_probe_ok and postprocess_ok)
+        performance_ok = status.get("performance_status") == "valid"
+        if postprocess_ok and not performance_ok:
+            reasons.append(
+                "性能检查未通过："
+                + ", ".join(
+                    status.get("performance_invalid_reasons")
+                    or [str(status.get("performance_status") or "not_reported")]
+                )
+            )
+        succeeded = bool(solver_ok and performance_probe_ok and postprocess_ok and performance_ok)
         _finish_status(
             status,
             execution_status="succeeded" if succeeded else "failed",

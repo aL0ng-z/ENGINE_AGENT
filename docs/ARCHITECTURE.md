@@ -118,7 +118,7 @@ src/engine_agent/
 
 [`web/factory.py`](../src/engine_agent/web/factory.py) 把容器交给 `WebServices`，注册聊天、配置、会话、仿真、产物和进度 Blueprint。WebServices 提供 HTTP 层需要的状态服务、回调绑定、进度 broker、配置和产物访问服务。
 
-`web/services/runtime.py` 仅创建 `NativeAgentWorkflow`，使用 `RuntimePaths.state_dir / "agent_graph.sqlite3"`；配置更换或应用关闭时释放图数据库连接，没有新旧调度隐式回退。
+`web/services/runtime.py` 仅创建 `NativeAgentWorkflow`，使用 `RuntimePaths.graph_state_db`；配置更换或应用关闭时释放图数据库连接，没有新旧调度隐式回退。
 
 启动入口由 `cli.py` 提供：`engine-agent-web`、`engine-agent-viewer`、`engine-agent-storage`。Web CLI 显式管理容器启动和关闭；`web/app.py` 保留惰性的 WSGI 兼容入口。启动所有权锁约束运行目录的恢复操作，对话执行锁约束应用实例内的任务接收，两者职责不同。
 
@@ -223,6 +223,8 @@ flowchart TD
 `Handoff` 携带目标、用户约束、输入引用、预期输出及求解许可；原始请求、完整参数、已有工作区和方案/版本/产物引用随层级传递。`authoritative_tool_facts` 由程序原样传递上游结果，避免模型从摘要中重抄目标和边界。完整 22 维显式参数及追问补齐的参数由确定性语法解析读取，执行时比对原值；该解析不判断请求意图，也不静默补造、替换或舍入数值。
 
 `HandoffResult` 区分 `completed`、`needs_input`、`needs_support` 和 `failed`。已有工具结果由 `TaskResult` 表达并随交接保留；未完成事项和依赖交回所属角色，由总师统一向用户追问。参数不足或工具失败时，模型可以修正调用、请求其他专业、追问或结束；模型调用失败则直接报告，不以生成文字代替成功结果，也不退回关键词规划。
+
+总师以 `TurnResult(status, summary, issues)` 给出最终结果，区分 `completed`、`partial` 和 `failed`。判定范围是当前逻辑请求，跨追问保留事实，历史错误不影响新的请求；工程调用全部失败时不能宣称完成。部分完成返回 HTTP 200、`workflow_status=partial`、`error=null` 及未完成事项，业务轮次记录为终态 `partial`；全部失败沿用 HTTP 422，模型服务异常沿用 HTTP 500。成功产物和失败原因均保留，SSE、会话恢复及前端使用相同状态。
 
 每次只执行一个模型工具调用，读取结果后继续决策。供应商返回多个调用时，官方 Agent 中间件返回未执行反馈并要求重新选择；缺少结构化交接报告时仅补报告，不重跑已完成工具。项目不另外实现通用队列或工具循环。
 
@@ -437,6 +439,8 @@ flowchart TD
 
 图执行状态单独存放于 `var/runtime/state/agent_graph.sqlite3`，由官方 `SqliteSaver` 管理，线程 ID 对应 `session_id`。`interrupt()` 追问和求解确认从该库通过 `Command(resume=...)` 恢复，避免与业务库同名表冲突。旧会话首次进入新图时加载历史及已完成结果，忽略旧待执行队列和旧求解授权；原生取消丢弃待恢复图线程，不自动重放工程调用。
 
+仅真实待回答的 interrupt 进入恢复分支；模型异常后收到的新消息会终止旧待执行链，再按最新指令规划，保留历史和已完成工具事实。移入回收站与恢复保留图状态；永久清除会话时，Web 和 CLI 统一清除对应 thread 的所有子图 checkpoint 和中间写入，图清理失败时保留回收站记录和文件。
+
 ### 8.3 执行上下文与 LLM 上下文
 
 `ExecutionContext` 为工具提供请求身份、配置、产物访问、进度、取消和组件辅助操作；它服务于程序执行。`StageContextSnapshot` 提供阶段之间的只读业务输入。
@@ -484,6 +488,8 @@ Viewer 的职责分为三部分：`parsing/` 读取流场或结构数据，`anal
 原生图的 `updates/custom` 事件、工程 `context.report()` 和协作记录经 Web 回调适配进入 `ProgressBroker`。事件携带角色、专家、工具和阶段，沿用会话/turn/Run 关联；broker 按会话/turn 维护有限内存 backlog、订阅队列和单调序号，HTTP SSE 端点输出事件 `id` 与 `data`，没有新增第二套事件总线。
 
 前端以游标续传并去重；超出 backlog 时读取进度快照和持久化结果。该通道负责展示恢复，工程执行仍归请求与运行管理。求解器的停止句柄、超时和进程树回收由 runtime/进程适配器负责，Fluent 主求解与 probe 使用分别配置的时限。
+
+停止请求按数据库中 run 的组件及类型分派，前端对每个精确 run ID 发起请求。命令被接受与进程已退出分别表示；无确认超时机制的组件不显示自动强杀承诺。燃烧室性能校验未通过时，诊断图和报告可以保留，但 `results_usable=false`，不能用于有效性能判断。
 
 ## 10. 按问题定位源码
 

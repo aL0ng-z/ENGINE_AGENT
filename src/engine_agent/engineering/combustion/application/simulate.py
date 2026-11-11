@@ -130,12 +130,19 @@ def _simulation_handler(
             any(path.is_file() and path.stat().st_size > 0 for path in output_dir.glob(pattern))
             for pattern in ("*.cas.h5", "*.dat.h5", "*.plt")
         )
-        usable = bool(result.succeeded or core_results)
+        performance_status = str(result.status.get("performance_status") or "not_reported")
+        invalid_reasons = list(result.status.get("performance_invalid_reasons") or [])
+        if isinstance(performance, dict):
+            performance_status = str(performance.get("performance_status") or performance_status)
+            invalid_reasons = list(performance.get("invalid_reasons") or invalid_reasons)
+        usable = bool((result.succeeded or core_results) and performance_status == "valid")
+        succeeded = bool(result.succeeded and usable)
+        diagnostics_available = any(path.is_file() for path in output_dir.rglob("*"))
         stopped = result.status.get("execution_status") == "stopped"
         domain_status = (
             "stopped"
             if stopped
-            else "success" if result.succeeded else ("partial" if usable else "error")
+            else "success" if succeeded else ("partial" if diagnostics_available else "error")
         )
         records = publish_component_run(
             run,
@@ -145,6 +152,9 @@ def _simulation_handler(
             result_metadata={
                 **source_metadata("cfd" if performance else "unknown"),
                 "execution_status": result.status.get("execution_status"),
+                "performance_status": performance_status,
+                "performance_invalid_reasons": invalid_reasons,
+                "results_usable": usable,
             },
         )
         image_url = artifact_url_for_name(records, "mid_total_temperature.png")
@@ -153,12 +163,15 @@ def _simulation_handler(
         if stopped:
             status = TaskStatus.STOPPED
             message = "燃烧室 Fluent 任务已停止，已生成的诊断与产物已保留。"
-        elif result.succeeded:
+        elif succeeded:
             status = TaskStatus.SUCCESS
             message = f"燃烧室 {payload.iterations} 轮以内设计点仿真及后处理完成，" "结果可用。"
         elif usable:
             status = TaskStatus.PARTIAL
             message = "燃烧室求解未完成全部验收步骤，但已生成可用结果，诊断与产物已保留。"
+        elif diagnostics_available:
+            status = TaskStatus.PARTIAL
+            message = "燃烧室性能检查未通过，性能结果不可用；已生成的诊断、图和报告已保留。"
         else:
             status = TaskStatus.ERROR
             message = "燃烧室仿真失败，未形成完整可用结果；诊断产物已保留。"
@@ -188,6 +201,8 @@ def _simulation_handler(
                 },
                 "iterations_requested": case.iterations,
                 "results_usable": usable,
+                "performance_status": performance_status,
+                "performance_invalid_reasons": invalid_reasons,
                 "execution_status": result.status.get("execution_status"),
                 "convergence_status": (
                     summary.get("convergence_status")

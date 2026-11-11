@@ -1299,7 +1299,9 @@ def test_main_solve_polls_a_running_command_before_success(monkeypatch, tmp_path
     assert result["status"] == "success"
     assert result["message"]
     assert command.checks >= 2
-    assert solve_arguments["ccl_file"] == ccl
+    assert solve_arguments["ccl_file"] != ccl
+    assert solve_arguments["ccl_file"].read_bytes() == ccl.read_bytes()
+    assert solve_arguments["ccl_file"].parent == Path(result["res_path"]).parent
     assert solve_arguments["initial_file"] == initial
 
 

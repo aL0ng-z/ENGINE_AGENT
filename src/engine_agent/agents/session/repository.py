@@ -23,7 +23,7 @@ SESSION_STATUSES = frozenset({"active", "archived", "trashed"})
 ARTIFACT_ROLES = frozenset({"input", "intermediate", "result", "log", "cache"})
 SUCCESSFUL_RUN_STATUSES = ("succeeded", "recovered")
 TERMINAL_TURN_STATUSES = frozenset(
-    {"succeeded", "failed", "stopped", "interrupted", "terminal"}
+    {"succeeded", "partial", "failed", "stopped", "interrupted", "terminal"}
 )
 
 _SCHEMA_SQL = """

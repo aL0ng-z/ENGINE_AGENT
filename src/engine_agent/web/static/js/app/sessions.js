@@ -231,7 +231,7 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
             if (restoreConversation && typeof ensureCollaborationStatusFromResponse === 'function') {
                 const terminalStatus = data.last_turn_status === 'succeeded'
                     ? 'completed' : data.last_turn_status;
-                ensureCollaborationStatusFromResponse(data.collaboration_log || [], terminalStatus);
+                ensureCollaborationStatusFromResponse(data.collaboration_log || [], data.workflow_status || terminalStatus, data.issues || []);
             }
             if (typeof finalizeAgentUpdateGroup === 'function') finalizeAgentUpdateGroup();
 

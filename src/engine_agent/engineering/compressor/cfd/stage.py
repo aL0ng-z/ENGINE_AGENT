@@ -22,6 +22,7 @@ from ..geometry.status import detect_scheme_cfd_status, is_geomturbo_based_on_cf
 from ..paths import current_versioned_paths as VersionedPaths
 from . import step_geometry, step_mesh, step_post, step_solve
 from .step_support import step_scope
+from .published_inputs import legacy_cfd_inputs, published_cfd_inputs
 
 Step = Callable[..., dict[str, Any]]
 
@@ -68,7 +69,6 @@ def _versioned_state(task_id: str, scheme_index: int, version: int) -> dict[str,
     context = current_engineering_context(required=False)
     manifest_bound = context is not None and context.metadata.get("run_manager") is not None
     geometry_record = VersionedPaths.find_successful_geomturbo(task_id, scheme_index, version)
-    cfd_record = VersionedPaths.find_successful_cfd_result(task_id, scheme_index, version)
     if geometry_record is not None:
         geomturbo_path = geometry_record[0]
     elif manifest_bound:
@@ -76,46 +76,37 @@ def _versioned_state(task_id: str, scheme_index: int, version: int) -> dict[str,
     else:
         geomturbo_path = VersionedPaths.get_versioned_geomturbo_path(task_id, scheme_index, version)
 
-    published_root = cfd_record[0] if cfd_record is not None else None
-    solve_dir = None
-    flowfield_dir = None
-    if published_root:
-        for root, dirs, files in os.walk(published_root):
-            if Path(root).name == "flow_field" and files:
-                flowfield_dir = root
-            if any(name.endswith((".def", ".res")) for name in files):
-                solve_dir = root
-    elif not manifest_bound:
-        solve_dir = VersionedPaths.get_versioned_cfd_solve_dir(task_id, scheme_index, version)
-        flowfield_dir = VersionedPaths.get_versioned_cfd_flowfield_dir(
-            task_id, scheme_index, version
-        )
+    inputs = published_cfd_inputs(context, task_id, scheme_index, version)
+    if inputs is None:
+        cfd_record = VersionedPaths.find_successful_cfd_result(task_id, scheme_index, version)
+        if cfd_record is not None:
+            inputs = legacy_cfd_inputs(Path(cfd_record[0]), scheme_index, version)
+        elif not manifest_bound:
+            solve_dir = VersionedPaths.get_versioned_cfd_solve_dir(task_id, scheme_index, version)
+            inputs = legacy_cfd_inputs(Path(solve_dir), scheme_index, version)
+            inputs["flowfield_dir"] = VersionedPaths.get_versioned_cfd_flowfield_dir(
+                task_id, scheme_index, version
+            )
+        else:
+            inputs = {}
+    flowfield_dir = inputs.get("flowfield_dir")
 
     geometry_exists = os.path.exists(geomturbo_path)
     geometry_compatible = geometry_exists and is_geomturbo_based_on_cfx_seed(geomturbo_path)
     state: dict[str, Any] = {
         "has_geomturbo": geometry_compatible,
         "geomturbo_path": geomturbo_path if geometry_compatible else None,
-        "has_def": False,
-        "def_path": None,
-        "has_res": False,
-        "res_path": None,
+        "has_def": bool(inputs.get("def_path")),
+        "def_path": inputs.get("def_path"),
+        "has_res": bool(inputs.get("res_path")),
+        "res_path": inputs.get("res_path"),
+        "config": dict(inputs.get("config") or {}),
         "has_flowfield": bool(flowfield_dir)
         and os.path.isdir(flowfield_dir)
         and bool(os.listdir(flowfield_dir)),
         "flowfield_dir": flowfield_dir if flowfield_dir and os.path.isdir(flowfield_dir) else None,
         "completed_steps": [],
     }
-    if solve_dir and os.path.isdir(solve_dir):
-        for name in os.listdir(solve_dir):
-            path = os.path.join(solve_dir, name)
-            if name.endswith(".def"):
-                state["has_def"] = True
-                state["def_path"] = path
-            elif name.endswith(".res"):
-                state["has_res"] = True
-                state["res_path"] = path
-
     for present, name in (
         (state["has_geomturbo"], "geometry"),
         (state["has_def"], "mesh_pre"),
@@ -200,6 +191,7 @@ def execute_cfd_tasks(
 
     selected = steps or _default_steps()
     result = _empty_result(task_id, version)
+    result["config"] = dict(initial_state.get("config") or {})
     geomturbo_path = initial_state.get("geomturbo_path")
     def_path = initial_state.get("def_path")
     res_path = initial_state.get("res_path")
@@ -238,6 +230,7 @@ def execute_cfd_tasks(
                 result.update(status="error", message=step_result.get("message", "网格前处理失败"))
                 return result
             def_path = step_result.get("def_path")
+            result["config"] = dict(step_result.get("config") or {})
 
         elif task == "solve":
             step_result = selected.solve(
@@ -249,8 +242,11 @@ def execute_cfd_tasks(
                 web_port=web_port,
                 task_id=task_id,
                 version=version,
+                outlet_pressure=outlet_pressure,
+                max_iterations=max_iterations,
             )
             result["results"][task] = step_result
+            result["config"] = dict(step_result.get("config") or {})
             result["stop_confirm_timeout_seconds"] = step_result.get(
                 "stop_confirm_timeout_seconds"
             )

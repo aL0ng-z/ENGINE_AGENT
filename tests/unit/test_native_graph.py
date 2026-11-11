@@ -5,7 +5,7 @@ from typing import Any
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import pytest
 
 from engine_agent.orchestration.agent_catalog import build_agent_catalog
@@ -37,6 +37,7 @@ class ScriptedModel(BaseChatModel):
 
 
 class Params(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     value: int = 1
 
 
@@ -51,6 +52,10 @@ def report(status="completed"):
     return call("HandoffResult", {"status": status, "summary": "完成", "missing": []})
 
 
+def turn_report(summary="完成", status="completed", issues=None):
+    return call("TurnResult", {"status": status, "summary": summary, "issues": issues or []})
+
+
 def setup_graph(tmp_path, scripts, handler=None, tool_name="compressor_geometry_tool"):
     registry = ToolRegistry()
     registry.register(
@@ -63,7 +68,21 @@ def setup_graph(tmp_path, scripts, handler=None, tool_name="compressor_geometry_
             "测试工具",
         )
     )
-    models = {name: ScriptedModel(responses=responses) for name, responses in scripts.items()}
+    models = {
+        name: ScriptedModel(
+            responses=[
+                (
+                    turn_report(response.content)
+                    if name == "chief"
+                    and isinstance(response, AIMessage)
+                    and not response.tool_calls
+                    else response
+                )
+                for response in responses
+            ]
+        )
+        for name, responses in scripts.items()
+    }
     fallback = ScriptedModel(responses=[report()])
     workflow = NativeAgentWorkflow(
         settings=None,
@@ -110,15 +129,24 @@ def test_hierarchy_returns_tool_facts_and_isolates_tools(tmp_path):
 
 def test_cross_component_handoff_keeps_authoritative_values(tmp_path):
     import json
+
     exact = {"pressure_pa": 183559.123456789, "run_id": "r_0123456789abcdef", "version": 3}
-    workflow, registry, models = setup_graph(tmp_path, {
-        "chief": [call("delegate_compressor", {"goal": "读取结果"}),
-                  call("delegate_turbine", {"goal": "复用边界", "input_refs": {"pressure_pa": 183559}}),
-                  AIMessage(content="完成")],
-        "compressor": [call("delegate_compressor_geometry", {"goal": "结果"}), report()],
-        "compressor.geometry": [call("compressor_geometry_tool"), report()],
-        "turbine": [report()],
-    }, lambda p, c: TaskResult(TaskStatus.SUCCESS, data=exact))
+    workflow, registry, models = setup_graph(
+        tmp_path,
+        {
+            "chief": [
+                call("delegate_compressor", {"goal": "读取结果"}),
+                call(
+                    "delegate_turbine", {"goal": "复用边界", "input_refs": {"pressure_pa": 183559}}
+                ),
+                AIMessage(content="完成"),
+            ],
+            "compressor": [call("delegate_compressor_geometry", {"goal": "结果"}), report()],
+            "compressor.geometry": [call("compressor_geometry_tool"), report()],
+            "turbine": [report()],
+        },
+        lambda p, c: TaskResult(TaskStatus.SUCCESS, data=exact),
+    )
     run(workflow, registry)
     handoff = json.loads(models["turbine"].seen[0][-1].content)
     assert handoff["authoritative_tool_facts"][0]["data"] == exact
@@ -127,12 +155,19 @@ def test_cross_component_handoff_keeps_authoritative_values(tmp_path):
 
 def test_followup_parameters_are_retained_in_child_input(tmp_path):
     import json
+
     values = [float(i) + 0.123456789 for i in range(22)]
-    workflow, registry, models = setup_graph(tmp_path, {
-        "chief": [call("ask_user", {"question": "请提供完整参数"}),
-                  call("delegate_compressor", {"goal": "读取完整参数"}), AIMessage(content="完成")],
-        "compressor": [report()],
-    })
+    workflow, registry, models = setup_graph(
+        tmp_path,
+        {
+            "chief": [
+                call("ask_user", {"question": "请提供完整参数"}),
+                call("delegate_compressor", {"goal": "读取完整参数"}),
+                AIMessage(content="完成"),
+            ],
+            "compressor": [report()],
+        },
+    )
     assert run(workflow, registry)["waiting_for_user"]
     run(workflow, registry, "params_22d=" + json.dumps(values))
     handoff = json.loads(models["compressor"].seen[0][-1].content)
@@ -317,3 +352,162 @@ def test_missing_structured_handoff_is_completed_without_repeating_tool(tmp_path
     assert run(workflow, registry)["final_result"] == "完成"
     assert calls == [7]
     workflow.close()
+
+
+def test_repeated_questions_reopen_keeps_exact_parameters(tmp_path):
+    import json
+
+    values = [float(i) + 0.123456789 for i in range(22)]
+    workflow, registry, _ = setup_graph(
+        tmp_path,
+        {
+            "chief": [
+                call("ask_user", {"question": "参数？"}),
+                call("ask_user", {"question": "图标题？"}),
+            ],
+        },
+    )
+    assert run(workflow, registry)["waiting_for_user"]
+    assert run(workflow, registry, "params_22d=" + json.dumps(values))["waiting_for_user"]
+    workflow.close()
+    workflow, registry, models = setup_graph(
+        tmp_path,
+        {
+            "chief": [call("delegate_compressor", {"goal": "绘制"}), turn_report()],
+            "compressor": [report()],
+        },
+    )
+    result = run(workflow, registry, "我的叶轮")
+    assert not result["waiting_for_user"]
+    handoff = json.loads(models["compressor"].seen[0][-1].content)
+    assert handoff["original_params_22d"] == values
+    workflow.close()
+
+
+def test_provider_failure_next_turn_uses_new_input_and_keeps_completed_facts(tmp_path):
+    import json
+    from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError
+
+    calls = []
+    workflow, registry, _ = setup_graph(
+        tmp_path,
+        {
+            "chief": [call("delegate_compressor", {"goal": "旧几何任务"})],
+            "compressor": [call("delegate_compressor_geometry", {"goal": "旧几何任务"})],
+            "compressor.geometry": [
+                call("compressor_geometry_tool", {"value": 17}),
+                RuntimeError("provider unavailable"),
+            ],
+        },
+        lambda p, c: (
+            calls.append(p.value) or TaskResult(TaskStatus.SUCCESS, data={"value": p.value})
+        ),
+    )
+    with pytest.raises(NativeWorkflowError) as failure:
+        run(workflow, registry, "OLD generate geometry")
+    assert failure.value.recovery_state["tool_results"][0]["data"]["value"] == 17
+    workflow.close()
+    workflow, registry, models = setup_graph(tmp_path, {"chief": [turn_report("只解释物理")]})
+    result = run(workflow, registry, "NEW explain physics only")
+    messages = models["chief"].seen[0]
+    assert messages[-1].content == "NEW explain physics only"
+    assert any("17" in str(message.content) for message in messages)
+    assert calls == [17]
+    assert result["workflow_status"] == "completed"
+    workflow.close()
+
+
+@pytest.mark.parametrize("final_status", ["completed", "partial", "failed"])
+def test_final_status_uses_current_request_and_preserves_retry_results(tmp_path, final_status):
+    attempts = []
+
+    def handler(payload, _context):
+        attempts.append(payload.value)
+        return TaskResult(
+            TaskStatus.ERROR if payload.value == 1 else TaskStatus.SUCCESS,
+            message="bad" if payload.value == 1 else "ok",
+        )
+
+    workflow, registry, _ = setup_graph(
+        tmp_path,
+        {
+            "chief": [
+                call("delegate_compressor", {"goal": "几何"}),
+                turn_report(
+                    "结果", final_status, ["未完成项"] if final_status != "completed" else []
+                ),
+            ],
+            "compressor": [call("delegate_compressor_geometry", {"goal": "几何"}), report()],
+            "compressor.geometry": [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            **call("compressor_geometry_tool", {"value": 1}).tool_calls[0],
+                            "id": "attempt1",
+                        }
+                    ],
+                ),
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            **call("compressor_geometry_tool", {"value": 2}).tool_calls[0],
+                            "id": "attempt2",
+                        }
+                    ],
+                ),
+                report(),
+            ],
+        },
+        handler,
+    )
+    result = run(workflow, registry)
+    assert result["workflow_status"] == final_status
+    assert bool(result["error_message"]) == (final_status == "failed")
+    assert attempts == [1, 2]
+    workflow.close()
+    workflow, registry, _ = setup_graph(tmp_path, {"chief": [turn_report("你好")]})
+    followup = run(workflow, registry, "你好")
+    assert followup["workflow_status"] == "completed"
+    assert followup["tool_results"] == []
+    workflow.close()
+
+
+def test_all_tools_failed_cannot_report_completed(tmp_path):
+    workflow, registry, _ = setup_graph(
+        tmp_path,
+        {
+            "chief": [call("delegate_compressor", {"goal": "几何"}), turn_report("工具失败")],
+            "compressor": [
+                call("delegate_compressor_geometry", {"goal": "几何"}),
+                report("failed"),
+            ],
+            "compressor.geometry": [call("compressor_geometry_tool"), report("failed")],
+        },
+        lambda p, c: TaskResult(TaskStatus.ERROR, message="missing geometry"),
+    )
+    result = run(workflow, registry)
+    assert result["workflow_status"] == "failed"
+    assert result["error_message"] == "missing geometry"
+    workflow.close()
+
+
+def test_chief_receives_current_workspace_without_forcing_routing(tmp_path):
+    prompts = []
+    for component in ("turbine", "combustion"):
+        workflow, registry, models = setup_graph(
+            tmp_path / component,
+            {
+                "chief": [turn_report("需要按当前工作区设计")],
+            },
+        )
+        request = state("按默认设置设计")
+        request["workspace_component_id"] = component
+        with bind_tool_execution(registry, ExecutionContext("s_test", "e_test", "t_test")):
+            workflow.run_turn(request)
+        prompts.append(models["chief"].seen[0][0].content)
+        assert f'"workspace_component_id": "{component}"' in prompts[-1]
+        assert "明确指定部件或跨部件任务时以用户请求为准" in prompts[-1]
+        workflow.close()
+    assert prompts[0] != prompts[1]

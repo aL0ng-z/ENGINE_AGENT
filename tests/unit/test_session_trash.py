@@ -1,9 +1,14 @@
+import sqlite3
+
 import pytest
+from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.checkpoint.sqlite import SqliteSaver
 
 from engine_agent.agents.session import SqliteSessionRepository
 from engine_agent.platform.paths import RuntimePaths
 from engine_agent.platform.run_manager import RunManager
 from engine_agent.platform.session_trash import SessionTrashError, SessionTrashManager
+from engine_agent.platform.native_checkpoints import delete_native_thread
 
 
 def _published_session(tmp_path):
@@ -144,3 +149,74 @@ def test_session_trash_purge_rejects_reparse_descendant_before_database_delete(
     )[0]
     assert summary['status'] == 'trashed'
     assert suspicious.is_file()
+
+
+def _save_graph_state(saver, session_id, namespace=""):
+    checkpoint = empty_checkpoint()
+    checkpoint["channel_values"] = {"messages": ["private design"]}
+    config = saver.put(
+        {"configurable": {"thread_id": session_id, "checkpoint_ns": namespace}},
+        checkpoint,
+        {"source": "input", "step": 0, "parents": {}},
+        {},
+    )
+    saver.put_writes(config, [("messages", "tool result")], "tool-1")
+    return config
+
+
+def test_native_threads_survive_trash_restore_but_purge_removes_all_namespaces(tmp_path):
+    runtime, repository, _, _ = _published_session(tmp_path)
+    manager = SessionTrashManager(runtime, repository)
+    with SqliteSaver.from_conn_string(str(runtime.graph_state_db)) as saver:
+        own = [_save_graph_state(saver, "session_1", ns) for ns in ("", "chief:child")]
+        other = _save_graph_state(saver, "other_session")
+        manager.trash("session_1")
+        manager.untrash("session_1")
+        assert all(saver.get_tuple(config) is not None for config in own)
+
+        manager.trash("session_1")
+        manager.purge("session_1")
+
+        assert all(saver.get_tuple(config) is None for config in own)
+        assert saver.get_tuple(other) is not None
+        assert saver.conn.execute(
+            "SELECT count(*) FROM writes WHERE thread_id = ?", ("session_1",)
+        ).fetchone()[0] == 0
+        assert saver.conn.execute(
+            "SELECT count(*) FROM writes WHERE thread_id = ?", ("other_session",)
+        ).fetchone()[0] == 1
+    delete_native_thread(runtime.graph_state_db, "session_1")  # 重试清理不需要模型。
+    absent = runtime.state_dir / "absent.sqlite3"
+    delete_native_thread(absent, "session_1")
+    assert not absent.exists()
+
+
+def test_native_checkpoint_failure_preserves_trashed_session_and_files(tmp_path):
+    runtime, repository, _, _ = _published_session(tmp_path)
+    manager = SessionTrashManager(runtime, repository)
+    manager.trash("session_1")
+    runtime.graph_state_db.write_bytes(b"invalid sqlite database")
+
+    with pytest.raises(sqlite3.DatabaseError):
+        manager.purge("session_1")
+
+    assert repository.get_session_metadata("session_1")["status"] == "trashed"
+    assert list((runtime.trash_dir / "session_1").rglob("flow.csv"))
+    assert not list(runtime.trash_dir.glob(".purging-*"))
+
+
+def test_business_purge_failure_can_retry_after_native_thread_was_deleted(tmp_path, monkeypatch):
+    runtime, repository, _, _ = _published_session(tmp_path)
+    manager = SessionTrashManager(runtime, repository)
+    manager.trash("session_1")
+    with SqliteSaver.from_conn_string(str(runtime.graph_state_db)) as saver:
+        config = _save_graph_state(saver, "session_1")
+        original = repository.purge_trashed_session
+        monkeypatch.setattr(repository, "purge_trashed_session", lambda _session: False)
+        with pytest.raises(SessionTrashError, match="rejected"):
+            manager.purge("session_1")
+        assert saver.get_tuple(config) is None
+        assert (runtime.trash_dir / "session_1").is_dir()
+        monkeypatch.setattr(repository, "purge_trashed_session", original)
+        manager.purge("session_1")
+    assert repository.get_session_metadata("session_1") is None

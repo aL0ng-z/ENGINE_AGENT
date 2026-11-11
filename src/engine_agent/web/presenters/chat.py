@@ -8,6 +8,7 @@ from engine_agent.application.turns.responses import ChatTurnResponse, ChatTurnK
 
 _HTTP_STATUS = {
     ChatTurnKind.COMPLETED: 200,
+    ChatTurnKind.PARTIAL: 200,
     ChatTurnKind.WAITING_FOR_USER: 200,
     ChatTurnKind.INVALID_REQUEST: 400,
     ChatTurnKind.TOO_LARGE: 413,

@@ -20,6 +20,7 @@ from .centrifugal import (
     render_cfx_pre_session,
 )
 from .step_support import _report_progress, step_scope
+from .solver_settings import resolve_iteration_limits
 
 
 def _case_directories(
@@ -68,16 +69,9 @@ def _run_mesh_preprocessing(
 
     runtime = current_compressor_runtime()
     settings = runtime.settings
-    resolved_max_iterations = (
-        settings.cfx_max_iterations if max_iterations is None else max_iterations
+    resolved_min_iterations, resolved_max_iterations = resolve_iteration_limits(
+        settings, max_iterations
     )
-    if (
-        isinstance(resolved_max_iterations, bool)
-        or not isinstance(resolved_max_iterations, int)
-        or not 1 <= resolved_max_iterations <= 1_000_000
-    ):
-        raise ValueError("max_iterations must be an integer from 1 to 1000000")
-    resolved_min_iterations = min(settings.cfx_min_iterations, resolved_max_iterations)
     version_text = f" v{version}" if version is not None else ""
     _report_progress(
         "simulation_step", 25, f"开始离心压气机网格前处理（方案{scheme_index}{version_text}）..."
@@ -94,6 +88,11 @@ def _run_mesh_preprocessing(
         "domains": ["impeller", "diff_rad", "diff_ax"],
         "minimum_iterations": resolved_min_iterations,
         "maximum_iterations": resolved_max_iterations,
+        "config": {
+            "outlet_pressure": float(outlet_pressure),
+            "min_iterations": resolved_min_iterations,
+            "max_iterations": resolved_max_iterations,
+        },
     }
     try:
         geometry_source = Path(geomturbo_path).expanduser().resolve()

@@ -117,6 +117,26 @@ def render_centrifugal_ccl(
     return text
 
 
+def read_centrifugal_ccl_config(path: str | Path) -> dict[str, float | int]:
+    """读取已发布 CCL 的实际工况；旧文件缺失的字段不由新请求补齐。"""
+
+    source = Path(path)
+    if not source.is_file():
+        return {}
+    text = source.read_text(encoding="utf-8-sig")
+    fields = {
+        "outlet_pressure": (r"BCPsOut", float),
+        "min_iterations": (r"Minimum Number of Iterations", int),
+        "max_iterations": (r"Maximum Number of Iterations", int),
+    }
+    result = {}
+    for key, (label, convert) in fields.items():
+        match = re.search(rf"^\s*{label}\s*=\s*([-+\d.eE]+)", text, re.MULTILINE)
+        if match is not None:
+            result[key] = convert(match.group(1))
+    return result
+
+
 __all__ = [
     "CFD_DOMAINS",
     "CFD_SPANS",
@@ -124,4 +144,5 @@ __all__ = [
     "render_autogrid_script",
     "render_centrifugal_ccl",
     "render_cfx_pre_session",
+    "read_centrifugal_ccl_config",
 ]

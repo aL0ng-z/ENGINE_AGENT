@@ -839,3 +839,44 @@ def test_characteristic_solve_checks_stop_event_while_waiting(monkeypatch, tmp_p
     assert command["operation"] == "solve"
     assert command["status"] == "cancelled"
     assert command["terminated"] is False
+
+
+@pytest.mark.unit
+def test_characteristic_timeout_terminates_tree_and_records_timeout(monkeypatch, tmp_path):
+    from engine_agent.platform.process import CommandResult
+
+    work = tmp_path / "timeout-point"
+    work.mkdir()
+    template = work / "template.ccl"
+    template.write_text("BCPsOut = 1.8 [atm]\n" + SOLVER_SETTINGS_CCL, encoding="utf-8")
+    calls = []
+
+    class TimedOutCommand:
+        running = True
+        timed_out = True
+
+        def wait(self):
+            pytest.fail("特性线超时不能只停止启动器")
+
+        def terminate_tree(self, **kwargs):
+            calls.append(kwargs)
+            self.running = False
+            return CommandResult(
+                argv=("fake",), returncode=None, stdout="", stderr="",
+                duration_seconds=1.0, timed_out=True, terminated=True,
+            )
+
+    command = TimedOutCommand()
+    monkeypatch.setattr(
+        adapter_windows, "CfxRunner",
+        lambda **_kwargs: SimpleNamespace(start_solve_case=lambda *_a, **_kw: command),
+    )
+    result = adapter_windows.run_cfx_characteristic_solve_post(
+        42, 180000, str(work), str(template), "case.def", "initial.res",
+        "fake-solve", "fake-post", stop_event=threading.Event(),
+    )
+    assert "超时" in result["error"]
+    assert calls == [{"timed_out": True}]
+    recorded = _characteristic_commands(tmp_path)["commands"][0]
+    assert recorded["timed_out"] is True
+    assert recorded["terminated"] is True

@@ -118,6 +118,10 @@ class RuntimePaths:
         return self.write_path("state", "engine_agent.sqlite3")
 
     @property
+    def graph_state_db(self) -> Path:
+        return self.write_path("state", "agent_graph.sqlite3")
+
+    @property
     def designs_dir(self) -> Path:
         return self.write_path("designs")
 

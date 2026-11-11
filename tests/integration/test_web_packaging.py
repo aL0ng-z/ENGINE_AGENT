@@ -245,7 +245,7 @@ def test_delete_legacy_session_reports_read_only_and_clears_memory(tmp_path):
     services = application.extensions["engine_agent.web_services"]
 
     class Workflow:
-        def invoke(self, state):
+        def run_turn(self, state, **_kwargs):
             return {
                 **state,
                 "error_message": None,

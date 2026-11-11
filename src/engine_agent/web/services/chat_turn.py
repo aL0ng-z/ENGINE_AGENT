@@ -13,6 +13,7 @@ from engine_agent.agents.session._utils import ensure_message_id as _ensure_mess
 from engine_agent.agents.session.revision import RevisionTracker
 from engine_agent.agents.session.workspace import attach_component_workspace
 from engine_agent.orchestration.adapters.langgraph.state import GRAPH_RECURSION_LIMIT
+from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError
 from engine_agent.tooling.adapters.agent_execution import new_execution_id
 from engine_agent.application.ports.workflow_runner import WorkflowRunOutcome
 from engine_agent.application.turns.handle_chat_turn import HandleChatTurn
@@ -265,11 +266,35 @@ class WebWorkflowRunner:
         recursion_limit: int,
         revision_tracker,
     ) -> WorkflowRunOutcome:
-        final_state = project_native_display(workflow.run_turn(
-            initial_state,
-            history=memory.conversation_history,
-            recursion_limit=recursion_limit,
-        ))
+        try:
+            final_state = project_native_display(
+                workflow.run_turn(
+                    initial_state,
+                    history=memory.conversation_history,
+                    recursion_limit=recursion_limit,
+                )
+            )
+        except NativeWorkflowError as exc:
+            recovery_state = project_native_display(exc.recovery_state)
+            for key in (
+                "component_state",
+                "component_workspaces",
+                "tool_results",
+                "design_params",
+                "active_design_ref",
+                "selected_scheme_indices",
+                "performance_by_scheme",
+            ):
+                if key in recovery_state:
+                    memory.current_state[key] = recovery_state[key]
+            return WorkflowRunOutcome(
+                state=None,
+                recovery_state=recovery_state,
+                recovery_memory=memory.snapshot(),
+                failed=True,
+                node_count=0,
+                error=exc.cause,
+            )
         persist_memory()
         from engine_agent.tooling.adapters.agent_execution import current_tool_execution
 

@@ -752,7 +752,9 @@ def restore_session(session_id):
             str(request.args.get("component_id") or latest_component_id).strip().lower()
         )
         if requested_component_id == "chief":
-            requested_component_id = str(restored_state.get("workspace_component_id") or "performance")
+            requested_component_id = str(
+                restored_state.get("workspace_component_id") or "performance"
+            )
         if requested_component_id not in COMPONENT_IDS:
             return (
                 jsonify(
@@ -829,6 +831,8 @@ def restore_session(session_id):
                     "simulation_runs": simulation_runs,
                     "session_status": session_metadata.get("status"),
                     "last_turn_status": session_metadata.get("last_turn_status"),
+                    "workflow_status": restored_state.get("workflow_status"),
+                    "issues": restored_state.get("issues", []),
                     "artifact_bytes": int(session_metadata.get("artifact_bytes") or 0),
                     "continuation": _checkpoint_continuation(checkpoint),
                     "message": (f"会话已恢复，包含 " f"{conversation_count} 条对话记录"),
