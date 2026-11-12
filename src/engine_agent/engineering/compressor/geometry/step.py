@@ -504,6 +504,15 @@ def generate_versioned_geometry(
 @_scoped
 def preprocess_geometry(design_csv_path: str, output_folder: str = "") -> dict[str, Any]:
     del output_folder
+    execution = current_engineering_context(required=False)
+    if execution is not None and execution.metadata.get("resolved_design_csv"):
+        identity = execution.execution.run_context
+        return generate_geometry_for_schemes(
+            design_csv_path,
+            [identity.scheme_index],
+            task_id=identity.design_task_id,
+            version=identity.design_version,
+        )
     count = get_csv_scheme_count(design_csv_path)
     result = generate_geometry_for_schemes(
         design_csv_path,

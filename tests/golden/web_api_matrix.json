@@ -1,62 +1,62 @@
 {
   "cases": [
     {
+      "fields": {
+        "component_id": "string",
+        "error": "null",
+        "full_access_mode": "boolean",
+        "message": "string",
+        "planning_mode": "string",
+        "requires_user_input": "boolean",
+        "turn_id": "string",
+        "type": "string",
+        "workflow_status": "string"
+      },
       "id": "conversation_response",
       "method": "POST",
       "mimetype": "application/json",
       "path": "/api/conversation",
       "route": "/api/conversation",
       "scenario": "conversation_response",
-      "status": 200,
-      "fields": {
-        "message": "string",
-        "turn_id": "string",
-        "type": "string",
-        "error": "null",
-        "workflow_status": "string",
-        "requires_user_input": "boolean",
-        "planning_mode": "string",
-        "full_access_mode": "boolean",
-        "component_id": "string"
-      }
+      "status": 200
     },
     {
+      "fields": {
+        "tasks": "array"
+      },
       "id": "background_tasks_empty",
       "method": "GET",
       "mimetype": "application/json",
       "path": "/api/tasks?session_id=golden-task",
       "route": "/api/tasks",
       "scenario": "plain",
-      "status": 200,
-      "fields": {
-        "tasks": "array"
-      }
+      "status": 200
     },
     {
+      "fields": {
+        "status": "string",
+        "task_id": "string"
+      },
       "id": "background_task_reply",
       "method": "POST",
       "mimetype": "application/json",
       "path": "/api/tasks/task_golden/reply",
       "route": "/api/tasks/<task_id>/reply",
       "scenario": "background_reply",
-      "status": 200,
-      "fields": {
-        "task_id": "string",
-        "status": "string"
-      }
+      "status": 200
     },
     {
+      "fields": {
+        "status": "string",
+        "task_id": "string"
+      },
       "id": "background_task_cancel",
       "method": "POST",
       "mimetype": "application/json",
       "path": "/api/tasks/task_golden/cancel",
       "route": "/api/tasks/<task_id>/cancel",
       "scenario": "background_cancel",
-      "status": 200,
-      "fields": {
-        "task_id": "string",
-        "status": "string"
-      }
+      "status": 200
     },
     {
       "id": "index_success",

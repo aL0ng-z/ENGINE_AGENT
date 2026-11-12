@@ -896,6 +896,7 @@
         "solve_status",
         "source_run_id",
         "speed_fraction",
+        "status",
         "target_task",
         "type",
         "version",

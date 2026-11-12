@@ -86,7 +86,18 @@ class CompressorRuntime:
     @contextmanager
     def bind(self, execution: ExecutionContext) -> Iterator[CompressorExecutionContext]:
         scoped_paths = execution.metadata.get("compressor_paths")
-        bound_runtime = self if scoped_paths is None else replace(self, paths=scoped_paths)
+        scoped_settings = execution.metadata.get("compressor_settings")
+        bound_runtime = self
+        if scoped_paths is not None or scoped_settings is not None:
+            bound_runtime = replace(
+                self,
+                paths=scoped_paths or self.paths,
+                config=(
+                    CompressorConfig.from_settings(scoped_settings)
+                    if scoped_settings is not None
+                    else self.config
+                ),
+            )
         context = CompressorExecutionContext(bound_runtime, execution)
         runtime_token = _active_runtime.set(bound_runtime)
         execution_token = _active_execution.set(context)

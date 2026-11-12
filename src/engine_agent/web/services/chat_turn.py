@@ -13,7 +13,10 @@ from engine_agent.agents.session._utils import ensure_message_id as _ensure_mess
 from engine_agent.agents.session.revision import RevisionTracker
 from engine_agent.agents.session.workspace import attach_component_workspace
 from engine_agent.orchestration.adapters.langgraph.state import GRAPH_RECURSION_LIMIT
-from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError
+from engine_agent.orchestration.adapters.langgraph.native_graph import (
+    NativeWorkflowError,
+    NativeWorkflowCancelled,
+)
 from engine_agent.tooling.adapters.agent_execution import new_execution_id
 from engine_agent.application.ports.workflow_runner import WorkflowRunOutcome
 from engine_agent.application.turns.handle_chat_turn import HandleChatTurn
@@ -24,7 +27,7 @@ from engine_agent.platform.public_payload import (
 )
 
 from .runtime import RuntimeConfigService
-from .native_state import build_native_accepted_state, project_native_display
+from .native_state import build_native_accepted_state, project_native_display, merge_native_result
 
 
 def _now() -> str:
@@ -274,19 +277,10 @@ class WebWorkflowRunner:
                     recursion_limit=recursion_limit,
                 )
             )
+        except NativeWorkflowCancelled as exc:
+            final_state = project_native_display(exc.recovery_state)
         except NativeWorkflowError as exc:
             recovery_state = project_native_display(exc.recovery_state)
-            for key in (
-                "component_state",
-                "component_workspaces",
-                "tool_results",
-                "design_params",
-                "active_design_ref",
-                "selected_scheme_indices",
-                "performance_by_scheme",
-            ):
-                if key in recovery_state:
-                    memory.current_state[key] = recovery_state[key]
             return WorkflowRunOutcome(
                 state=None,
                 recovery_state=recovery_state,
@@ -367,6 +361,7 @@ def build_chat_turn_use_case(services) -> HandleChatTurn:
         sanitize_payload=sanitize_public_payload,
         public_artifact_url_or_none=public_artifact_url_or_none,
         sanitize_visualization_schemes=_sanitize_visualization_schemes,
+        merge_native_result=merge_native_result,
     )
 
 

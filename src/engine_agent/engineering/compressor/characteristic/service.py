@@ -21,7 +21,8 @@ from engine_agent.engineering.turbomachinery_characteristics import (
 
 from ..context import current_compressor_runtime, current_engineering_context
 from ..cfd.monitoring import CfxPipelineMonitor, MonitorGroupKey
-from ..cfd.centrifugal import render_centrifugal_ccl
+from ..cfd.centrifugal import render_centrifugal_ccl, read_centrifugal_ccl_config
+from ..cfd.solver_settings import resolve_iteration_limits
 from ..paths import current_cfd_paths as CFDPaths
 from ..paths import current_versioned_paths as VersionedPaths
 from .contracts import (
@@ -105,6 +106,7 @@ def _published_cfd_source(
     task_id: str,
     scheme_index: int,
     version: int,
+    source_run_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Select the newest verified CFD run containing a trusted Solve pair."""
 
@@ -130,6 +132,7 @@ def _published_cfd_source(
             if run.get("status") in _SUCCESSFUL_RUN_STATUSES
             and run.get("scheme_index") == scheme_index
             and run.get("design_version") == version
+            and (source_run_id is None or run.get("run_id") == source_run_id)
         ]
         candidates.sort(
             key=lambda run: (
@@ -179,6 +182,7 @@ def _published_cfd_source(
                     "published_root": str(root),
                     "definition_file": definition,
                     "result_file": result,
+                    "ccl_file": str(Path(definition).with_suffix(".ccl")),
                     "run": run,
                     "artifact": artifact,
                     "artifacts": tuple(artifacts),
@@ -204,6 +208,7 @@ def _published_cfd_source(
         "published_root": record[0],
         "definition_file": definition,
         "result_file": result,
+        "ccl_file": str(Path(definition).with_suffix(".ccl")),
         "run": None,
         "artifact": None,
         "artifacts": (),
@@ -874,7 +879,7 @@ def characteristic_line_tool(
     pressure_step: int = 5000,
     max_iterations: int = 50,
     speed_fractions: list[float] | str | None = None,
-    design_angular_velocity: float = 61000.0,
+    design_angular_velocity: float | None = None,
     generate_plots: bool = True,
     mode: str | None = None,
     initial_back_pressure: int | None = None,
@@ -883,6 +888,7 @@ def characteristic_line_tool(
     max_stall_pressure: int = 250000,
     binary_search_tolerance: int = 500,
     reference_map_only: bool = False,
+    source_run_id: str | None = None,
 ) -> dict:
     """
     执行完整特性线计算（从初始工况点向失速和堵塞方向搜索）
@@ -1236,6 +1242,7 @@ def characteristic_line_tool(
                 task_id=resolved_task_id,
                 scheme_index=scheme_index,
                 version=resolved_version,
+                source_run_id=source_run_id,
             )
             if published_source is None:
                 return _result_payload(
@@ -1293,10 +1300,37 @@ def characteristic_line_tool(
                 definition_file=def_file,
                 result_file=res_file,
             )
+        # 特性线必须继承所选 CFD 的实际入口工况；seed 仅供显式 unmanaged 调用。
+        source_ccl = (
+            Path(published_source["ccl_file"])
+            if published_source is not None
+            else Path(def_file).with_suffix(".ccl")
+        )
+        if not source_ccl.is_file() and not managed_context:
+            source_ccl = Path(CFDPaths.CFD_DEPENDENT_DIR) / "centrifugal_template.ccl"
+        if not source_ccl.is_file():
+            raise ValueError("已发布 CFD 缺少对应 CCL，无法确认特性线入口工况")
+        source_config = read_centrifugal_ccl_config(source_ccl)
+        required_conditions = {
+            "inlet_total_pressure_atm",
+            "inlet_total_temperature_k",
+            "rotation_speed_rpm",
+        }
+        if not required_conditions.issubset(source_config):
+            raise ValueError("来源 CCL 缺少入口总温、总压或转速，不能复用默认工况")
+        source_cfd["operating_conditions"] = dict(source_config)
+        if "outlet_pressure" in source_config:
+            pressure_pa = source_config["outlet_pressure"] * 101325
+            source_cfd["outlet_pressure"] = (
+                int(pressure_pa) if pressure_pa.is_integer() else pressure_pa
+            )
+            _mark_pressure_compatibility(source_cfd)
+        if requested_design_speed is None:
+            requested_design_speed = source_config["rotation_speed_rpm"]
         effective_initial_pressure = (
             requested_initial_pressure
             if requested_initial_pressure is not None
-            else source_cfd.get("outlet_pressure")
+            else source_config.get("outlet_pressure", source_cfd.get("outlet_pressure"))
         )
         if effective_initial_pressure is not None:
             effective_initial_pressure = float(effective_initial_pressure)
@@ -1320,10 +1354,10 @@ def characteristic_line_tool(
         speed_list = list(parameters.speed_fractions)
 
         # CCL 模板优先使用配置的可信 seed；缺失时只在已选择的输入根中回退。
-        trusted_ccl = Path(CFDPaths.CFD_DEPENDENT_DIR) / "centrifugal_template.ccl"
-        ccl_template = (
-            str(trusted_ccl) if trusted_ccl.is_file() else _find_ccl_template(*ccl_search_roots)
-        )
+        private_ccl = Path(char_dir) / "source.ccl"
+        private_ccl.parent.mkdir(parents=True, exist_ok=True)
+        private_ccl.write_text(source_ccl.read_text(encoding="utf-8-sig"), encoding="utf-8")
+        ccl_template = str(private_ccl)
         if ccl_template is None:
             return _result_payload(
                 status="error",
@@ -1337,6 +1371,7 @@ def characteristic_line_tool(
         # 标准 ENGINE_AGENT_* 配置优先；旧 CFX_* 仅由 Settings 兼容解析。
         runtime = current_compressor_runtime()
         runtime_settings = runtime.settings
+        minimum_iterations, maximum_iterations = resolve_iteration_limits(runtime_settings)
         if runtime_settings.cfd_dry_run:
             output = Path(char_dir)
             cases_dir = output / "cases"
@@ -1377,10 +1412,10 @@ def characteristic_line_tool(
                             ccl_template,
                             outlet_pressure_atm=float(pressure_pa) / 101325.0,
                             rotation_speed_rpm=rpm,
-                            inlet_total_pressure_atm=runtime_settings.cfx_inlet_total_pressure_atm,
-                            inlet_total_temperature_k=runtime_settings.cfx_inlet_total_temperature_k,
-                            minimum_iterations=runtime_settings.cfx_min_iterations,
-                            maximum_iterations=runtime_settings.cfx_max_iterations,
+                            inlet_total_pressure_atm=source_config["inlet_total_pressure_atm"],
+                            inlet_total_temperature_k=source_config["inlet_total_temperature_k"],
+                            minimum_iterations=minimum_iterations,
+                            maximum_iterations=maximum_iterations,
                         ),
                         encoding="utf-8",
                     )
@@ -1423,6 +1458,8 @@ def characteristic_line_tool(
         solve_timeout = runtime_settings.cfx_solve_timeout_seconds or None
         post_timeout = 600
         solver_config = {
+            "operating_conditions": dict(source_config),
+            "cfx_min_iterations": minimum_iterations,
             "ccl_sha256": _sha256_file(ccl_template),
             "partition": runtime_settings.cfx_solve_partitions,
             "cfx_max_iterations": runtime_settings.cfx_max_iterations,

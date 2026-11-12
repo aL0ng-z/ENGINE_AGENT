@@ -182,11 +182,19 @@
             "type": "integer"
           },
           "initial_performance": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "title": "Initial Performance",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Initial Performance"
           },
           "max_generations": {
             "default": 50,
@@ -240,8 +248,7 @@
           }
         },
         "required": [
-          "params_22d",
-          "initial_performance"
+          "params_22d"
         ],
         "title": "blade_optimization_tool",
         "type": "object"
@@ -464,9 +471,16 @@
             "type": "string"
           },
           "design_angular_velocity": {
-            "default": 61000.0,
-            "title": "Design Angular Velocity",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Design Angular Velocity"
           },
           "design_speed_rpm": {
             "anyOf": [
@@ -550,6 +564,18 @@
             "default": 1,
             "title": "Scheme Index",
             "type": "integer"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Run Id"
           },
           "speed_fractions": {
             "anyOf": [

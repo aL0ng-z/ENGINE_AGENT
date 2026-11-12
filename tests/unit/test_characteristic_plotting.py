@@ -364,6 +364,12 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
     old_res = old_dir / "old.res"
     new_def = new_dir / "scheme2_v4_182496.def"
     new_res = new_dir / "scheme2_v4_182496.res"
+    source_ccl = new_def.with_suffix(".ccl")
+    source_ccl.write_text(
+        f"BCPsOut = {182496 / 101325} [atm]\n"
+        "BCPtIn = 0.8 [atm]\nBCTtIn = 320 [K]\nBCRotSpeed = 55000 [rev min^-1]\n",
+        encoding="utf-8",
+    )
     for path in (old_def, old_res, new_def, new_res):
         path.write_bytes(b"cfd")
     os.utime(old_def, (1, 1))
@@ -449,7 +455,8 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
     assert manifest_calls == [(task_id, 2, 4)]
     assert Path(captured["def_file_path"]) == new_def
     assert Path(captured["initial_res_path"]) == new_res
-    assert Path(captured["ccl_template_path"]) == trusted_ccl
+    assert Path(captured["ccl_template_path"]) == characteristic_dir / "source.ccl"
+    assert Path(captured["ccl_template_path"]).read_bytes() == source_ccl.read_bytes()
     assert captured["generate_plots"] is False
     assert captured["initial_pressure"] == 182000
     assert captured["design_angular_velocity"] == 61000
@@ -469,6 +476,11 @@ def test_managed_service_uses_published_cfd_manifest_and_newest_recursive_inputs
     assert fallback_result["status"] == "success"
     assert captured["initial_pressure"] == 182496
     assert fallback_result["parameters"]["initial_back_pressure"] == 182496
+    assert captured["design_angular_velocity"] == 55000
+    assert (
+        fallback_result["source_cfd_identity"]["operating_conditions"]["inlet_total_temperature_k"]
+        == 320
+    )
     assert stop_states == [False, False]
     assert runtime.simulation_controller.request_stop("session-1", 2) == 0
 

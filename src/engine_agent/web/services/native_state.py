@@ -87,6 +87,48 @@ def project_native_display(state):
     return {key: _completed_data(value) for key, value in state.items() if key in _DISPLAY_FIELDS}
 
 
+def merge_native_result(current, result, *, baseline=None):
+    """把本次新增事实合入最新工作区，不重放等待前的快照。调用方持有 memory 锁。"""
+    from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
+
+    baseline = baseline or {}
+    workspaces = collect_component_workspaces(current)
+    previous = deepcopy(workspaces)
+    old_facts = {
+        (fact.get("request_id"), fact.get("fact_id")): fact
+        for fact in baseline.get("tool_results", [])
+        if isinstance(fact, Mapping)
+    }
+    facts = [
+        fact
+        for fact in result.get("tool_results", [])
+        if old_facts.get((fact.get("request_id"), fact.get("fact_id"))) != fact
+    ]
+    projection = {"component_workspaces": workspaces}
+    if facts:
+        NativeAgentWorkflow._project_facts(projection, facts)
+        workspaces = projection["component_workspaces"]
+    elif not result.get("tool_results"):
+        # 兼容注入的工作流和没有工程工具事实的直接展示结果，仅合并改变的键。
+        for component, workspace in result.get("component_workspaces", {}).items():
+            old = baseline.get("component_workspaces", {}).get(component, {})
+            target = workspaces.setdefault(component, {})
+            for key, value in workspace.items():
+                if value != old.get(key):
+                    if isinstance(value, Mapping) and isinstance(target.get(key), Mapping):
+                        old_value = old.get(key) or {}
+                        target[key].update(
+                            {k: deepcopy(v) for k, v in value.items() if v != old_value.get(k)}
+                        )
+                    else:
+                        target[key] = deepcopy(value)
+    for key in _ENGINEERING_FIELDS:
+        if key in result and result[key] != baseline.get(key):
+            current[key] = deepcopy(result[key])
+    current.update(component_id="chief", native_checkpointing=True, component_workspaces=workspaces)
+    return {key: deepcopy(value) for key, value in workspaces.items() if value != previous.get(key)}
+
+
 def build_native_accepted_state(
     user_message,
     language,

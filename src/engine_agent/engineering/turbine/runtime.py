@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import RLock
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -25,6 +26,8 @@ class TurbineRuntime:
     monitor_launcher: Callable[..., Any]
     viewer_launcher: Callable[..., Any]
     engineering_io: TurbineEngineeringIO
+    run_controls: dict = field(default_factory=dict, compare=False)
+    control_lock: Any = field(default_factory=RLock, compare=False)
 
     @property
     def model_dir(self) -> Path:

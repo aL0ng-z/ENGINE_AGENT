@@ -191,6 +191,12 @@
     },
     {
       "methods": [
+        "POST"
+      ],
+      "route": "/api/conversation"
+    },
+    {
+      "methods": [
         "GET"
       ],
       "route": "/api/history"
@@ -278,6 +284,24 @@
         "GET"
       ],
       "route": "/api/status"
+    },
+    {
+      "methods": [
+        "GET"
+      ],
+      "route": "/api/tasks"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/tasks/<task_id>/cancel"
+    },
+    {
+      "methods": [
+        "POST"
+      ],
+      "route": "/api/tasks/<task_id>/reply"
     },
     {
       "methods": [

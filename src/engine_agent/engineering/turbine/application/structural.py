@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from typing import Any, Mapping
+import json
+import math
 
 from engine_agent.engineering.component_runtime import (
     artifact_payload,
@@ -21,15 +23,99 @@ from engine_agent.engineering.turbine.runtime import (
 from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
 
 
+def _source(context, runtime, run_id):
+    repository = context.metadata.get("session_repository")
+    manager = context.metadata.get("run_manager")
+    record = repository.get_run(run_id) if repository is not None else None
+    if (
+        not record
+        or record.get("session_id") != context.session_id
+        or record.get("kind") not in {"turbine_simulation", "turbine_characteristic"}
+        or record.get("status") not in {"succeeded", "recovered"}
+    ):
+        raise ValueError("需要当前会话已发布的涡轮 CFD 设计点结果")
+    root = _run_root(runtime, run_id).resolve()
+    verified = [
+        manager.verify_artifact_record(item)
+        for item in repository.list_artifacts(run_id=run_id)
+        if item.get("is_directory") and item.get("status") in {"ready", "published", "available"}
+    ]
+    if root not in verified:
+        raise ValueError("涡轮 CFD 来源缺少可验证的已发布产物")
+    source = json.loads((root / "result_source.json").read_text(encoding="utf-8"))
+    point = source.get("cfd_design_point") or {}
+    performance = point.get("performance") or {}
+    try:
+        numbers = {key: float(value) for key, value in performance.items()}
+        valid = (
+            all(math.isfinite(value) for value in numbers.values())
+            and numbers["massflow"] > 0
+            and numbers["ExpRatio"] > 1
+            and 0 < numbers["isEff"] <= 1
+        )
+    except (KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ValueError("涡轮设计点性能数值无效，不能作为结构载荷")
+    # 收敛和目标匹配单独记录，不作为结构载荷门槛。
+    result = runtime.engineering_io.resolve_cfd_result(root)
+    geometries = list(root.glob("geometry/**/*.geomTurbo"))
+    if not geometries or any(not path.stat().st_size for path in geometries):
+        raise ValueError("涡轮设计点缺少完整几何")
+    return (
+        record,
+        root,
+        {
+            "source_cfd_run_id": run_id,
+            "source_execution_status": point.get("execution_status"),
+            "source_result_path": result.relative_to(root).as_posix(),
+            "source_convergence": point.get("convergence"),
+            "source_target_assessment": point.get("target_assessment"),
+        },
+    )
+
+
 def _structural_handler(
     payload: TurbineStructuralInput,
     context: ExecutionContext,
     runtime: TurbineRuntime,
 ) -> TaskResult:
-    source_root = _run_root(runtime, payload.run_id)
-    repository = context.metadata.get("session_repository")
-    source_record = repository.get_run(payload.run_id) if repository is not None else None
-    source_record = source_record if isinstance(source_record, Mapping) else {}
+    try:
+        source_record, source_root, source_metadata = _source(context, runtime, payload.run_id)
+        repository = context.metadata["session_repository"]
+        previous = [
+            item
+            for item in repository.list_runs(
+                session_id=context.session_id,
+                design_task_id=source_record["design_task_id"],
+                kind="turbine_structural",
+            )
+            if item.get("scheme_index") == source_record.get("scheme_index")
+            and item.get("design_version") == source_record.get("design_version")
+        ]
+        prior = max(previous, key=lambda item: int(item.get("attempt") or 1)) if previous else None
+        allocated = None
+        metadata = {
+            **source_metadata,
+            "rotation_speed_rpm": payload.rotation_speed_rpm,
+            "analysis_type": "structural",
+            "target_task": "structural_visualization",
+        }
+        if prior is not None:
+            if prior["status"] in {"running", "waiting", "pending"}:
+                raise ValueError("该设计已有活动结构计算，请先等待完成或停止")
+            manager = context.metadata["run_manager"]
+            allocate = (
+                manager.rerun if prior["status"] in {"succeeded", "recovered"} else manager.retry
+            )
+            allocated = allocate(
+                prior["run_id"],
+                turn_id=context.turn_id,
+                execution_id=context.execution_id,
+                metadata=metadata,
+            )
+    except (ValueError, OSError, RuntimeError) as exc:
+        return TaskResult(TaskStatus.ERROR, message=str(exc), data={"error": str(exc)})
     run = begin_component_run(
         context,
         component_id=COMPONENT_ID,
@@ -37,11 +123,8 @@ def _structural_handler(
         design_task_id=source_record.get("design_task_id"),
         scheme_index=int(source_record.get("scheme_index") or 1),
         design_version=int(source_record.get("design_version") or 1),
-        metadata={
-            "source_cfd_run_id": payload.run_id,
-            "analysis_type": "structural",
-            "target_task": "structural_visualization",
-        },
+        metadata=metadata,
+        run_context=allocated,
     )
     try:
         context.report(
@@ -169,6 +252,7 @@ def _structural_handler(
                 "component_id": COMPONENT_ID,
                 "run_id": run.run_id,
                 "source_cfd_run_id": payload.run_id,
+                **source_metadata,
                 "summary": summary,
                 "stress": summary.get("stress"),
                 "artifact_id": artifact_id,

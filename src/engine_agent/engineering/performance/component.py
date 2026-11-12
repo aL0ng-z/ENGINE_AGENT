@@ -37,6 +37,7 @@ from engine_agent.engineering.performance.application.overall_design import (
     _public_candidate,
     _public_station,
     _read_ranked,
+    load_candidate_facts,
 )
 from engine_agent.engineering.performance.application.summarize_pipeline import (
     _pipeline_summary_handler,
@@ -121,7 +122,12 @@ def build_performance_component(
         module,
         runtime,
         specs,
-        MappingProxyType({"derive_component_targets": derive_targets_operation}),
+        MappingProxyType(
+            {
+                "derive_component_targets": derive_targets_operation,
+                "load_candidate_facts": load_candidate_facts,
+            }
+        ),
     )
 
 

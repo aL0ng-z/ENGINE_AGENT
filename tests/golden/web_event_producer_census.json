@@ -61,7 +61,7 @@
         "callee": "task_result_callback",
         "file": "orchestration/adapters/langgraph/compressor/optimization.py",
         "function": "_optimization_expert_node_body",
-        "line": 1704
+        "line": 1708
       },
       "source": {
         "fields": {
@@ -89,7 +89,7 @@
         "callee": "task_result_callback",
         "file": "orchestration/adapters/langgraph/compressor/optimization.py",
         "function": "_optimization_expert_node_body",
-        "line": 2035
+        "line": 2039
       },
       "source": {
         "fields": {
@@ -292,7 +292,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 984
+        "line": 990
       },
       "source": {
         "event_names": [
@@ -315,7 +315,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1008
+        "line": 1014
       },
       "source": {
         "event_names": [
@@ -341,7 +341,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1079
+        "line": 1085
       },
       "source": {
         "event_names": [
@@ -371,7 +371,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1111
+        "line": 1117
       },
       "source": {
         "event_names": [
@@ -393,7 +393,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1121
+        "line": 1127
       },
       "source": {
         "event_names": [
@@ -416,7 +416,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1554
+        "line": 1591
       },
       "source": {
         "event_names": [
@@ -476,7 +476,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "report_characteristic",
-        "line": 1586
+        "line": 1623
       },
       "source": {
         "dynamic_payload": true,
@@ -499,7 +499,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1617
+        "line": 1654
       },
       "source": {
         "fields": {
@@ -522,7 +522,7 @@
         "callee": "report",
         "file": "engineering/compressor/characteristic/service.py",
         "function": "characteristic_line_tool",
-        "line": 1801
+        "line": 1838
       },
       "source": {
         "event_names": [
@@ -776,7 +776,7 @@
         "callee": "publish",
         "file": "web/services/background_tasks.py",
         "function": "_run",
-        "line": 263
+        "line": 301
       },
       "source": {
         "event_types": [
@@ -799,7 +799,7 @@
         "callee": "publish",
         "file": "web/services/background_tasks.py",
         "function": "_converse",
-        "line": 334
+        "line": 381
       },
       "source": {
         "event_types": [
@@ -887,7 +887,7 @@
         "callee": "forward_engineering_event",
         "file": "web/services/background_tasks.py",
         "function": "emit_progress",
-        "line": 174
+        "line": 215
       },
       "source": {
         "payload_kind": "call"

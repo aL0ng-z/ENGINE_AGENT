@@ -27,14 +27,7 @@ ProgressReporter = Callable[[str, float, str], None]
 
 
 class _CCompatibleStochasticRankingSurvival(StochasticRankingSurvival):
-    """Use a pointer-sized integer buffer for pymoo's Cython ranking function.
-
-    pymoo wheels do not use one consistent C integer spelling across platforms:
-    current Windows wheels expect a 64-bit ``long long`` buffer while Unix
-    wheels expose the same index type as C ``long``.  ``np.intp`` follows the
-    extension's pointer-sized index ABI on both.  Keeping this adapter local to
-    each ISRES instance avoids global monkeypatches or disabling compiled code.
-    """
+    """匹配 pymoo Cython 的 C long 索引；Windows 的 long 不是指针宽度。"""
 
     def _do(
         self,
@@ -58,7 +51,7 @@ class _CCompatibleStochasticRankingSurvival(StochasticRankingSurvival):
             ranking = objective_values.argsort()
         else:
             constraint_violation = calc_cv(pop)
-            ranking = np.arange(len(constraint_violation), dtype=np.intp)
+            ranking = np.arange(len(constraint_violation), dtype=np.dtype("l"))
             ranking = load_function("stochastic_ranking")(
                 objective_values,
                 constraint_violation,

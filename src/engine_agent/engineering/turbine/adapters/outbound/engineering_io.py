@@ -28,7 +28,7 @@ class NativeTurbineEngineeringIO:
         design_point = [path for path in files if "design_point" in path.as_posix().casefold()]
         if len(design_point) == 1:
             result = design_point[0]
-        elif len(files) == 1:
+        elif len(files) == 1 and "characteristic" not in files[0].relative_to(source_root).parts:
             result = files[0]
         elif not files:
             raise RuntimeError("该涡轮仿真运行中没有可用的 CFX .res 文件")
@@ -66,8 +66,8 @@ class NativeTurbineEngineeringIO:
         on_complete: Callable[[], None],
     ) -> Mapping[str, Any]:
         geom_candidates = sorted(source_root.glob("geometry/**/*.geomTurbo"))
-        res_candidates = sorted(source_root.glob("cfd/**/*.res"))
-        if not geom_candidates or not res_candidates:
+        result_file = self.resolve_cfd_result(source_root)
+        if not geom_candidates:
             raise RuntimeError("结构计算需要已完成的涡轮几何和 CFX 设计点结果")
         solve_executable = Path(
             self.settings.cfx_solve_executable
@@ -78,7 +78,7 @@ class NativeTurbineEngineeringIO:
             "--geom",
             str(geom_candidates[0]),
             "--res",
-            str(res_candidates[0]),
+            str(result_file),
             "--config",
             str(self.assets_root / "structural" / "config.json"),
             "--cfx5export",

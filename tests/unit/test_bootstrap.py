@@ -67,6 +67,7 @@ def test_bootstrap_registers_all_implemented_components(tmp_path):
     assert context.turn_id == "task_20260711_120000"
     assert context.metadata["settings"] is container.settings
     assert tuple(context.metadata["component_operations"]["compressor"]) == (
+        "bind_tool_inputs",
         "write_versioned_scheme_csv",
         "resolve_design_version_csv",
         "resolve_published_cfd_source_identity",

@@ -22,6 +22,8 @@ class Element {
 }
 const nodes = new Map(['backgroundTasks', 'backgroundTaskList'].map(id => [id, new Element()]));
 const posts = [], messages = [];
+const chatImages = [], galleryItems = [];
+let renders = 0;
 let tasks = [{task_id: 'task_A', turn_id: 'turn_A', goal: '优化', status: 'running', updated_at: '2026-01-01', event: {message: '迭代1'}}];
 let resolveFetch;
 let defer = false;
@@ -32,7 +34,11 @@ const context = vm.createContext({
     document: {getElementById: id => nodes.get(id), createElement: () => new Element()},
     window: {addEventListener() {}, setInterval() {}}, console, Date,
     renderMarkdownSafe: text => text,
-    rememberLiveComponentWorkspace() {}, rememberLiveComponentGalleryItem() {}, renderLiveComponentWorkspace() {},
+    rememberLiveComponentWorkspace() {},
+    rememberLiveComponentGalleryItem: (component, item) => galleryItems.push({component, ...item}),
+    renderLiveComponentWorkspace: () => renders++,
+    artifactUrlFromPayload: value => value.image_path || value.json_path || null,
+    addImage: (id, label) => chatImages.push({id, label}),
     addMessage: (role, text) => messages.push(text),
     fetch: async (url, options) => {
         if (options) {
@@ -73,6 +79,27 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     assert.deepEqual(posts[0].body, {session_id: 'main', message: '确认'});
     assert.equal(input.value, '');
     assert.equal(context.userInput.value, '我的主对话草稿');
+    context.isProcessing = true;
+    tasks = [{...tasks[0], status: 'completed', updated_at: '2026-01-04', result: {
+        component_workspaces: {compressor: {component_state: {design_task_id: 'new_design'}}},
+        _visualization_all_schemes: [
+            {component_id: 'turbine', image_path: '/api/artifacts/a_1111111111111111', display_target: 'chat_only', label: '叶高云图'},
+            {component_id: 'compressor', image_path: '/api/artifacts/a_2222222222222222', display_target: 'gallery', label: '几何'}
+        ]
+    }}];
+    const before = renders;
+    await context.pollBackgroundTasks();
+    assert.equal(renders, before);
+    assert.equal(chatImages.length, 0);
+    assert.equal(galleryItems.length, 1);
+    assert.equal(galleryItems[0].component, 'compressor');
+    context.isProcessing = false;
+    await context.pollBackgroundTasks();
+    assert.equal(renders, before + 1);
+    assert.deepEqual(chatImages, [{id: 'a_1111111111111111', label: '叶高云图'}]);
+    await context.pollBackgroundTasks();
+    assert.equal(chatImages.length, 1);
+    assert.equal(renders, before + 1);
     defer = true;
     const pending = context.pollBackgroundTasks();
     context.sessionId = 'different';

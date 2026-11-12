@@ -22,7 +22,7 @@ from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from engine_agent.core.immutable import thaw
 from engine_agent.tooling.adapters.agent_execution import current_tool_execution
@@ -61,6 +61,10 @@ class Question(BaseModel):
 
 class BackgroundTaskRequest(BaseModel):
     goal: str = Field(description="完整的工程任务，保留用户参数、目标、约束及跨部件依赖")
+    input_refs: dict[str, Any] = Field(
+        default_factory=dict,
+        description="仅绑定用户明确指定的设计/方案/版本、Run、Artifact或参数；未指定对象时留空，执行时使用最新结果",
+    )
 
 
 class BackgroundTaskReference(BaseModel):
@@ -79,6 +83,12 @@ class NativeWorkflowError(RuntimeError):
     def __init__(self, cause, recovery_state):
         super().__init__(str(cause))
         self.cause = cause
+        self.recovery_state = recovery_state
+
+
+class NativeWorkflowCancelled(ExecutionCancelled):
+    def __init__(self, recovery_state):
+        super().__init__("已取消任务的后续步骤。")
         self.recovery_state = recovery_state
 
 
@@ -234,7 +244,12 @@ class NativeAgentWorkflow:
             if token is not None:
                 token.cancel()
             else:
-                self.checkpointer.delete_thread(session_id)
+                try:
+                    self.checkpointer.delete_thread(session_id)
+                except sqlite3.Error as exc:
+                    # 已落库的停止结果仍然有效；后续清理可再次删除残留线程。
+                    print(f"[NativeGraph] 停止后的图清理失败: {type(exc).__name__}")
+                    return False
         return True
 
     def _model(self, identity, mode):
@@ -251,7 +266,9 @@ class NativeAgentWorkflow:
                 name="submit_background_task",
                 description="提交工程任务并立即返回任务编号，不等待工程完成。相关步骤及跨部件依赖放在同一任务。",
                 args_schema=BackgroundTaskRequest,
-                func=lambda goal: _json(submit_task(goal)),
+                func=lambda goal, input_refs=None: _json(
+                    submit_task(goal, input_refs=input_refs) if input_refs else submit_task(goal)
+                ),
             ),
             StructuredTool(
                 name="reply_to_background_task",
@@ -271,9 +288,12 @@ class NativeAgentWorkflow:
                 "回答进度以提供的任务记录为准。用户明确回答某个待输入任务时，调用回复工具转交本轮原话；"
                 "对象不明确则先询问，普通聊天不能当成求解确认。任务完成和待回答通知会自动展示。"
                 "每次只调用一个工具；最后调用 TurnResult 给出本轮对话答复。使用用户语言。"
-                "当前工作区与工程结果：" + _json(state.get("component_workspaces", {}))
-                + "；当前部件：" + state.get("workspace_component_id", "performance")
-                + "；后台任务：" + _json(list_tasks())
+                "当前工作区与工程结果："
+                + _json(state.get("component_workspaces", {}))
+                + "；当前部件："
+                + state.get("workspace_component_id", "performance")
+                + "；后台任务："
+                + _json(list_tasks())
             ),
             response_format=ToolStrategy(TurnResult),
             middleware=[sequential_calls, require_turn_result],
@@ -286,7 +306,7 @@ class NativeAgentWorkflow:
         result = agent.invoke({"messages": messages})
         return result["structured_response"].summary
 
-    def _build(self, execution, request):
+    def _build(self, execution, request, completed_facts=None):
         catalog = build_agent_catalog(execution.registry)
         agents = {}
         locked = _exact_parameters(request.get("parameter_input", request.get("user_input", "")))
@@ -312,23 +332,175 @@ class NativeAgentWorkflow:
             )
 
         def engineering_tool(spec, identity):
+            # 原生委派可只携带精确来源；正式 registry 仍使用原 schema 严格校验。
+            bound_fields = {
+                "blade_design_tool": {"IsEff2", "MassOut", "PressRatio"},
+                "blade_performance_evaluation_tool": {"params_22d"},
+                "blade_optimization_tool": {"params_22d"},
+                "compressor_geometry_tool": {"params_22d"},
+                "geometry_preprocessing_tool": {"design_csv_path"},
+                "cfd_simulation_tool": {"csv_path"},
+                "structural_simulation_tool": {"csv_path"},
+                "turbine_performance_evaluation_tool": {"params_66d"},
+                "turbine_optimization_tool": {"params_66d"},
+                "turbine_geometry_tool": {"params_66d"},
+            }.get(spec.name, set())
+            if spec.name in {
+                "turbine_design_tool",
+                "turbine_optimization_tool",
+                "turbine_geometry_tool",
+                "turbine_simulation_tool",
+                "turbine_characteristic_line_tool",
+            }:
+                bound_fields |= {"mass_flow_kg_s", "expansion_ratio", "isentropic_efficiency"}
+            if spec.name in {"turbine_simulation_tool", "turbine_characteristic_line_tool"}:
+                bound_fields |= {
+                    "inlet_total_temperature_k",
+                    "inlet_total_pressure_pa",
+                    "outlet_static_pressure_pa",
+                    "rotation_speed_rpm",
+                    "cores",
+                    "maximum_iterations",
+                }
+            if spec.name == "combustion_design_tool":
+                bound_fields |= {
+                    "efficiency_target",
+                    "pressure_loss_target_pct",
+                    "temperature_rise_target_k",
+                    "air_mass_flow_kg_s",
+                }
+            if spec.name == "combustion_simulation_tool":
+                bound_fields |= {
+                    "air_mass_flow_kg_s",
+                    "fuel_mass_flow_kg_s",
+                    "air_temperature_k",
+                    "operating_pressure_pa",
+                    "fuel_temperature_k",
+                    "fuel_lower_heating_value_j_kg",
+                    "iterations",
+                    "cores",
+                }
+            if spec.name == "cfd_simulation_tool":
+                bound_fields |= {
+                    "target_mass_flow",
+                    "target_pressure_ratio",
+                    "target_efficiency",
+                    "outlet_pressure",
+                }
+            optional_fields = {}
+            for name, field in spec.input_model.model_fields.items():
+                if name in bound_fields:
+                    optional_field = deepcopy(field)
+                    optional_field.default = None
+                    optional_fields[name] = (field.annotation | None, optional_field)
+            fields = {
+                name: optional_fields.get(name, (field.annotation, deepcopy(field)))
+                for name, field in spec.input_model.model_fields.items()
+            }
+            agent_input = (
+                create_model(
+                    spec.input_model.__name__ + "FromSource",
+                    __config__=spec.input_model.model_config,
+                    **fields,
+                )
+                if optional_fields
+                else spec.input_model
+            )
+
             def invoke(tool_call_id: Annotated[str, InjectedToolCallId], **payload):
                 execution.context.check_cancelled()
-                # 原始完整参数沿各层交接保留；执行时直接使用原始值，模型不抄写。
-                if (
-                    locked is not None
-                    and spec.component == "compressor"
-                    and "params_22d" in payload
-                ):
-                    if payload["params_22d"] != locked:
-                        return _json(
-                            {
-                                "status": "failed",
-                                "error": "参数与用户原始输入不符，请使用原始参数。",
-                                "params_22d": locked,
-                            }
+                payload = {
+                    key: value
+                    for key, value in payload.items()
+                    if key not in optional_fields or value is not None
+                }
+                from engine_agent.orchestration.presentation.overall_inputs import (
+                    bind_overall_inputs,
+                )
+
+                try:
+                    configurable = get_config()["configurable"]
+                    input_refs = configurable.get("engineering_input_refs", {})
+                    upstream = []
+                    for workspace in request.get("component_workspaces", {}).values():
+                        workspace_facts = workspace.get("tool_results") or {}
+                        if isinstance(workspace_facts, dict):
+                            upstream.extend(workspace_facts.values())
+                    upstream.extend(
+                        [*configurable.get("engineering_facts", []), *(completed_facts or [])]
+                    )
+                    upstream.extend(execution.request_execution.source_candidate_facts(input_refs))
+                    payload, input_refs = bind_overall_inputs(
+                        spec.component, spec.name, payload, input_refs, upstream
+                    )
+                    if (
+                        spec.name
+                        not in {
+                            "blade_design_tool",
+                            "turbine_design_tool",
+                            "combustion_design_tool",
+                        }
+                        and bound_fields
+                        and not any(
+                            key in input_refs
+                            for key in (
+                                spec.component,
+                                "source_design_ref",
+                                "design_ref",
+                                "design_task_id",
+                                "artifact_id",
+                                "source_run_id",
+                                "run_id",
+                            )
                         )
-                    payload["params_22d"] = list(locked)
+                    ):
+                        source = (
+                            request.get("component_workspaces", {})
+                            .get(spec.component, {})
+                            .get("active_design_ref")
+                        )
+                        for fact in completed_facts or []:
+                            if fact.get("component") == spec.component and fact.get("status") in {
+                                "success",
+                                "partial",
+                            }:
+                                data = fact.get("data") or {}
+                                source = (
+                                    data.get("active_design_ref")
+                                    or data.get("design_ref")
+                                    or source
+                                )
+                        if source:
+                            input_refs = {**input_refs, spec.component: source}
+                    # 原始完整参数沿各层交接保留；执行时直接使用原始值，模型不抄写。
+                    if (
+                        locked is not None
+                        and spec.component == "compressor"
+                        and "params_22d" in spec.input_model.model_fields
+                    ):
+                        payload["params_22d"] = (
+                            [list(locked)]
+                            if spec.name == "blade_performance_evaluation_tool"
+                            else list(locked)
+                        )
+                    # 来源补全后、求解确认前使用正式模型校验；无来源缺参不得进入工程边界。
+                    payload = execution.request_execution.prepare_tool_input(
+                        spec.component, spec.name, payload, input_refs=input_refs
+                    )
+                except Exception as exc:
+                    fact = {
+                        "component": spec.component,
+                        "tool": spec.name,
+                        "status": "error",
+                        "message": str(exc),
+                        "data": {},
+                        "request_id": request["request_id"],
+                        "fact_id": f"{identity}:{tool_call_id}",
+                    }
+                    if completed_facts is not None:
+                        completed_facts.append(fact)
+                    emit(identity, "tool_end", fact["message"], tool=spec.name, status="error")
+                    return _json({"tool_fact": fact})
                 if starts_solver(spec.component, spec.name, payload):
                     if not get_config()["configurable"].get("solver_allowed", False):
                         return _json({"status": "failed", "error": "委派约束禁止启动求解。"})
@@ -358,7 +530,12 @@ class NativeAgentWorkflow:
                 emit(identity, "tool_start", f"执行 {spec.name}", tool=spec.name)
                 try:
                     result = execution.request_execution.invoke_tool(
-                        spec.component, spec.name, payload, state=request
+                        spec.component,
+                        spec.name,
+                        payload,
+                        state=request,
+                        tool_call_id=f"{request['request_id']}:{identity}:{tool_call_id}",
+                        input_refs=input_refs,
                     )
                     fact = {
                         "component": spec.component,
@@ -368,8 +545,18 @@ class NativeAgentWorkflow:
                         "data": thaw(result.data),
                         "artifacts": thaw(result.artifacts),
                     }
-                except ExecutionCancelled:
-                    raise
+                except ExecutionCancelled as exc:
+                    result = getattr(exc, "completed_result", None)
+                    if result is None:
+                        raise
+                    fact = {
+                        "component": spec.component,
+                        "tool": spec.name,
+                        "status": result.status.value,
+                        "message": result.message,
+                        "data": thaw(result.data),
+                        "artifacts": thaw(result.artifacts),
+                    }
                 except Exception as exc:
                     fact = {
                         "component": spec.component,
@@ -382,6 +569,8 @@ class NativeAgentWorkflow:
                     request_id=request["request_id"],
                     fact_id=f"{identity}:{tool_call_id}",
                 )
+                if completed_facts is not None:
+                    completed_facts.append(fact)
                 emit(
                     identity,
                     "tool_end",
@@ -394,7 +583,7 @@ class NativeAgentWorkflow:
             return StructuredTool(
                 name=spec.name,
                 description=spec.description,
-                args_schema=spec.input_model,
+                args_schema=agent_input,
                 func=invoke,
             )
 
@@ -411,7 +600,11 @@ class NativeAgentWorkflow:
                 handoff = Handoff(
                     goal=goal,
                     constraints=constraints or [],
-                    input_refs=input_refs or {},
+                    input_refs={
+                        **get_config()["configurable"].get("engineering_input_refs", {}),
+                        **(input_refs or {}),
+                        **request.get("input_refs", {}),
+                    },
                     expected_output=expected_output,
                     allow_solver=allow_solver,
                 )
@@ -431,7 +624,16 @@ class NativeAgentWorkflow:
                                         "completed_context": request.get(
                                             "component_workspaces", {}
                                         ),
-                                        "active_design_ref": request.get("active_design_ref"),
+                                        "active_design_ref": request.get("component_workspaces", {})
+                                        .get(
+                                            (
+                                                "performance"
+                                                if catalog[target].role == "chief"
+                                                else catalog[target].role
+                                            ),
+                                            {},
+                                        )
+                                        .get("active_design_ref"),
                                         "authoritative_tool_facts": upstream,
                                     }
                                 )
@@ -439,7 +641,11 @@ class NativeAgentWorkflow:
                         ]
                     },
                     config={
-                        "configurable": {"solver_allowed": allowed, "engineering_facts": upstream}
+                        "configurable": {
+                            "solver_allowed": allowed,
+                            "engineering_facts": upstream,
+                            "engineering_input_refs": handoff.input_refs,
+                        }
                     },
                 )
                 result = child.get("structured_response")
@@ -469,6 +675,8 @@ class NativeAgentWorkflow:
             "二维叶型、子午面和参数名中的span不代表CFD后处理。已有结果云图仅使用B2B工具；缺结果应报告缺失，不能补求解。"
             "用户的禁止求解和所有约束必须原样传递。跨部件边界数值使用工具返回的 input_refs，不能自行重新计算。"
             "authoritative_tool_facts为程序原样传入的上游结果，优先使用其中的精确目标、边界和方案身份。"
+            "总体方案派生部件时，必须在input_refs原样传递选中候选的overall_run_id与candidate_id；程序会绑定目标及边界。"
+            "引用来源时省略要继承的目标、参数及工况字段，不要重新抄写；只有用户明确要求覆盖时才填写覆盖值。"
             "未提供的必要参数应返回needs_input，由总师统一追问；需要其他专业则返回needs_support。"
             "无对应工具的能力如总体优化、燃烧室代理评估尚未实现，必须如实说明。燃烧室design仅从库中选型。"
             "所有几何与结果引用、run_id、方案版本必须来自用户或工具。使用用户语言回答。"
@@ -497,6 +705,7 @@ class NativeAgentWorkflow:
                     + _json(
                         {
                             "workspace_component_id": component,
+                            "explicit_input_refs": request.get("input_refs", {}),
                             "active_design_ref": workspace.get("active_design_ref"),
                             "selected_scheme_indices": workspace.get("selected_scheme_indices", []),
                             "existing_results": {
@@ -575,8 +784,9 @@ class NativeAgentWorkflow:
         # 先从原生 checkpoint 读取中断上下文；业务库的旧队列不参与恢复。
         saved = self.checkpointer.get_tuple(config)
         request = deepcopy(dict(initial_state))
+        completed_facts = []
         # get_state 才是判断原生待恢复任务的权威接口。
-        graph = self._build(execution, request)
+        graph = self._build(execution, request, completed_facts)
         snapshot = graph.get_state(config)
         pending = bool(snapshot.interrupts)
         recovered = []
@@ -585,6 +795,7 @@ class NativeAgentWorkflow:
             request = deepcopy(snapshot.values.get("request") or request)
             request.setdefault("request_id", uuid4().hex)
             recovered = self._checkpoint_facts(config, snapshot, request["request_id"])
+            completed_facts.extend(recovered)
             request["planning_mode"] = initial_state.get(
                 "planning_mode", request.get("planning_mode", "deep")
             )
@@ -597,7 +808,7 @@ class NativeAgentWorkflow:
             # 恢复仍使用新请求的执行标识，工程数据引用保持原样。
             for key in ("session_id", "turn_id", "execution_id"):
                 request[key] = initial_state.get(key)
-            graph = self._build(execution, request)
+            graph = self._build(execution, request, completed_facts)
             graph_input = Command(
                 resume=initial_state.get("user_input", ""), update={"request": request}
             )
@@ -621,7 +832,7 @@ class NativeAgentWorkflow:
                     )
                 ]
             request["request_id"] = uuid4().hex
-            graph = self._build(execution, request)
+            graph = self._build(execution, request, completed_facts)
             messages = []
             if not saved:
                 for item in history or []:
@@ -696,8 +907,25 @@ class NativeAgentWorkflow:
                 )
             return output
         except ExecutionCancelled:
-            self.checkpointer.delete_thread(thread_id)
-            raise
+            snapshot = graph.get_state(config)
+            recovery = deepcopy(dict(initial_state))
+            self._project_facts(
+                recovery,
+                _merge_facts(
+                    observed,
+                    self._checkpoint_facts(config, snapshot, request["request_id"]),
+                    completed_facts,
+                ),
+            )
+            recovery.update(
+                component_id="chief",
+                native_checkpointing=True,
+                workflow_status="stopped",
+                waiting_for_user=False,
+                final_result="已取消任务的后续步骤。",
+                collaboration_log=events,
+            )
+            raise NativeWorkflowCancelled(recovery) from None
         except Exception as exc:
             snapshot = graph.get_state(config)
             facts = _merge_facts(
@@ -739,8 +967,12 @@ class NativeAgentWorkflow:
     @staticmethod
     def _project_facts(output, facts):
         """只保存业务事实和公开产物，模型协议消息留在图数据库。"""
+        from engine_agent.orchestration.presentation.tool_views import tool_visualizations
+
         workspaces = deepcopy(output.get("component_workspaces") or {})
         output["tool_results"] = facts
+        all_views = []
+        component_views = {}
         for fact in facts:
             component = fact["component"]
             data = fact.get("data") or {}
@@ -753,9 +985,19 @@ class NativeAgentWorkflow:
                     if not key.startswith("_") and value is not None:
                         component_state[key] = deepcopy(value)
                 output["component_state"] = component_state
-            if data.get("views"):
-                workspace["_visualization_all_schemes"] = deepcopy(data["views"])
-                output["_visualization_all_schemes"] = deepcopy(data["views"])
+                design_ref = data.get("active_design_ref") or data.get("design_ref")
+                if design_ref:
+                    workspace["active_design_ref"] = deepcopy(design_ref)
+                    output["active_design_ref"] = deepcopy(design_ref)
+            views = tool_visualizations(
+                data,
+                component_id=component,
+                run_id=data.get("run_id"),
+                display_target="chat_only" if "b2b" in fact["tool"] else None,
+            )
+            if views:
+                component_views.setdefault(component, []).extend(views)
+                all_views.extend(views)
             for key in (
                 "visualization_path",
                 "visualization_json_path",
@@ -774,3 +1016,7 @@ class NativeAgentWorkflow:
                     output[target] = data[source]
                     workspace[target] = data[source]
         output["component_workspaces"] = workspaces
+        for component, views in component_views.items():
+            workspaces[component]["_visualization_all_schemes"] = views
+        if all_views:
+            output["_visualization_all_schemes"] = all_views

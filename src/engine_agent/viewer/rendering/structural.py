@@ -22,7 +22,7 @@ class StructuralRenderingMixin:
             meshes=self.meshes,
             scalar_variables=self.scalar_variables,
             global_ranges=self.global_ranges,
-            surface_transform=lambda mesh: mesh.extract_surface(),
+            surface_transform=lambda mesh: mesh.extract_surface(algorithm="dataset_surface"),
         )
 
         plotter.add_axes()

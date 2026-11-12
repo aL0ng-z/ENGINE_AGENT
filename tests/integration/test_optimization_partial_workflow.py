@@ -90,8 +90,12 @@ class _Memory(ConversationMemory):
 
 @pytest.mark.parametrize(
     "failure_mode",
-    ["pre_write", "post_write_record"],
-    ids=["write-failure-continues", "post-write-record-failure-stops"],
+    ["pre_write", "post_write_record", "already_published"],
+    ids=[
+        "write-failure-continues",
+        "post-write-record-failure-stops",
+        "formal-tool-already-published",
+    ],
 )
 def test_version_commit_failure_recovery_obeys_write_boundary(
     monkeypatch,
@@ -100,7 +104,11 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
     task_id = "task_20260727_130000_fallback"
     memory = _Memory(
         task_id,
-        record_fail_attempts=2 if failure_mode == "post_write_record" else 1,
+        record_fail_attempts=(
+            0
+            if failure_mode == "already_published"
+            else 2 if failure_mode == "post_write_record" else 1
+        ),
     )
     base_design = dict(zip(DESIGN_PARAMETER_KEYS, BLADE_22D_BASELINE, strict=True))
     initial = {"IsEff2": 0.7568, "MassOut": 0.8566, "PressRatio": 4.6757}
@@ -158,6 +166,21 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
         result_for("pso", 0.02, -0.88),
         result_for("de", 0.03, -0.91),
     ]
+    if failure_mode == "already_published":
+        for version, item in enumerate(algorithm_results, start=2):
+            item.update(
+                version=version,
+                design_ref={
+                    "design_task_id": task_id,
+                    "schemes": [
+                        {
+                            "scheme_index": 1,
+                            "design_version": version,
+                            "artifact_id": f"a_{version:016x}",
+                        }
+                    ],
+                },
+            )
 
     def fake_tool(_component, tool_name, payload, *, state):
         del state
@@ -291,6 +314,12 @@ def test_version_commit_failure_recovery_obeys_write_boundary(
     }
 
     result = optimization.optimization_expert_node(state)
+
+    if failure_mode == "already_published":
+        assert write_calls == 0
+        assert [record["version"] for record in memory.version_records] == [2, 3, 4]
+        assert result["selected_optimization_output"]["version"] == 2
+        return
 
     if failure_mode == "post_write_record":
         assert write_calls == 1

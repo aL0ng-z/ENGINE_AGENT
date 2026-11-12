@@ -126,6 +126,9 @@ def read_centrifugal_ccl_config(path: str | Path) -> dict[str, float | int]:
     text = source.read_text(encoding="utf-8-sig")
     fields = {
         "outlet_pressure": (r"BCPsOut", float),
+        "inlet_total_pressure_atm": (r"BCPtIn", float),
+        "inlet_total_temperature_k": (r"BCTtIn", float),
+        "rotation_speed_rpm": (r"BCRotSpeed", float),
         "min_iterations": (r"Minimum Number of Iterations", int),
         "max_iterations": (r"Maximum Number of Iterations", int),
     }

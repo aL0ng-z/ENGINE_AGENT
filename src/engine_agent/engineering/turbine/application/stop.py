@@ -40,13 +40,14 @@ def _stop_handler(
             message="当前未发现可停止的涡轮 CFX 求解目录。",
             data={"component_id": COMPONENT_ID, "run_id": payload.run_id, **details},
         )
+    accepted = details.get("stop_state") in {"stop_requested", "graceful_stopping"}
     message = (
-        f"已向 {stopped}/{matched} 个涡轮 CFX 求解实例发送停止命令，等待求解结束。"
-        if stopped
+        "已接受涡轮停止请求，等待当前工况退出；后续工况不再启动。"
+        if accepted
         else "涡轮 CFX 停止命令执行失败，求解状态尚未改变。"
     )
     return TaskResult(
-        TaskStatus.RUNNING if stopped else TaskStatus.ERROR,
+        TaskStatus.RUNNING if accepted else TaskStatus.ERROR,
         message=message,
         data={
             "component_id": COMPONENT_ID,

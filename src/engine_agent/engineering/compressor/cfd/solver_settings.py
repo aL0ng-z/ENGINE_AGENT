@@ -179,6 +179,7 @@ def apply_cfx_solver_settings(
     *,
     max_iterations: int,
     turbulence_model: str,
+    min_iterations: int | None = None,
 ) -> str:
     """Override solver settings in every matching block of a full CCL file."""
 
@@ -190,6 +191,16 @@ def apply_cfx_solver_settings(
         setting_name="Maximum Number of Iterations",
         value=str(iterations),
     )
+    if min_iterations is not None:
+        minimum = _validated_max_iterations(min_iterations)
+        if minimum > iterations:
+            raise CfxSolverSettingsError("最小迭代次数不能超过最大迭代次数")
+        configured = _replace_block_setting(
+            configured,
+            block_name="CONVERGENCE CONTROL",
+            setting_name="Minimum Number of Iterations",
+            value=str(minimum),
+        )
     return _replace_block_setting(
         configured,
         block_name="TURBULENCE MODEL",

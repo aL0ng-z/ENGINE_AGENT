@@ -485,7 +485,7 @@ def optimize_blade_simple(
 
 def blade_optimization(
     initial_design: list[float],
-    initial_performance: dict[str, float],
+    initial_performance: dict[str, float] | None,
     optimization_config: dict[str, Any] | None = None,
     max_generations: int = 50,
     population_size: int = 10,
@@ -503,7 +503,11 @@ def blade_optimization(
     active_reporter = reporter or progress_callback
     try:
         validate_blade_parameters(initial_design)
-        missing = [field for field in PERFORMANCE_FIELDS if field not in initial_performance]
+        missing = [
+            field
+            for field in PERFORMANCE_FIELDS
+            if initial_performance is not None and field not in initial_performance
+        ]
         if missing:
             raise ValueError(f"initial_performance is missing native fields: {missing}")
         _report(context, active_reporter, "optimization_start", 0, "开始离心 22D 优化")

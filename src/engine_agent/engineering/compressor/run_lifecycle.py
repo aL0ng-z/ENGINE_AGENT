@@ -6,7 +6,7 @@ from .capabilities import missing_cfd_configuration
 from .domain.identity import _RUN_KINDS
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import hashlib
 import json
@@ -27,6 +27,7 @@ from engine_agent.tooling.contracts import (
     TaskResult,
     TaskStatus,
 )
+from engine_agent.platform.design_identity import design_task_id_for_execution
 
 from .optimization.artifacts import FilesystemOptimizationArtifactWriter
 from .geometry.assembly import read_centrifugal_row_periodicities
@@ -1489,6 +1490,10 @@ def _start_or_retry(manager: Any, context: ExecutionContext, identity: RunIdenti
     if context.run_context is not None:
         return context.run_context
     repository = manager.repository
+    run_metadata = {
+        "tool": identity.kind,
+        **dict(context.metadata.get("design_version_provenance") or {}),
+    }
     prior = []
     list_runs = getattr(repository, "list_runs", None)
     if callable(list_runs):
@@ -1529,13 +1534,13 @@ def _start_or_retry(manager: Any, context: ExecutionContext, identity: RunIdenti
                 parent["run_id"],
                 turn_id=context.turn_id,
                 execution_id=context.execution_id,
-                metadata={"tool": identity.kind},
+                metadata=run_metadata,
             )
         return manager.retry(
             parent["run_id"],
             turn_id=context.turn_id,
             execution_id=context.execution_id,
-            metadata={"tool": identity.kind},
+            metadata=run_metadata,
         )
     return manager.start(
         session_id=context.session_id,
@@ -1545,7 +1550,7 @@ def _start_or_retry(manager: Any, context: ExecutionContext, identity: RunIdenti
         scheme_index=identity.scheme_index,
         design_version=identity.design_version,
         kind=identity.kind,
-        metadata={"tool": identity.kind},
+        metadata=run_metadata,
     )
 
 
@@ -2275,7 +2280,14 @@ def invoke_managed_operation(
                 if isinstance(value, Mapping)
                 else ""
             )
-            return TaskResult(status, message=message, data={"value": value})
+            return TaskResult(
+                status,
+                message=message,
+                data={
+                    "value": value,
+                    **dict(managed.metadata.get("design_version_provenance") or {}),
+                },
+            )
 
     result = invoke_managed_tool(
         runtime,
@@ -2303,10 +2315,270 @@ __all__ = [
 ]
 
 
+def _bind_source_design(runtime, spec, payload, context):
+    """显式交接引用绑定到一次工具调用；新生成任务不继承旧方案。"""
+    if spec.name not in {
+        "blade_performance_evaluation_tool",
+        "blade_optimization_tool",
+        "compressor_geometry_tool",
+        "geometry_preprocessing_tool",
+        "cfd_simulation_tool",
+        "structural_simulation_tool",
+        "characteristic_line_tool",
+    }:
+        return payload, context
+    references = context.metadata.get("input_refs") or {}
+    reference = context.metadata.get("source_design_ref") or references.get(
+        "compressor", references.get("source_design_ref", references.get("design_ref", references))
+    )
+    if (
+        not reference
+        and spec.name == "blade_optimization_tool"
+        and getattr(payload, "design_task_id", None)
+    ):
+        reference = {
+            "design_task_id": payload.design_task_id,
+            "scheme_index": payload.scheme_index,
+            "design_version": payload.design_version,
+        }
+    if not isinstance(reference, Mapping):
+        return payload, context
+    reference = dict(reference)
+    schemes = reference.get("schemes")
+    if isinstance(schemes, (list, tuple)):
+        selected = getattr(payload, "scheme_index", None)
+        candidates = [
+            item for item in schemes if selected is None or item.get("scheme_index") == selected
+        ]
+        if len(candidates) != 1:
+            raise ValueError("设计引用包含多个方案，请明确选择一个方案")
+        reference.update(candidates[0])
+    manager = context.metadata.get("run_manager")
+    if manager is None:
+        return payload, context
+    artifact_id = reference.get("artifact_id")
+    if artifact_id:
+        record = manager.repository.get_artifact(str(artifact_id).rsplit("/", 1)[-1])
+        if not record or record.get("session_id") != context.session_id:
+            raise ValueError("来源设计不属于当前会话")
+        for key in ("design_task_id", "scheme_index", "design_version"):
+            if key in reference and reference[key] != record.get(key):
+                raise ValueError(f"来源设计 {key} 与 Artifact 不一致")
+            reference[key] = record.get(key)
+    task_id = reference.get("design_task_id") or reference.get("task_id")
+    scheme = reference.get("scheme_index")
+    version = reference.get("design_version") or reference.get("version")
+    if not task_id or scheme is None or version is None:
+        return payload, context
+    from .design.references import resolve_design_version_csv, read_design_version_params
+
+    source = resolve_design_version_csv(
+        runtime,
+        manager,
+        task_id,
+        scheme,
+        version,
+        session_id=context.session_id,
+    )
+    fields = type(payload).model_fields
+    updates = {}
+    if "params_22d" in fields:
+        parameters = read_design_version_params(
+            runtime,
+            manager,
+            task_id,
+            scheme,
+            version,
+            session_id=context.session_id,
+        )
+        expected = [parameters] if spec.name == "blade_performance_evaluation_tool" else parameters
+        provided = getattr(payload, "params_22d", None)
+        rows = provided if spec.name == "blade_performance_evaluation_tool" else [provided]
+        same = (
+            bool(provided)
+            and len(rows) == 1
+            and len(rows[0]) == len(parameters)
+            and all(
+                f"{actual:.12g}" == f"{stored:.12g}" for actual, stored in zip(rows[0], parameters)
+            )
+        )
+        if provided and not same:
+            if getattr(payload, "design_task_id", None):
+                raise ValueError("显式设计版本与提供的参数不一致")
+            # 完整显式参数优先，不把另外一组参数记录成旧方案的评估/几何。
+            return payload, replace(
+                context,
+                metadata={
+                    key: value
+                    for key, value in context.metadata.items()
+                    if key
+                    not in {"source_design_ref", "design_task_id", "scheme_index", "design_version"}
+                },
+            )
+        updates["params_22d"] = provided or expected
+    identities = {
+        "design_task_id": task_id,
+        "task_id": task_id,
+        "scheme_index": scheme,
+        "design_version": version,
+        "version": version,
+    }
+    for key, value in identities.items():
+        if key not in fields or (key == "task_id" and spec.name == "blade_optimization_tool"):
+            continue
+        if key in payload.model_fields_set and getattr(payload, key) not in (None, value):
+            raise ValueError(f"来源设计与参数 {key} 不一致")
+        updates[key] = value
+    for key in ("csv_path", "design_csv_path"):
+        if key in fields:
+            supplied = getattr(payload, key, None)
+            if key in payload.model_fields_set and supplied:
+                if (
+                    not str(supplied).startswith("/api/artifacts/")
+                    and Path(supplied).resolve() != source.resolve()
+                ):
+                    raise ValueError("显式 CSV 与来源设计不一致")
+                updates[key] = supplied
+            else:
+                updates[key] = str(source)
+    return payload.model_copy(update=updates), replace(
+        context,
+        metadata={
+            **context.metadata,
+            "design_task_id": task_id,
+            "scheme_index": scheme,
+            "design_version": version,
+            "resolved_design_csv": True,
+            "source_design_ref": {
+                "design_task_id": task_id,
+                "scheme_index": scheme,
+                "design_version": version,
+            },
+        },
+    )
+
+
+def _resolve_design_csv_input(runtime, payload, context):
+    """把正式工具收到的设计 Artifact 引用转换为同会话的可信 CSV。"""
+    fields = getattr(type(payload), "model_fields", {})
+    field = next((name for name in ("csv_path", "design_csv_path") if name in fields), None)
+    if field is None:
+        return payload, context
+    reference = getattr(payload, field, None)
+    if not isinstance(reference, str) or not reference.startswith("/api/artifacts/"):
+        return payload, context
+    manager = context.metadata.get("run_manager")
+    if manager is None:
+        raise ValueError("设计 Artifact 需要受管运行上下文")
+    record = manager.repository.get_artifact(reference.rsplit("/", 1)[-1])
+    if not record or record.get("session_id") != context.session_id:
+        raise ValueError("设计 Artifact 不属于当前会话")
+    from .design.references import resolve_design_version_csv
+
+    task_id = record.get("design_task_id")
+    scheme = record.get("scheme_index")
+    version = record.get("design_version")
+    updates = {}
+    for name, value in (("task_id", task_id), ("scheme_index", scheme), ("version", version)):
+        if name in fields:
+            if name in payload.model_fields_set and getattr(payload, name) not in (None, value):
+                raise ValueError(f"设计 Artifact 与 {name} 不一致")
+            updates[name] = value
+    source = resolve_design_version_csv(
+        runtime,
+        manager,
+        task_id,
+        scheme,
+        version,
+        session_id=context.session_id,
+        legacy_reference=reference,
+    )
+    updates[field] = str(source)
+    metadata = {
+        **context.metadata,
+        "design_task_id": task_id,
+        "scheme_index": scheme,
+        "design_version": version,
+        "resolved_design_csv": True,
+    }
+    return payload.model_copy(update=updates), replace(context, metadata=metadata)
+
+
 def _runtime_bound_spec(spec: ToolSpec, runtime) -> ToolSpec:
     """保证所有新旧 feature handler 都在同一请求级 runtime 中执行。"""
 
     def handler(payload: Any, context: ExecutionContext) -> TaskResult:
+        if spec.name == "characteristic_line_tool" and not getattr(payload, "source_run_id", None):
+            source_id = (context.metadata.get("input_refs") or {}).get("source_run_id")
+            if source_id:
+                payload = payload.model_copy(update={"source_run_id": source_id})
+        if spec.name == "cfd_simulation_tool":
+            references = context.metadata.get("input_refs") or {}
+            boundaries = references.get("overall_simulation_boundaries") or {}
+            boundaries = boundaries.get("compressor", boundaries)
+            overrides = {}
+            for name, setting, factor in (
+                ("inlet_total_pressure_pa", "cfx_inlet_total_pressure_atm", 1 / 101325),
+                ("inlet_total_temperature_k", "cfx_inlet_total_temperature_k", 1),
+                ("rotation_speed_rpm", "compressor_rotation_speed_rpm", 1),
+            ):
+                if name in boundaries:
+                    value = float(boundaries[name])
+                    if not math.isfinite(value) or value <= 0:
+                        raise ValueError(f"总体工况 {name} 必须是正有限值")
+                    overrides[setting] = value * factor
+            if overrides:
+                context = replace(
+                    context,
+                    metadata={
+                        **context.metadata,
+                        "compressor_settings": replace(runtime.settings, **overrides),
+                    },
+                )
+        if spec.name == "characteristic_line_tool" and getattr(payload, "source_run_id", None):
+            manager = context.metadata.get("run_manager")
+            source = (
+                manager.repository.get_run(payload.source_run_id) if manager is not None else None
+            )
+            if (
+                not source
+                or source.get("session_id") != context.session_id
+                or source.get("kind") != "cfd"
+                or source.get("status") not in {"succeeded", "recovered"}
+            ):
+                raise ValueError("特性线来源必须是当前会话已发布的 CFD 运行")
+            updates = {}
+            for key, source_key in (
+                ("task_id", "design_task_id"),
+                ("scheme_index", "scheme_index"),
+                ("version", "design_version"),
+            ):
+                value = source[source_key]
+                if key in payload.model_fields_set and getattr(payload, key) not in (None, value):
+                    raise ValueError(f"特性线来源与 {key} 不一致")
+                updates[key] = value
+            payload = payload.model_copy(update=updates)
+        if spec.name == "blade_design_tool" and "design_task_id" in type(payload).model_fields:
+            task_id = payload.design_task_id or design_task_id_for_execution(
+                context.execution_id, tool_call_id=context.metadata.get("tool_call_id")
+            )
+            payload = payload.model_copy(update={"design_task_id": task_id})
+        payload, context = _bind_source_design(runtime, spec, payload, context)
+        payload, context = _resolve_design_csv_input(runtime, payload, context)
+        if (
+            "params_22d" in type(payload).model_fields
+            and not getattr(payload, "design_task_id", None)
+            and not context.metadata.get("design_task_id")
+        ):
+            context = replace(
+                context,
+                metadata={
+                    **context.metadata,
+                    "design_task_id": design_task_id_for_execution(
+                        context.execution_id, tool_call_id=context.metadata.get("tool_call_id")
+                    ),
+                },
+            )
         if (
             spec.name == "cfd_simulation_tool"
             and spec.input_model.__name__ == "cfd_simulation_tool"

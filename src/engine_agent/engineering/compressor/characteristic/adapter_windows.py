@@ -13,6 +13,7 @@ from engine_agent.engineering.compressor.cfd.control import stop_request_started
 from engine_agent.engineering.compressor.cfd.solver_settings import (
     CfxSolverSettingsError,
     apply_cfx_solver_settings,
+    resolve_iteration_limits,
 )
 from engine_agent.engineering.compressor.cfd.shutdown import (
     capture_solver_directory_fingerprint,
@@ -233,9 +234,11 @@ def run_cfx_characteristic_solve_post(
 
     runtime = current_compressor_runtime()
     try:
+        minimum, maximum = resolve_iteration_limits(runtime.settings)
         new_content = apply_cfx_solver_settings(
             new_content,
-            max_iterations=runtime.settings.cfx_max_iterations,
+            max_iterations=maximum,
+            min_iterations=(minimum if "Minimum Number of Iterations" in new_content else None),
             turbulence_model=runtime.settings.cfx_turbulence_model,
         )
     except CfxSolverSettingsError as exc:

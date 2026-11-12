@@ -18,6 +18,7 @@ from engine_agent.engineering.turbine.design import predict_performance_from_par
 from engine_agent.engineering.turbine.domain.identity import COMPONENT_ID
 from engine_agent.engineering.turbine.runtime import TurbineRuntime, _design_settings
 from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
+from .source_inputs import parameter_source_metadata
 
 
 def _evaluation_handler(
@@ -25,7 +26,12 @@ def _evaluation_handler(
     context: ExecutionContext,
     runtime: TurbineRuntime,
 ) -> TaskResult:
-    run = begin_component_run(context, component_id=COMPONENT_ID, kind="evaluation")
+    run = begin_component_run(
+        context,
+        component_id=COMPONENT_ID,
+        kind="evaluation",
+        metadata=parameter_source_metadata(context, payload),
+    )
     try:
         performance = predict_performance_from_params(
             payload.params_66d,

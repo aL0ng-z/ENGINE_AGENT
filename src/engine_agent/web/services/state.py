@@ -45,7 +45,17 @@ class SessionStateService:
             self.sessions.move_to_end(incoming_session_id)
             return
         while len(self.sessions) >= self.max_sessions:
-            oldest_session_id, _state = self.sessions.popitem(last=False)
+            oldest_session_id = next(
+                (
+                    candidate
+                    for candidate in self.sessions
+                    if not self.session_registry.context.is_active(candidate)
+                ),
+                None,
+            )
+            if oldest_session_id is None:
+                break
+            self.sessions.pop(oldest_session_id)
             self.session_registry.discard(oldest_session_id)
             self.progress.remove(oldest_session_id)
 

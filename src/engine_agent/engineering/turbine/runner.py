@@ -9,6 +9,7 @@ import signal
 import subprocess
 import time
 from typing import Callable, Mapping, Sequence
+from contextlib import nullcontext
 
 TimeoutHandler = Callable[[subprocess.Popen[bytes]], None]
 
@@ -40,6 +41,9 @@ def run_external_process(
     environment: Mapping[str, str] | None = None,
     timeout_handler: TimeoutHandler | None = None,
     termination_grace_seconds: float = 5.0,
+    on_poll: Callable[[], None] | None = None,
+    start_lock=None,
+    check_start: Callable[[], None] | None = None,
 ) -> ExternalProcessResult:
     """Run one executable without a shell and capture stdout/stderr to files."""
 
@@ -64,23 +68,37 @@ def run_external_process(
     start = time.monotonic()
     timed_out = False
     with stdout.open("wb") as stdout_handle, stderr.open("wb") as stderr_handle:
-        process = subprocess.Popen(
-            command,
-            cwd=cwd,
-            env=process_environment,
-            stdin=subprocess.DEVNULL,
-            stdout=stdout_handle,
-            stderr=stderr_handle,
-            shell=False,
-            creationflags=(
-                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                if os.name == "nt"
-                else 0
-            ),
-            start_new_session=os.name != "nt",
-        )
+        with start_lock if start_lock is not None else nullcontext():
+            if check_start is not None:
+                check_start()
+            process = subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=process_environment,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout_handle,
+                stderr=stderr_handle,
+                shell=False,
+                creationflags=(
+                    getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) if os.name == "nt" else 0
+                ),
+                start_new_session=os.name != "nt",
+            )
         try:
-            returncode = process.wait(timeout=timeout_seconds)
+            if on_poll is None:
+                returncode = process.wait(timeout=timeout_seconds)
+            else:
+                deadline = time.monotonic() + timeout_seconds
+                while True:
+                    on_poll()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout_seconds)
+                    try:
+                        returncode = process.wait(timeout=min(0.2, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
         except subprocess.TimeoutExpired:
             timed_out = True
             handler_invoked = False
@@ -92,11 +110,7 @@ def run_external_process(
                     # Timeout cleanup is best effort. The process is still terminated
                     # below, and the original timeout remains the authoritative error.
                     pass
-            if (
-                handler_invoked
-                and process.poll() is None
-                and termination_grace_seconds > 0.0
-            ):
+            if handler_invoked and process.poll() is None and termination_grace_seconds > 0.0:
                 try:
                     returncode = process.wait(timeout=termination_grace_seconds)
                 except subprocess.TimeoutExpired:
@@ -202,7 +216,5 @@ def resolve_configured_executable(
         )
     executable = Path(raw).expanduser().resolve()
     if not executable.is_file():
-        raise FileNotFoundError(
-            f"{variable_name} executable does not exist: {executable}"
-        )
+        raise FileNotFoundError(f"{variable_name} executable does not exist: {executable}")
     return executable

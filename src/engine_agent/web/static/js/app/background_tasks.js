@@ -5,6 +5,8 @@ let backgroundTaskPollBusy = false;
 let backgroundTaskOpenedAt = Date.now();
 let backgroundSimulationSignature = '';
 const backgroundTaskNotifications = [];
+const backgroundChatImages = new Map();
+let backgroundWorkspaceNeedsRender = false;
 
 function backgroundTaskLabel(status) {
     const en = typeof getCurrentLang === 'function' && getCurrentLang() === 'en';
@@ -73,19 +75,46 @@ function createBackgroundTaskCard(task, ownerSession) {
 
 function applyBackgroundTaskResult(task) {
     const result = task.result || {};
+    const views = [...(result._visualization_all_schemes || [])];
     for (const [component, workspace] of Object.entries(result.component_workspaces || {})) {
         rememberLiveComponentWorkspace(component, workspace);
+        backgroundWorkspaceNeedsRender = true;
+        for (const view of workspace._visualization_all_schemes || []) {
+            views.push({...view, component_id: view.component_id || component});
+        }
     }
-    const component = result.workspace_component_id;
-    const views = result.component_workspaces?.[component] ? result._visualization_all_schemes || [] : [];
     for (const view of views) {
+        const component = view.component_id || result.workspace_component_id;
         const path = artifactUrlFromPayload(view, ['image_artifact_id', 'artifact_id'], ['image_path', 'image_url']);
-        if (path && component) rememberLiveComponentGalleryItem(component, {
-            path, label: view.label || '任务结果', type: view.type || 'visualization',
-            jsonPath: artifactUrlFromPayload(view, ['json_artifact_id'], ['json_path', 'json_url'])
-        });
+        if (!path) continue;
+        const chatOnly = view.display_target === 'chat_only'
+            || ['b2b_contour', 'chat_only'].includes(view.type);
+        if (chatOnly || view.display_target === 'chat_and_gallery') {
+            const artifactId = path.match(/^\/api\/artifacts\/(a_[0-9a-f]{16})$/)?.[1];
+            if (artifactId) backgroundChatImages.set(artifactId, view.label || '二维流场云图');
+        }
+        if (!chatOnly && component) {
+            rememberLiveComponentGalleryItem(component, {
+                artifact_id: view.image_artifact_id || view.artifact_id,
+                path, label: view.label || '任务结果', type: view.type || 'visualization',
+                jsonPath: artifactUrlFromPayload(view, ['json_artifact_id'], ['json_path', 'json_url'])
+            });
+            backgroundWorkspaceNeedsRender = true;
+        }
     }
-    if (!isProcessing) renderLiveComponentWorkspace();
+    flushBackgroundTaskPresentation();
+}
+
+function flushBackgroundTaskPresentation() {
+    if (isProcessing || backgroundTaskSession !== sessionId) return;
+    if (backgroundWorkspaceNeedsRender) {
+        renderLiveComponentWorkspace();
+        backgroundWorkspaceNeedsRender = false;
+    }
+    if (typeof addImage === 'function') {
+        for (const [artifactId, label] of backgroundChatImages) addImage(artifactId, label);
+        backgroundChatImages.clear();
+    }
 }
 
 async function pollBackgroundTasks() {
@@ -96,6 +125,8 @@ async function pollBackgroundTasks() {
         backgroundTaskOpenedAt = Date.now();
         backgroundTaskCards.clear();
         backgroundTaskNotifications.length = 0;
+        backgroundChatImages.clear();
+        backgroundWorkspaceNeedsRender = false;
         backgroundSimulationSignature = '';
         document.getElementById('backgroundTaskList').replaceChildren();
         document.getElementById('backgroundTasks').hidden = true;
@@ -144,6 +175,7 @@ async function pollBackgroundTasks() {
         }
         if (!isProcessing) {
             while (backgroundTaskNotifications.length) addMessage('assistant', backgroundTaskNotifications.shift());
+            flushBackgroundTaskPresentation();
         }
         if (data.tasks.length && typeof fetchPersistedSimulationRuns === 'function') {
             const runs = await fetchPersistedSimulationRuns(ownerSession);

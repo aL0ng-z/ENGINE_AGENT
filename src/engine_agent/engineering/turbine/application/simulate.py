@@ -40,6 +40,8 @@ from engine_agent.engineering.turbomachinery_characteristics import (
 )
 from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
 from engine_agent.engineering.geometry_references import resolve_geometry_reference
+from engine_agent.engineering.turbine.run_control import TurbineRunControl
+from .source_inputs import parameter_source_metadata
 
 
 def _artifact_url_ending_with(records: Any, suffix: str) -> str | None:
@@ -216,6 +218,7 @@ def _simulation_handler(
         component_id=COMPONENT_ID,
         kind="characteristic" if run_characteristic else "simulation",
         metadata={
+            **parameter_source_metadata(context, payload),
             "analysis_type": "characteristic" if run_characteristic else "cfd",
             "target_task": ("turbine_characteristic" if run_characteristic else "turbine_cfd"),
             **(
@@ -238,6 +241,25 @@ def _simulation_handler(
     monitor_cases: dict[str, str] = {}
     monitor_url = ""
     monitor_port: int | None = None
+
+    def record_stop(details):
+        run.manager.repository.add_run_event(
+            run.run_id,
+            "stop_failed" if details["stop_state"] == "stop_error" else "stop_requested",
+            session_id=context.session_id,
+            stage="stopping",
+            status=details["stop_state"],
+            detail={**details, "matched_run_ids": [run.run_id]},
+        )
+
+    control = TurbineRunControl(
+        runtime.settings.cfx_stop_executable
+        or r"C:\Program Files\ANSYS Inc\v212\CFX\bin\cfx5stop.exe",
+        runtime.settings.cfx_stop_confirm_timeout_seconds,
+        record_stop,
+    )
+    with runtime.control_lock:
+        runtime.run_controls[run.run_id] = control
 
     def report_pipeline_progress(
         event: str,
@@ -471,7 +493,22 @@ def _simulation_handler(
                 generations=payload.optimization_generations,
             ),
             progress_callback=report_pipeline_progress,
+            check_cancelled=context.check_cancelled,
+            run_control=control,
         )
+        if control.requested.is_set() and result.status == "stopped":
+            run.manager.repository.add_run_event(
+                run.run_id,
+                "stop_confirmed",
+                session_id=context.session_id,
+                stage="stopping",
+                status="stopped",
+                detail={
+                    "stop_state": "stopped",
+                    "matched_run_ids": [run.run_id],
+                    "stop_confirm_timeout_seconds": None,
+                },
+            )
         preview: dict[str, Any] | None = None
         try:
             preview = render_turbine_preview(
@@ -509,17 +546,26 @@ def _simulation_handler(
             )
         res_files = [item for item in run.bundle_dir.glob("cfd/**/*.res") if item.stat().st_size]
         usable = bool(result.success or (res_files and cfd_performance))
+        stopped = result.status == "stopped"
         status = (
-            TaskStatus.SUCCESS
-            if result.success
-            else (TaskStatus.PARTIAL if usable else TaskStatus.ERROR)
+            TaskStatus.STOPPED
+            if stopped
+            else (
+                TaskStatus.SUCCESS
+                if result.success
+                else (TaskStatus.PARTIAL if usable else TaskStatus.ERROR)
+            )
         )
         records = publish_component_run(
             run,
             result_name=(
                 "turbine_characteristic_line" if run_characteristic else "turbine_simulation"
             ),
-            domain_status=("success" if result.success else "partial" if usable else "error"),
+            domain_status=(
+                "stopped"
+                if stopped
+                else "success" if result.success else "partial" if usable else "error"
+            ),
             result_metadata={
                 **source_metadata(
                     "cfd"
@@ -528,6 +574,7 @@ def _simulation_handler(
                 ),
                 "performance": cfd_performance or result.predicted_performance,
                 "cfd_design_point": cfd_condition,
+                "execution_status": "stopped" if stopped else result.status,
                 **(
                     {
                         "demo_performance": {
@@ -544,7 +591,9 @@ def _simulation_handler(
         geometry_url = artifact_url_for_name(records, "turbine_geometry.png")
         scene_url = artifact_url_for_name(records, "turbine_geometry.json")
         result_image_url = _artifact_url_ending_with(records, "performance_history.png")
-        if result.success:
+        if stopped:
+            message = "涡轮运行已停止，已完成工况和诊断已保留，后续工况未启动。"
+        elif result.success:
             message = (
                 "涡轮设计点与特性线求解及后处理完成。"
                 if run_characteristic
@@ -555,9 +604,10 @@ def _simulation_handler(
         else:
             message = f"涡轮仿真未形成可用结果：{result.message}"
         context.report(
-            type="simulation_complete" if usable else "error",
-            stage="simulation_complete" if usable else "simulation_error",
-            progress=100 if usable else 0,
+            type="simulation_complete" if usable or stopped else "error",
+            stage="simulation_complete" if usable or stopped else "simulation_error",
+            progress=100 if usable or stopped else 0,
+            status=status.value,
             message=message,
             component_id=COMPONENT_ID,
             run_id=run.run_id,
@@ -604,6 +654,7 @@ def _simulation_handler(
                 "cfd_design_point": cfd_condition,
                 "results_usable": usable,
                 "pipeline_status": result.status,
+                "execution_status": "stopped" if stopped else result.status,
                 "solver": {
                     "name": "ANSYS CFX",
                     "version": "21.2",
@@ -657,5 +708,7 @@ def _simulation_handler(
             data={"component_id": COMPONENT_ID, "run_id": run.run_id, "error": str(exc)},
         )
     finally:
+        with runtime.control_lock:
+            runtime.run_controls.pop(run.run_id, None)
         if monitor_lease is not None:
             monitor_lease.release()

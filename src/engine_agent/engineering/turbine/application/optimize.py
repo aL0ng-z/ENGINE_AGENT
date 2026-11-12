@@ -25,6 +25,7 @@ from engine_agent.engineering.turbine.runtime import (
     _optimization_settings,
 )
 from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
+from .source_inputs import parameter_source_metadata
 
 
 def _optimization_handler(
@@ -32,7 +33,12 @@ def _optimization_handler(
     context: ExecutionContext,
     runtime: TurbineRuntime,
 ) -> TaskResult:
-    run = begin_component_run(context, component_id=COMPONENT_ID, kind="optimization")
+    run = begin_component_run(
+        context,
+        component_id=COMPONENT_ID,
+        kind="optimization",
+        metadata=parameter_source_metadata(context, payload),
+    )
     try:
         target = payload.target()
         initial_prediction = predict_performance_from_params(
@@ -74,6 +80,13 @@ def _optimization_handler(
                 "run_id": run.run_id,
                 "target": target,
                 "params_66d": result.selected_params_66d,
+                "active_design_ref": {
+                    "component_id": COMPONENT_ID,
+                    "source_run_id": run.run_id,
+                    "run_id": run.run_id,
+                    "candidate_id": 1,
+                    "scheme_index": 1,
+                },
                 "design_params": params_by_name(result.selected_params_66d),
                 "performance": result.predicted_performance,
                 "visualization_path": plot_url,

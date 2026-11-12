@@ -1,6 +1,6 @@
 # EngineAgent 项目架构
 
-本文统一说明系统组成、模块职责、智能体协作、工程能力及数据关系。依据当前 `src/engine_agent/` 实现整理，对应项目版本为 `0.3.0`，更新日期为 2026-11-11；文档与实现冲突时，以代码和 `tests/contract/` 中的可执行合同为准。
+本文统一说明系统组成、模块职责、智能体协作、工程能力及数据关系。依据当前 `src/engine_agent/` 实现整理，对应项目版本为 `0.3.0`，更新日期为 2026-11-12；文档与实现冲突时，以代码和 `tests/contract/` 中的可执行合同为准。
 
 开发阶段和验收记录见 [PLAN.md](PLAN.md)，变更历史及验证证据见 [DevLog.md](DevLog.md)。本文只维护当前架构、能力和限制，不另行重复记录验收进度。
 
@@ -391,13 +391,31 @@ flowchart TD
 
 共享的 `engineering/component_runtime.py` 处理组件运行建立、失败记录和发布；`turbomachinery_geometry.py`、`turbomachinery_postprocess.py`、`turbomachinery_characteristics.py` 提供叶轮机械的共用能力。
 
-### 7.6 数值结果、来源与验收边界
+### 7.6 工具产物与下游继承
+
+工具清单和输入输出见 7.2～7.5；正常业务按下表传递已发布事实，LLM 选择对象，程序读取数值和解析来源。内部 `tool_call_id` 区分同一 execution 中的多次生成，正式工具名称及既有参数方式保持兼容。
+
+| 产物阶段 | 下游使用方式 |
+|---|---|
+| 总体候选 | 每个有效候选携带 `overall_run_id/candidate_id` 引用及 `target_bridge`，并发布候选目标 JSON；部件使用所选候选的目标、站位边界、裁剪与单位换算结果 |
+| 压气机设计 | 每方案发布不可变 v1 CSV 与 Artifact；应用入口解析可信设计引用，再向几何/CFD/结构提供本地文件，不把公开 URL 当作文件路径 |
+| 压气机优化 | 来源版本不变；可采用的算法输出发布新版本，返回新设计引用、来源版本和选中算法，旧专家不重复写版本 |
+| 涡轮设计与优化 | 保留来源 Run、候选/方案号及 66 维参数；几何/评估/后续优化使用选定参数，不能混用 rank 与 candidate_id |
+| 几何与展示 | 几何工具发布几何 Artifact；展示工具消费明确几何引用，只生成图片/场景，不补跑设计或求解 |
+| 压气机 CFD 与特性线 | 特性线可指定 `source_run_id`，继承来源的正式 CCL/DEF/RES 和实际入口条件；工作副本只改请求的扫描变量及求解控制，不回退 seed 覆盖来源工况 |
+| 涡轮 CFD 与结构 | 结构来源必须属于本会话且为已发布的完整、数值有效设计点及同源几何；明确选择设计点 RES，不按目录排序取特性点 |
+| B2B 与 Viewer | 仅消费指定已发布结果；B2B 图片标记 `chat_only`，几何图片进入图库，交互目录保留 Viewer 引用 |
+| 整机装配与汇总 | 引用真实部件 Run/Artifact 及来源字段；当前弱耦合仍使用打包 maps，燃烧室 CFD 仍为固定设计点网格，不把这些能力描述为新增动态耦合或重新划网 |
+
+### 7.7 数值结果、来源与验收边界
 
 工程结果既有计算值，也有来源和验收语义。`source_kind` 区分 CFD、代理、参考图、演示、降阶模型和未知来源；`solver_executed` 记录求解器是否执行，`eligible_for_acceptance` 表示是否具有验收资格。
 
 `performance` 与 `accepted` 保存真实结果，演示投影使用 `demo_performance`。参考特性图分支与实际特性线求解具有不同来源。整机汇总选择某个阶段的性能时，也一起选择该阶段的来源；历史数据没有来源字段时按未知处理。
 
-这里有三种独立语义：工具或流程是否执行完成、结果是否可继续使用、设计是否通过工程验收。前端任务 phase 由兼容策略映射，不能单凭“完成”字样推断物理验收结果。
+工具执行、产物发布、数值有效性、收敛性和设计目标达成分别记录。Run 数据库的 `succeeded` 可能仅表示 bundle 发布成功，状态查询与 Web 必须同时解释 `metadata.domain_status`，不能把已发布的 partial/error/stopped 显示为工程完成。公开状态沿用已有映射，不从回复文本推断成败。
+
+涡轮结构载荷按用户确定的规则，只要求文件完整且数值有效；收敛性和设计目标达成情况保留为来源信息，均不阻止结构分析。任务卡“取消后续步骤”只阻止后续动作；仿真面板停止绑定活动 Run/condition，向当前 CFX 发送正常停止请求并结束后续扫描。停止失败如实报告，不新增默认强杀；保留已完成工况和诊断。
 
 正式工具存在、LLM 语义测试通过或几何链可用，都不能单独证明商业求解验收完成。测试范围与结果统一记录在 [PLAN.md](PLAN.md) 和 [DevLog.md](DevLog.md)。
 
@@ -409,13 +427,16 @@ flowchart TD
 |---|---|
 | `session_id` | 一段长期会话，关联历史、工作区、turn、run 和产物 |
 | `turn_id` | 一次用户请求，关联应答、进度通道和本轮运行 |
-| `execution_id` | 当前编排执行身份，随请求进入工具上下文 |
+| 后台 `task_id` | `kind=agent_task` 的后台任务及独立图线程；不是工程 `r_*` Run |
+| `execution_id` | 当前编排执行身份；一个后台任务可以包含多次工程工具调用 |
+| `request_id`、`tool_call_id` | 原生请求与具体工具调用；中断恢复保持稳定，不同调用区分默认设计身份 |
 | `stage_id` | 计划内的阶段实例，区分动作及恢复位置 |
 | `design_task_id`、`scheme_index`、`design_version` | 精确定位设计任务中的方案与不可变版本 |
 | `run_id` | 一次工程运行尝试，可关联父运行和设计版本 |
+| `attempt`、`parent_run_id` | 同设计/方案/版本/kind 的尝试序号及前次同类运行；不代替本次物理输入来源 |
 | `artifact_id` | 已登记的文件或目录产物，对外形成受控访问地址 |
 
-一个 turn 可以产生多个阶段和多个 run；一个 run 可以发布多个 artifact。工作区中的当前方案指向具体设计身份和版本，后续评估、优化与仿真据此取得输入。
+前台 turn 只表示对话或提交结果，后台任务另有自己的 turn。一个 execution 可以产生多个工程 run，一个 run 可以发布多个 artifact。工作区中的当前方案指向具体设计身份和版本；优化发布新设计版本，重算 CFD/结构仅产生新 run 和递增 attempt。`parent_run_id` 指向前次同类尝试，`source_cfd_run_id` 等来源字段指向本次消费的输入。
 
 ### 8.2 内存状态与数据库
 
@@ -423,7 +444,8 @@ flowchart TD
 
 - `ConversationMemory` 保存对话历史、任务记录、设计版本及当前业务状态。
 - `SessionRegistry` 提供容器级会话缓存、活动会话绑定和持久化协调。
-- `component_workspaces` 按四个组件保存独立业务快照；`component_state` 是当前活动组件的状态。
+- 原生会话以 `component_workspaces[component]` 为工程上下文权威，顶层 `component_id=chief`；顶层工程字段仅保留展示兼容。前台选择的 `workspace_component_id` 不随后台任务完成而切换。
+- 顶层 `tool_results` 是本轮事实列表，工作区的 `tool_results` 是按工具名索引的字典；写回只把新增或变化的事实合并到最新工作区，不用旧任务快照覆盖其他任务结果。
 - `web/services/native_state.py` 为新请求构建总师状态，只保留公开历史、工作区和已完成结果；旧 `state_factory.py` 不再负责 Web 新图恢复。
 
 业务 SQLite 默认位于 `var/runtime/state/engine_agent.sqlite3`。主要表如下：
@@ -441,7 +463,9 @@ flowchart TD
 
 图执行状态单独存放于 `var/runtime/state/agent_graph.sqlite3`，由官方 `SqliteSaver` 管理。直接执行的线程 ID 对应 `session_id`，后台任务的线程 ID 对应 `task_id`；工程上下文仍使用原 `session_id`，保留方案和产物归属。后台任务以 `runs.kind=agent_task` 保存目标、状态和展示结果，完成反馈追加到主会话历史。重启后未完成的执行不会自动重放，待回答任务可通过定向答复恢复。
 
-`interrupt()` 追问和求解确认从图数据库通过 `Command(resume=...)` 恢复，避免与业务库同名表冲突。旧会话首次进入新图时加载历史及已完成结果，忽略旧待执行队列和旧求解授权；原生取消丢弃待恢复图线程，不自动重放工程调用。后台任务的确认不会由无关的主对话自动恢复。
+`interrupt()` 追问和求解确认从图数据库通过 `Command(resume=...)` 恢复，避免与业务库同名表冲突。旧会话首次进入新图时加载历史及已完成结果，忽略旧待执行队列和旧求解授权。取消时先保存已经完成的工具事实、Run 和产物引用，再清理图执行位置；不自动重放工程调用。后台任务的确认不会由无关的主对话自动恢复。
+
+新排队任务首次出队时读取最新已完成工作区；明确指定的方案、版本、Run、Artifact 和参数保持绑定。已经等待批准的任务从原图请求恢复，不因其他任务产生新结果而替换批准对象。恢复会话读取活跃 memory 的快照，不替换缓存实例；有活动请求时删除返回 409，防止旧请求在永久删除后重新写入历史。
 
 仅真实待回答的 interrupt 进入恢复分支；模型异常后收到的新消息会终止旧待执行链，再按最新指令规划，保留历史和已完成工具事实。移入回收站与恢复保留图状态；永久清除会话时，Web 和 CLI 统一清除主线程及所属后台任务线程的所有子图 checkpoint 和中间写入，图清理失败时保留回收站记录和文件。
 
@@ -482,6 +506,8 @@ var/
 `RunManager` 建立运行尝试、管理状态转换，并发布结果目录和 manifest。`RuntimeArtifactStore` 解析和登记产物，Web 以 `/api/artifacts/<artifact_id>` 提供受控访问。这样，后续任务和前端使用运行/产物身份连接数据，避免把任意本机路径当作公共 API。
 
 ### 9.2 前端和 Viewer
+
+直接响应与后台任务共用图片投影，统一工具返回的 `views`、`visualization_all_schemes`、`images` 和单图字段，保留组件、Run、Artifact 与 `display_target`。聊天专用 B2B 不进入几何图库；图片按 Artifact 去重。前台回复期间到达的工作区更新先缓存，空闲后补绘，不因任务 revision 已消费而漏掉结果。
 
 主前端位于 `web/templates/` 与 `web/static/`。`static/js/app/` 按对话流、进度、会话、方案、可视化和协作记录分文件组织。页面消费 HTTP 结果、SSE 事件与 artifact 引用，展示文本表格、曲线、几何场景和工程结果入口。
 

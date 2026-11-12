@@ -1797,6 +1797,7 @@ async function sendMessage() {
             sendButton.disabled = false;
             sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
             if (!keepWaitingStatus) statusIndicator.className = 'status-indicator ready';
+            if (typeof flushBackgroundTaskPresentation === 'function') flushBackgroundTaskPresentation();
         }
         // 注意：不在这里隐藏进度条，因为进度条由SSE的complete信号控制
     }

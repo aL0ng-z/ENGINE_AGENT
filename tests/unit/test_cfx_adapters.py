@@ -1317,6 +1317,7 @@ def test_main_solve_assesses_convergence_even_when_dashboard_is_disabled(
             {
                 "ENGINE_AGENT_DATA_DIR": "runtime",
                 "ENGINE_AGENT_CFX_CONVERGENCE_GATE": "true",
+                "ENGINE_AGENT_CFX_CONVERGENCE_RMS_LIMIT": "1e-4",
             },
             project_root=tmp_path,
             warn_legacy=False,

@@ -1,0 +1,55 @@
+"""将明确选中的总体候选事实无损交给部件工具，不由模型重算目标。"""
+
+from copy import deepcopy
+
+
+def bind_overall_inputs(component, tool_name, payload, input_refs, facts):
+    values, refs = dict(payload), deepcopy(dict(input_refs or {}))
+    source_run = refs.get("overall_run_id")
+    candidate_id = refs.get("candidate_id")
+    if not source_run or candidate_id is None:
+        return values, refs
+    candidates = []
+    for fact in facts:
+        if fact.get("component") != "performance" or fact.get("tool") != "overall_design_tool":
+            continue
+        data = fact.get("data") or {}
+        if data.get("run_id") == source_run:
+            candidates.extend(data.get("candidates") or [])
+    selected = next((item for item in candidates if item.get("candidate_id") == candidate_id), None)
+    if selected is None or not selected.get("target_bridge"):
+        raise ValueError("指定总体候选不存在或没有可继承的有效目标")
+    bridge = selected["target_bridge"]
+    targets = dict(bridge.get(component) or {})
+    boundaries = dict(bridge.get("component_simulation_boundaries", {}).get(component) or {})
+    controls = dict(bridge.get("component_simulation_controls", {}).get(component) or {})
+    refs["overall_design_requirements"] = targets
+    refs["overall_simulation_boundaries"] = boundaries
+    refs["overall_simulation_controls"] = controls
+    refs["target_bridge_version"] = bridge.get("bridge_version")
+    if tool_name in {
+        "blade_design_tool",
+        "turbine_design_tool",
+        "turbine_optimization_tool",
+        "turbine_geometry_tool",
+        "combustion_design_tool",
+    }:
+        for key, value in targets.items():
+            values.setdefault(key, value)
+    elif tool_name in {"turbine_simulation_tool", "turbine_characteristic_line_tool"}:
+        for key, value in {**targets, **boundaries, **controls}.items():
+            values.setdefault(key, value)
+    elif tool_name == "combustion_simulation_tool":
+        for key, value in {**boundaries, **controls}.items():
+            values.setdefault(key, value)
+    elif tool_name == "cfd_simulation_tool":
+        for source, key in (
+            ("MassOut", "target_mass_flow"),
+            ("PressRatio", "target_pressure_ratio"),
+            ("IsEff2", "target_efficiency"),
+        ):
+            if source in targets:
+                values.setdefault(key, targets[source])
+        if "outlet_static_pressure_pa" in boundaries:
+            values.setdefault("outlet_pressure", boundaries["outlet_static_pressure_pa"] / 101325.0)
+    return values, refs

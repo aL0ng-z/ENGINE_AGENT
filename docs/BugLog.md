@@ -1,5 +1,150 @@
 # 缺陷记录
 
+## 2026-11-12：修复验收——RV-01～12 与工具产物继承已收口
+
+- **修复结果**：下方 12 项 RV 缺陷及历史 ISRES 硬约束问题均已修复。原始源码行号和复现证据对应审查基线 `8e81d2e`，保留用于追溯；当前状态更新为 FIXED。
+- **工具链补齐**：同 execution 的多次调用有稳定独立身份；正式设计输出可交给几何/CFD/结构；优化发布新版本；总体候选可确定性派生目标并从已发布产物读取旧候选；涡轮 66 维参数支持来源免抄并记录实际源 Run/候选。显式参数保持优先，来源补全后仍通过正式严格校验。
+- **并发与展示**：当前工作区不被历史优化结果或其他任务覆盖；排队无显式对象时读取最新完成数据，等待确认的对象保持固定；恢复不替换活跃 memory，活动会话删除返回 409；取消保留已完成事实。后台图片与工作区补绘、B2B 聊天显示、发布状态与工程状态投影均有回归覆盖。
+- **用户确定的工程规则**：涡轮结构只要求来源文件完整、数值有效，不要求收敛或达到设计目标；仿真面板停止当前特性点并终止扫描，任务卡取消后续不自动终止当前求解器。停止失败不新增默认强杀，用户可重新请求正常停止。
+- **最终完整验收**：`turbo-agent` 执行 `python -m pytest -q --ignore=tests/external --tb=short`，**2010 passed、0 failed、9 skipped、3 deselected、1 warning，148.37 秒**。9 项跳过为 Windows 符号链接权限，3 项为资产测试排除，1 项为第三方 trustcall 的 LangGraph 弃用提醒。日志 `%TEMP%/engine_agent_fixes_final_20261112.log`。
+- **过程记录**：首轮完整检查 `2003 passed、5 failed`；5 项为旧恢复入口异常注入、组件 operation 清单和 SSE 合同同步，已保持原断言目的修正。SSE 保持 39 个出口、33 个生产者合同、6 个豁免，只同步行号及实际 `status` 字段。新增来源记录后再次完整验收得到上述零失败结果。
+- **边界**：未调用真实 LLM、模型权重或商业求解器，未读真实 `.env`，未改 `var/assets`，未创建 commit/push；真实工程数值和商业软件仍需独立授权验收。用户保存的 `docs/PLAN.md` 保持原样，架构与开发记录已同步。
+
+## 2026-11-12：全面深度 Review——基线、覆盖与结论
+
+- **代码基线**：`8e81d2e`（EngineAgent `0.3.0`），开始审查时工作区干净。审查当前实现而非仅最后一个提交；参考 README、ARCHITECTURE、PLAN、近期 DevLog，以及可执行合同。旧 CR-01～11 的 FIXED 记录保留，不将其原始描述重复算作新发现。
+- **方法**：四路并行审查原生智能体与应用流程、Web/前端/会话生命周期、压气机工程链、涡轮/燃烧室/总体性能。重点补充最新后台化改动引入的连续使用和并发场景；对确认问题使用真实本地 HTTP/SQLite/图或原生适配器，替换模型与工程边界验证。
+- **审查时结果**：确认 **12 项新缺陷（5 项 P1、7 项 P2）**，另确认 1 项历史 ISRES 缺陷。下列 RV 项均为审查基线上的可达问题；该阶段只审查和记录，后续修复与最终验收见顶部记录。
+- **验证边界**：使用 `turbo-agent` Python 3.11；未读取真实 `.env`、未访问或修改 `var/assets`，未调用真实 LLM 或商业求解器。模型精度、真实网格/CFD/结构数值、商业软件进程和浏览器视觉效果不属于本轮实测结论。前端补充验证执行真实 JS，DOM 与网络使用替身。
+- **证据文件**：针对性复现脚本存于系统临时目录，具体名称见各条；这些脚本不是仓库中的永久回归测试。历史问题和本轮新增问题按以下部件分别记录。
+
+## 2026-11-12：智能体与会话——RV-01 后台结果写回破坏工作区，后续任务直接失败
+
+- **严重度**：P1；**状态**：FIXED (2026-11-12)。
+- **用户场景**：完成一项后台工程任务，再在压气机工作区提交另一项工程任务；也可先完成涡轮任务再切回压气机。
+- **位置**：`src/engine_agent/web/services/background_tasks.py:242-248`；关联 `agents/session/workspace.py:74-76`、`web/services/native_state.py:111`、`orchestration/adapters/langgraph/native_graph.py:507`。
+- **根因与影响**：后台把全局 `tool_results` 列表及最后一个部件的 `component_state` 回写顶层，但没有同步顶层部件语义。会话仍默认 `component_id=compressor`；下一轮收集工作区时，顶层状态覆盖了 compressor 工作区，原本按工具名索引的字典被列表替换。原生图执行 `.items()` 时崩溃；涡轮结果还会被标为压气机上下文。
+- **证据**：真实 Flask、SQLite、NativeAgentWorkflow 与脚本模型连续两次请求，任务状态为 `completed` 后 `failed`，错误为 `'list' object has no attribute 'items'`。另验证下一轮 compressor 上下文包含 `TURBINE_DESIGN` 与 `turbine.geomTurbo`。脚本：`%TEMP%/engine_review_workspace_20261112.py`。
+- **建议**：统一 native 会话顶层状态与部件快照的写回语义，保留各工作区的工具结果字典及真实归属；单独在 `.items()` 前做容错无法消除串部件问题。
+
+## 2026-11-12：Web 与会话——RV-02 前台对话绕过生命周期互斥，刷新丢回复、永久删除后历史复活
+
+- **严重度**：P1；**状态**：FIXED (2026-11-12)。
+- **用户场景**：前台模型回复尚未结束时刷新/恢复会话，或者在另一个页面将该会话移入回收站并永久清空。
+- **位置**：`src/engine_agent/web/services/background_tasks.py:269-279`、`:329-333`；关联 `web/blueprints/sessions.py:699-715`、`:606`、`:889`。
+- **根因与影响**：新前台对话只持有自身的 conversation lock，而恢复、删除仍只检查原 execution lock。没有后台任务的会话在恢复时会通过 `registry.load()` 替换正在使用的 memory；旧请求完成后保存旧对象，下一轮又保存新对象，覆盖已完成的回复。永久清空期间，旧请求仍持有完整历史，返回后 `save_memory()` 会重新创建已删除会话。
+- **证据**：真实并发 HTTP/SQLite 复现：restore 返回 200、`memory_replaced=True`；第一轮回复在持久库中先存在，第二轮结束后消失。另一次 delete/purge 均返回 200，结束前会话确已不存在；释放前台请求后，状态重新变为 `active`，原用户输入和 `FIRST_ANSWER_PRIVATE` 均重新落库。脚本：`%TEMP%/engine_review_web_20261112.py`。
+- **建议**：将前台请求纳入会话恢复/删除的生命周期协调；恢复保留活跃对象，永久删除后禁止旧请求重新持久化。保留前台对话与后台工程并行这一产品要求。
+
+## 2026-11-12：后台任务——RV-03 排队任务使用过期快照，无法承接前一任务结果
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)。
+- **用户场景**：A 正在生成方案时提交 B“评估刚生成的方案”；希望 A 完成后 B 使用新方案继续执行。
+- **位置**：`src/engine_agent/web/services/background_tasks.py:76-93`、`:158`、`:198`；关联 `orchestration/adapters/langgraph/native_graph.py:429-435`。
+- **根因与影响**：任务在提交时冻结整个工程状态，出队时直接执行该快照，没有合并前序任务完成的数据。各任务有独立图且初始 `history=[]`，不能从其他任务图中补齐新方案；可能追问、使用旧方案或执行失败。
+- **证据**：真实图中 A 完成后 memory 已含 `NEW_A/v2`，B 的 compressor 模型输入仍为 `active_design_ref=null`、`authoritative_tool_facts=[]`。脚本：`%TEMP%/engine_review_orchestration_20261112.py`。
+- **建议**：新排队任务开始时更新已完成工程上下文，保留原任务的精确参数与约束；已等待批准的任务恢复应维持原批准对象，不能一并换成最新参数。
+
+## 2026-11-12：后台任务——RV-04 取消后续步骤会丢失已经完成的工程事实
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)。
+- **用户场景**：一个任务的第一步已经完成，第二步执行期间点击“取消后续步骤”。
+- **位置**：`src/engine_agent/orchestration/adapters/langgraph/native_graph.py:698-700`；`web/services/background_tasks.py:218-219`。
+- **根因与影响**：取消分支先删除整条图 checkpoint，再向外抛出取消异常；后台捕获后使用空 `result={}`。前面已完成的工具事实没有投影回会话，导致产物仍在磁盘/运行记录中，主会话却缺失结果上下文。
+- **证据**：真实 HTTP/native 图中第一工具完成并写入临时 `completed.csv`，第二工具收到取消；最终 `status=stopped`、文件仍存在，但 `result.component_workspaces={}`、`memory.component_workspaces={}`、图 checkpoint 已不存在。脚本：`%TEMP%/engine_review_cancel_20261112.py`。
+- **建议**：取消时先保存已完成的工具事实与产物引用，再清除可继续执行的位置；任务状态仍可为 stopped。
+
+## 2026-11-12：前端——RV-05 工程任务在主对话期间完成后，工作区不再自动重绘
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)。
+- **用户场景**：后台任务完成时，用户正在主窗口询问其他问题；前台回复结束后查看工程方案或图片。
+- **位置**：`src/engine_agent/web/static/js/app/background_tasks.js:88`、`:130-142`。
+- **根因与影响**：处理中跳过工作区渲染，但轮询已经消费该任务的 `updated_at`。主对话结束后后续轮询不再调用 `applyBackgroundTaskResult()`，也没有补绘入口，因此新方案/图库仍显示旧内容，直到用户切换或刷新。
+- **证据**：Node 执行真实脚本，完成结果在 `isProcessing=true` 时到达；切换为 false 再轮询，渲染调用计数仍为 0。脚本：`%TEMP%/engine_review_frontend_20261112.js`。
+- **建议**：缓存需要重绘的工作区，在前台结束或后续空闲轮询时补绘，不重复通知或重置输入草稿。
+
+## 2026-11-12：前端与后处理——RV-06 后台 B2B 云图结果没有进入聊天图片展示
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)。
+- **用户场景**：通过默认主对话入口要求对已有涡轮 CFD 结果生成二维叶高云图。
+- **位置**：`src/engine_agent/web/static/js/app/background_tasks.js:74-88`；关联 `engineering/turbine/application/postprocess.py:128-160`。
+- **根因与影响**：后处理工具发出任务 turn 的 `visualization_image/display_target=chat_only` 事件，并返回 `images/visualization_path`。主窗口订阅的是前台 turn；任务面板只取最新进度文本和 `_visualization_all_schemes`，既不消费这些图片事件，也不读取 `images/visualization_path` 或调用聊天图片渲染。任务成功但云图不会按设计自动显示。
+- **证据**：核对真实后处理输出合同；把同结构结果交给真实前端脚本，聊天图片与图库图片调用数均为 0。脚本：`%TEMP%/engine_review_frontend_20261112.js`。本条未运行 CFD-Post，也不声称验证了图片数值。
+- **建议**：任务结果按实际图片合同和 `display_target` 投影，恢复聊天专用图片显示并去重；不要将聊天专用云图一律塞入几何图库。
+
+## 2026-11-12：压气机设计——RV-12 可选设计 ID 的默认值冲突，正常生成无法发布
+
+- **严重度**：P1；**状态**：FIXED (2026-11-12)。
+- **用户场景**：要求生成压气机方案，模型按正式 schema 填写性能目标，省略可选内部字段 `design_task_id`。
+- **位置**：`src/engine_agent/engineering/compressor/design/tool.py:59-61`；关联同部件 `run_lifecycle.py:1477-1480`、`:762-763`，以及 `orchestration/adapters/langgraph/native_graph.py:360-361`。
+- **根因与影响**：受管 Run 先以 `context.execution_id` 作为默认设计 ID；实际设计工具却通过 `design_task_id_for_execution()` 派生另一个 ID。数值生成及 CSV 写入后，生命周期发现结果 ID 与受管 Run 不匹配，拒绝发布。原生图直接调用正式工具，没有旧执行器显式补齐 ID 的步骤。
+- **证据**：真实容器、registry、SQLite、Run 生命周期、设计服务与 CSV writer，仅替换模型生成/预测计算，正式调用得到 `ValueError: design result task_id does not match the managed run identity`，Run 为 `failed`，发布 Artifact 数量为 0。脚本：`%TEMP%/review_compressor_design_identity_20261112.py`。
+- **建议**：在分配 Run 前统一确定设计 ID，让工具和持久化使用同一身份；验证 schema 声明可选的内部字段省略后仍可完成正常业务。
+
+## 2026-11-12：压气机特性线——RV-07 非默认入口工况未传入特性点，曲线与设计点不一致
+
+- **严重度**：P1；**状态**：FIXED (2026-11-12)。
+- **用户场景**：修改入口总压/总温完成设计点 CFD，再计算同一方案的特性线。
+- **位置**：`src/engine_agent/engineering/compressor/characteristic/service.py:1322-1325`；`characteristic/adapter_windows.py:210-240`。
+- **根因与影响**：特性线优先选择资产 seed CCL，适配器只覆盖背压、转速、迭代及湍流设置，没有继承设计点私有 CCL 的入口条件，也没有应用有效入口配置。设计点与特性点可能在不同入口条件下计算，却形成同一条性能曲线。
+- **证据**：隔离 Settings 设为 0.8 atm/320 K，设计点渲染得到 0.8/320；真实特性线适配器交给替身 CfxRunner 的 CCL 却保持 seed 的 0.4 atm/251 K。在启动边界前记录并停止，没有启动 CFX。脚本：`%TEMP%/review_compressor_characteristic_20261112.py`。
+- **建议**：从来源运行的已发布私有 CCL 继承有效入口工况，或通过统一工况渲染明确传递；每个特性点仅修改本次扫描的变量。
+
+## 2026-11-12：涡轮结构——RV-08 使用特性线结果代替设计点载荷计算结构强度
+
+- **严重度**：P1；**状态**：FIXED (2026-11-12)。
+- **用户场景**：一个涡轮 CFD 运行同时拥有设计点和特性线结果，随后执行热—离心结构计算。
+- **位置**：`src/engine_agent/engineering/turbine/adapters/outbound/engineering_io.py:69`、`:81`。
+- **根因与影响**：结构适配器对 `cfd/**/*.res` 排序后直接取第一项；`characteristic` 目录排序早于 `solve/design_point`。传入结构程序的温度/压力载荷来自特性点，结果仍可能成功发布，违背“读取设计点流场载荷”的合同。
+- **证据**：在临时运行目录同时建立两类结果，原生适配器传入结构入口的 `--res` 为 `cfd/characteristic/cases/speed-100-pressure-m5000/char_001.res`。只替换结构程序入口，没有运行求解器。
+- **建议**：复用同文件已有 `resolve_cfd_result()` 的设计点优先与歧义拒绝逻辑，避免依赖目录排序。
+
+## 2026-11-12：涡轮结构——RV-09 正式结构工具未验证来源运行的会话和有效性
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)。
+- **用户场景**：在会话 B 对会话 A 的 run ID 请求结构分析。
+- **位置**：`src/engine_agent/engineering/turbine/application/structural.py:29-39`、`:94`。
+- **根因与影响**：处理器读取 source record 后，未检查当前会话、涡轮 CFD 类型或可用状态，直接进入工程边界并在当前会话发布派生结果。正式输入接受 `run_id`，工具已向 native simulation 专家暴露，没有显式跨会话复用授权参数。
+- **证据**：真实容器/SQLite/ToolRegistry 中，foreign 会话传 owner 的 running run，得到 `success`，工程替身被调用，派生 run 属于 foreign。对照同模块 B2B 入口已执行 session/kind/status 校验。
+- **建议**：在分配新结构 run 前验证来源归属、类型和可用状态；与现有 B2B 入口使用一致的来源规则。
+
+## 2026-11-12：涡轮结构——RV-10 同一 CFD 来源无法再次执行结构分析
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)。
+- **用户场景**：首次结构分析完成后修改转速，再对同一来源分析；或者失败后重新执行。
+- **位置**：`src/engine_agent/engineering/turbine/application/structural.py:33-39`；关联 `agents/session/repository.py:145-146` 的唯一约束。
+- **根因与影响**：每次沿用来源的设计任务、方案和版本，并使用默认 attempt=1，第二次命中相同 session/design/kind/attempt 唯一键，尚未进入求解就失败。
+- **证据**：正式工具第一次 60000 rpm 成功，第二次 65000 rpm 抛出 `ValueError: 同一设计版本、kind 与 attempt 已存在 run`；工程边界调用次数没有增加。
+- **建议**：区分新的分析执行与失败重试，分配合法的新运行身份/attempt，保留两次参数和来源记录。
+
+## 2026-11-12：涡轮特性线——RV-11 停止入口扫描错误目录，未向活动工况发送停止命令
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)。
+- **用户场景**：涡轮正在计算特性线时点击停止仿真。
+- **位置**：`src/engine_agent/engineering/turbine/adapters/outbound/solver_stop.py:40`；实际目录见 `engineering/turbine/full_pipeline.py:952-955`、`:1062`。
+- **根因与影响**：停止仅扫描 `cfd/solve/**/*.dir`，特性点实际位于 `cfd/characteristic/cases/<condition_id>/*.dir`。活动求解不会收到停止命令；如果存在旧设计点目录，还可能只对旧句柄发出命令。
+- **证据**：正式 characteristic run 使用真实工作目录结构，正式停止工具返回 `partial`、`matched_stop_handles=0`，停止边界调用次数为 0。
+- **建议**：按运行类型及活动工况定位停止对象，避免把历史设计点句柄当作当前工况。
+- **RV-08～11 共同复现脚本**：`%TEMP%/engine_agent_review_other_components_20261112.py`。所有工程入口/停止命令均为替身；上述证据不表示真实商业进程已经启动或停止。
+
+## 2026-11-12：压气机优化——历史 ISRES 硬约束缺陷已修复
+
+- **严重度**：P2；**状态**：FIXED (2026-11-12)，历史问题，本轮不算新增。
+- **位置**：`src/engine_agent/engineering/compressor/optimization/pymoo_runner.py:55-66`。
+- **用户场景与证据**：在当前 Windows 指定 ISRES 和 hard 约束时，实际 pymoo Cython stochastic ranking 抛出 `Buffer dtype mismatch, expected 'long' but got 'long long'`。正式工具 schema 接受 isres，handler 可到达该分支；全量测试中对应参数用例再次失败。
+- **范围**：缺陷只精确确认到硬约束排序路径，不能说所有 ISRES 均不可用；默认 soft 路径绕开该约束分支。
+- **建议**：修复当前 Windows/依赖组合中该原生函数的 dtype 兼容问题，并保留真实排序验证。
+
+## 2026-11-12：验证基线——8 个失败的归类及未确认项
+
+- **执行命令**：`C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe -m pytest -q --ignore=tests/external`。
+- **结果**：**1940 passed、8 failed、9 skipped、3 deselected、1 warning，139.88 秒**。仅执行一次全量；后续仅对未覆盖风险做针对性复现。
+- **最新变更的三项基线同步问题**：`test_0_2_goldens.py::test_golden_files_are_canonical_utf8_json`（web_api_matrix.json 键顺序不规范）、`test_web_route_and_method_golden`（web_http.json 漏掉四个新路由）、`test_web_services.py::test_factory_registers_six_real_blueprints_and_injected_extensions`（仍断言 26，实际 30）。这三项需同步接口合同，不等同于三个运行时产品缺陷。
+- **五项既有失败**：前端旧 performance 节点断言、燃烧室旧推荐语断言、CFX 收敛预期差异、ISRES 硬约束 dtype、Viewer extract_surface FutureWarning。前两项属于旧断言；ISRES 见上；CFX 收敛判断需要明确配置阈值与预期，尚未由本轮证明产品算法错误；Viewer 是严格警告策略触发，不能据此声称生产渲染必然失败。
+- **跳过与排除**：9 个跳过与当前 Windows 符号链接权限相关，3 个资产测试由项目规则排除；`external` 套件未运行。
+- **有意排除的候选**：单次 native 压气机设计“没有内存登记所以方案表必空”的推断被现有 artifact 重建逻辑反证；统一文档中的核数/轮数与部分代码不同，未仅凭 README 判错；执行完成与工程验收通过是不同字段，未把两者差异直接算 bug。总体性能、燃烧室相关已审查路径未取得新的确认缺陷，这不代表其数值及商业链路已全面验收。
+
+
 ## 2026-11-11：修复验收｜CR-01～11 已完成，保留 5 项既有测试失败
 
 - **修复状态**：本轮 11 项缺陷均已修复并通过对应隔离回归；下方保留原始触发、定位与复现证据，各条状态更新为 FIXED。实现与分组测试见 DevLog 本日记录。

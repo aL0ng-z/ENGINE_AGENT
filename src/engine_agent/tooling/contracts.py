@@ -338,7 +338,12 @@ class ToolSpec:
             and result.data.get("publish_partial") is True
         )
         if not preserves_partial:
-            context.check_cancelled()
+            try:
+                context.check_cancelled()
+            except ExecutionCancelled as exc:
+                # 已返回的结果不可因停止后续步骤而丢失；上层仍按取消退出。
+                exc.completed_result = result
+                raise
         return result
 
 

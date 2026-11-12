@@ -341,7 +341,7 @@ def _prepare_case(case, tmp_path, monkeypatch):
         _seed_directory_artifact(container, "golden-restore")
     elif scenario == "registry_load_error":
         registry.save("golden-restore")
-        monkeypatch.setattr(registry, "load", _raise("fake registry load failure"))
+        monkeypatch.setattr(registry, "get", _raise("fake registry load failure"))
     elif scenario == "session_delete_seeded":
         registry.get("golden-delete").add_user_message("delete me")
         registry.save("golden-delete")

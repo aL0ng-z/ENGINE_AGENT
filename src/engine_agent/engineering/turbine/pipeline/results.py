@@ -78,6 +78,7 @@ STATUS_FIELDS = (
 )
 TURBINE_CONDITION_STATUS_FIELDS = (
     "condition_id",
+    "execution_status",
     "is_design_point",
     "speed_percent",
     "rotation_speed_rpm",

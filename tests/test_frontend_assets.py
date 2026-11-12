@@ -121,9 +121,9 @@ def test_sidebar_config_is_collapsed_while_agent_hierarchy_and_logs_remain_visib
         < template.index('id="logPanel"')
     )
     assert 'id="node-chief-agent"' in template
-    for component in ("performance", "compressor", "combustion", "turbine"):
+    for component in ("compressor", "combustion", "turbine"):
         assert f'id="node-component-{component}"' in template
-    assert "总体智能体" in template
+    assert "总师智能体" in template
     assert "压气机智能体" in template
     assert "燃烧室智能体" in template
     assert "涡轮智能体" in template
@@ -131,9 +131,9 @@ def test_sidebar_config_is_collapsed_while_agent_hierarchy_and_logs_remain_visib
     assert icon_asset.is_file()
     assert icon_asset.stat().st_size > 100_000
     for description in (
-        "航空发动机总体生成式设计、性能计算及协同优化",
+        "总体设计、性能计算、弱耦合与装配展示",
         "压气机生成式设计、建模、仿真及优化",
-        "燃烧室生成式设计、建模、仿真及优化",
+        "燃烧室库选型、几何导出、展示与 Fluent 仿真",
         "涡轮生成式设计、建模、仿真及优化",
     ):
         assert description in template
@@ -143,7 +143,7 @@ def test_sidebar_config_is_collapsed_while_agent_hierarchy_and_logs_remain_visib
         ("combustion", "agent-component-icon--combustion"),
         ("turbine", "agent-component-icon--turbine"),
     ):
-        assert template.count(icon_class) == 2
+        assert template.count(icon_class) == (1 if component_id == "performance" else 2)
         component_block = core.split(f"id: '{component_id}'", 1)[1].split("}", 1)[0]
         assert f"iconClass: '{icon_class}'" in component_block
     assert "${entry.iconClass}" in core
@@ -606,7 +606,7 @@ def test_combustion_workspace_renders_candidate_table_and_multi_geometry_gallery
     assert "主燃孔参数" in core
     assert "掺混孔参数" in core
     assert "renderCombustionCandidatePreview(componentState)" in core
-    assert "生成3个燃烧室方案并展示全部完整几何" in core
+    assert "从现有库中选择3个燃烧室方案并展示完整几何" in core
     assert "data.visualization_all_schemes" in progress
     assert ".combustion-candidate-table" in styles
 

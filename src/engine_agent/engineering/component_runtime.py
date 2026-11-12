@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from engine_agent.platform.run_manager import ArtifactRecord, RunManager
+from engine_agent.platform.design_identity import design_task_id_for_execution
 from engine_agent.tooling.contracts import ExecutionContext, RunContext
 
 
@@ -41,6 +42,7 @@ def begin_component_run(
     scheme_index: int = 1,
     design_version: int = 1,
     metadata: Mapping[str, Any] | None = None,
+    run_context: RunContext | None = None,
 ) -> ComponentRun:
     """Allocate an immutable platform run and a private work bundle."""
 
@@ -48,11 +50,18 @@ def begin_component_run(
     if not isinstance(manager, RunManager):
         raise RuntimeError("component execution requires the application RunManager")
     run_kind = f"{component_id}_{kind}"
-    run_context = manager.start(
+    run_context = run_context or manager.start(
         session_id=context.session_id,
         turn_id=context.turn_id,
         execution_id=context.execution_id,
-        design_task_id=design_task_id or context.execution_id,
+        design_task_id=design_task_id
+        or (
+            design_task_id_for_execution(
+                context.execution_id, tool_call_id=context.metadata["tool_call_id"]
+            )
+            if context.metadata.get("tool_call_id")
+            else context.execution_id
+        ),
         scheme_index=scheme_index,
         design_version=design_version,
         kind=run_kind,

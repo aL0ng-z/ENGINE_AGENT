@@ -15,6 +15,7 @@ from engine_agent.tooling.contracts import (
 )
 
 from .service import blade_optimization
+from .publication import publish_optimization_versions
 
 AlgorithmName = Literal["ga", "de", "pso", "es", "isres", "llm"]
 AlgorithmSelection = Literal["ga", "de", "pso", "es", "isres", "llm", "all"]
@@ -27,7 +28,7 @@ class BladeOptimizationInput(BaseModel):
     model_config = ConfigDict(title="blade_optimization_tool", extra="forbid")
 
     params_22d: list[float]
-    initial_performance: dict[str, float]
+    initial_performance: dict[str, float] | None = None
     optimization_config: dict[str, Any] | None = None
     max_generations: int = Field(default=50, ge=1)
     population_size: int = Field(default=10, ge=2)
@@ -58,6 +59,7 @@ def build_tool_spec(runtime: Any) -> ToolSpec:
                 context=context,
                 token_reporter=token_reporter if callable(token_reporter) else None,
             )
+            result = publish_optimization_versions(runtime, context, values, result)
             if result.get("success") and result.get("status") == "partial":
                 result = {**result, "publish_partial": True}
                 status = TaskStatus.PARTIAL

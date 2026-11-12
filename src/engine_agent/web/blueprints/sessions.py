@@ -634,8 +634,13 @@ def empty_session_trash():
         failures = []
         warnings = []
         for target in targets:
+            conversation_lock = services.background_tasks.conversation_lock(target)
+            if not conversation_lock.acquire(blocking=False):
+                failures.append({"session_id": target, "message": "会话仍有活动对话，请稍后清理"})
+                continue
             try:
-                result = manager.purge(target)
+                with services.background_tasks._lock:
+                    result = manager.purge(target)
                 purged_session_ids.append(target)
                 reclaimed_bytes += int(result.get("reclaimed_bytes") or 0)
                 if result.get("warning"):
@@ -655,6 +660,8 @@ def empty_session_trash():
                         "message": sanitize_public_text(str(exc)),
                     }
                 )
+            finally:
+                conversation_lock.release()
 
         partial = bool(failures or warnings)
         payload = {
@@ -700,7 +707,9 @@ def restore_session(session_id):
     try:
         session_id = validate_session_id(session_id)
         background_restore = bool(
-            services.container.session_repository.list_runs(session_id=session_id, kind="agent_task")
+            services.container.session_repository.list_runs(
+                session_id=session_id, kind="agent_task"
+            )
         )
         if not acquired and not background_restore:
             return system_busy_response()
@@ -709,12 +718,11 @@ def restore_session(session_id):
             return jsonify({"status": "error", "message": "会话不存在"}), 404
         if session_metadata.get("status") == "trashed":
             return jsonify({"status": "error", "message": "会话位于回收站，请先恢复"}), 409
-        memory = (
-            services.container.session_registry.get(session_id)
-            if background_restore else services.container.session_registry.load(session_id)
-        )
+        memory = services.container.session_registry.get(session_id)
         if memory is None:
             return jsonify({"status": "error", "message": "会话状态损坏"}), 500
+        snapshot = memory.snapshot()
+        memory_state = snapshot["current_state"]
         checkpoint = services.container.session_repository.get_checkpoint(session_id)
         if background_restore:
             # 后台任务的等待位置属于任务图；主窗口刷新只恢复已完成数据和对话。
@@ -724,35 +732,37 @@ def restore_session(session_id):
             if checkpoint
             else {
                 "task_results": {},
-                "design_params": memory.current_state.get("design_params"),
-                "evaluation_results": memory.current_state.get("evaluation_results"),
-                "component_id": memory.current_state.get("component_id", "compressor"),
-                "component_state": memory.current_state.get("component_state", {}),
+                "design_params": memory_state.get("design_params"),
+                "evaluation_results": memory_state.get("evaluation_results"),
+                "component_id": memory_state.get("component_id", "compressor"),
+                "component_state": memory_state.get("component_state", {}),
                 "waiting_for_user": False,
             }
         )
         restored_state = dict(restored_state)
-        restored_state["full_access_mode"] = bool(
-            memory.current_state.get("full_access_mode", False)
-        )
-        memory_workspaces = memory.current_state.get("component_workspaces")
+        restored_state["full_access_mode"] = bool(memory_state.get("full_access_mode", False))
+        if memory_state.get("native_checkpointing"):
+            restored_state["component_id"] = "chief"
+            restored_state["workspace_component_id"] = (
+                memory_state.get("workspace_component_id") or "performance"
+            )
+        memory_workspaces = memory_state.get("component_workspaces")
         if isinstance(memory_workspaces, dict):
-            restored_state["component_workspaces"] = {
-                **memory_workspaces,
-                **dict(restored_state.get("component_workspaces") or {}),
-            }
-        restored_state.setdefault(
-            "active_design_ref", memory.current_state.get("active_design_ref")
-        )
+            checkpoint_workspaces = dict(restored_state.get("component_workspaces") or {})
+            restored_state["component_workspaces"] = (
+                {**checkpoint_workspaces, **memory_workspaces}
+                if memory_state.get("native_checkpointing")
+                else {**memory_workspaces, **checkpoint_workspaces}
+            )
+        restored_state.setdefault("active_design_ref", memory_state.get("active_design_ref"))
         restored_state.setdefault(
             "selected_scheme_indices",
-            memory.current_state.get("selected_scheme_indices", []),
+            memory_state.get("selected_scheme_indices", []),
         )
         restored_state.setdefault(
             "performance_by_scheme",
-            memory.current_state.get("performance_by_scheme", {}),
+            memory_state.get("performance_by_scheme", {}),
         )
-        snapshot = memory.snapshot()
         latest_component_id = str(
             snapshot.get("current_state", {}).get("component_id")
             or restored_state.get("component_id")
@@ -864,8 +874,13 @@ def archive_session(session_id):
     services = get_web_services()
     if not services.state.begin_exclusive():
         return system_busy_response()
+    conversation_lock = None
     try:
         session_id = validate_session_id(session_id)
+        lock = services.background_tasks.conversation_lock(session_id)
+        if not lock.acquire(blocking=False):
+            return system_busy_response()
+        conversation_lock = lock
         if not services.container.session_repository.archive_session(session_id):
             return jsonify({"status": "error", "message": "会话不存在或已归档"}), 404
         services.state.clear_runtime_state(session_id)
@@ -875,6 +890,8 @@ def archive_session(session_id):
     except ValueError as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
     finally:
+        if conversation_lock is not None:
+            conversation_lock.release()
         services.state.end_exclusive()
 
 
@@ -888,8 +905,13 @@ def remove_session(session_id):
         return jsonify({"status": "error", "message": "请求体必须是 JSON 对象"}), 400
     if not services.state.begin_exclusive():
         return system_busy_response()
+    conversation_lock = None
     try:
         session_id = validate_session_id(session_id)
+        lock = services.background_tasks.conversation_lock(session_id)
+        if not lock.acquire(blocking=False):
+            return system_busy_response()
+        conversation_lock = lock
         confirmation = (
             data.get("confirm")
             or request.args.get("confirm")
@@ -910,7 +932,8 @@ def remove_session(session_id):
             services.container.runtime_paths,
             services.container.session_repository,
         )
-        manager.trash(session_id)
+        with services.background_tasks._lock:
+            manager.trash(session_id)
         services.monitor_activation.close_session(session_id)
         services.state.clear_runtime_state(session_id)
         return jsonify(
@@ -926,6 +949,8 @@ def remove_session(session_id):
     except SessionTrashError as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 409
     finally:
+        if conversation_lock is not None:
+            conversation_lock.release()
         services.state.end_exclusive()
 
 
@@ -934,13 +959,19 @@ def untrash_session(session_id):
     services = get_web_services()
     if not services.state.begin_exclusive():
         return system_busy_response()
+    conversation_lock = None
     try:
         session_id = validate_session_id(session_id)
+        lock = services.background_tasks.conversation_lock(session_id)
+        if not lock.acquire(blocking=False):
+            return system_busy_response()
+        conversation_lock = lock
         manager = SessionTrashManager(
             services.container.runtime_paths,
             services.container.session_repository,
         )
-        manager.untrash(session_id)
+        with services.background_tasks._lock:
+            manager.untrash(session_id)
         services.container.session_registry.discard(session_id)
         restored_summary = next(
             (
@@ -969,6 +1000,8 @@ def untrash_session(session_id):
     except SessionTrashError as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 409
     finally:
+        if conversation_lock is not None:
+            conversation_lock.release()
         services.state.end_exclusive()
 
 

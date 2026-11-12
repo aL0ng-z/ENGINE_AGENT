@@ -112,14 +112,16 @@ def test_combustion_stop_checks_owner_before_touching_runtime(isolated_container
 def test_turbine_stop_reports_command_acceptance_not_process_exit(
     isolated_container, monkeypatch, tmp_path, returncode
 ):
-    from engine_agent.engineering.turbine.adapters.outbound import solver_stop
+    from engine_agent.engineering.turbine import run_control
 
     container = isolated_container
     run = _run(container, "turbine_simulation")
     (tmp_path / "cfd/solve/design/solver.dir").mkdir(parents=True)
-    monkeypatch.setattr(solver_stop, "_run_root", lambda *args: tmp_path)
+    control = run_control.TurbineRunControl("test-stop", 2)
+    control.activate("design", tmp_path / "cfd/solve/design/solver.dir")
+    container.component_runtime("turbine").run_controls[run.run_id] = control
     monkeypatch.setattr(
-        solver_stop.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=returncode)
+        run_control.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=returncode)
     )
     result = container.invoke_registered_tool(
         "turbine",

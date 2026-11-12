@@ -8,6 +8,7 @@ adapter 使用。函数体与相对/绝对导入逐字保留，仅将捕获变�
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 import hashlib
 from pathlib import Path
 from types import MappingProxyType
@@ -54,6 +55,16 @@ class CompressorServices:
         if manager is None:
             raise RuntimeError("design artifact operations require a RunManager")
         return manager
+
+    def bind_tool_inputs(self, execution: ExecutionContext, *, spec, payload, input_refs):
+        """原生适配器先解析来源，再交给正式 registry 做完整 Pydantic 校验。"""
+        from ..run_lifecycle import _bind_source_design, _resolve_design_csv_input
+
+        context = replace(execution, metadata={**execution.metadata, "input_refs": input_refs})
+        partial = spec.input_model.model_construct(**dict(payload))
+        partial, context = _bind_source_design(self.runtime, spec, partial, context)
+        partial, _context = _resolve_design_csv_input(self.runtime, partial, context)
+        return partial.model_dump(mode="python", exclude_unset=True)
 
     def resolve_design_version_csv(
         self,
@@ -506,6 +517,7 @@ class CompressorServices:
 
         return MappingProxyType(
             {
+                "bind_tool_inputs": self.bind_tool_inputs,
                 "write_versioned_scheme_csv": self.write_versioned_scheme_csv,
                 "resolve_design_version_csv": self.resolve_design_version_csv,
                 "resolve_published_cfd_source_identity": self.resolve_published_cfd_source_identity,

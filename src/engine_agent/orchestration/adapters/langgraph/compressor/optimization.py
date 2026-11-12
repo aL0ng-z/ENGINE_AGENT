@@ -1596,14 +1596,18 @@ def _optimization_expert_node_body(state: MultiAgentState) -> MultiAgentState:
 
                 version_file_written = False
                 try:
-                    invoke_component_operation(
-                        "compressor",
-                        "write_versioned_scheme_csv",
-                        task_id,
-                        scheme_idx,
-                        next_version,
-                        optimized_design_for_save,
-                    )
+                    published_reference = diagnostic.get("design_ref")
+                    if published_reference and diagnostic.get("version"):
+                        next_version = int(diagnostic["version"])
+                    else:
+                        invoke_component_operation(
+                            "compressor",
+                            "write_versioned_scheme_csv",
+                            task_id,
+                            scheme_idx,
+                            next_version,
+                            optimized_design_for_save,
+                        )
                     version_file_written = True
                     reference_for_algorithm = invoke_component_operation(
                         "compressor",

@@ -128,6 +128,13 @@ def _design_handler(
                 },
                 "candidates": candidates,
                 "selected_scheme_index": 1,
+                "active_design_ref": {
+                    "component_id": COMPONENT_ID,
+                    "source_run_id": run.run_id,
+                    "run_id": run.run_id,
+                    "scheme_index": 1,
+                    **({"candidate_id": candidates[0]["candidate_id"]} if candidates else {}),
+                },
                 "warnings": result.warnings,
                 "artifacts": artifact_payload(records),
             },

@@ -180,7 +180,7 @@ def test_isres_stochastic_ranking_uses_platform_c_long_indices(
 
     assert result is population
     assert isinstance(algorithm.survival, pymoo_runner._CCompatibleStochasticRankingSurvival)
-    assert captured["dtype"] == np.dtype(np.intp)
+    assert captured["dtype"] == np.dtype("l")
     assert captured["random_state"] is random_state
 
 

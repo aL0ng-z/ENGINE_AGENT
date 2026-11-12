@@ -56,8 +56,13 @@ def build_tool_spec(runtime: Any) -> ToolSpec:
                 else settings.design_timesteps
             )
             batch_size = max(batch_size, top_k)
-            task_id = values.design_task_id or design_task_id_for_execution(
-                context.execution_id, 1
+            task_id = (
+                context.run_context.design_task_id
+                if context.run_context is not None
+                else values.design_task_id
+                or design_task_id_for_execution(
+                    context.execution_id, 1, tool_call_id=context.metadata.get("tool_call_id")
+                )
             )
             result = blade_design(
                 IsEff2=values.IsEff2,

@@ -36,6 +36,7 @@ from engine_agent.tooling.contracts import (
     TaskStatus,
 )
 from engine_agent.engineering.geometry_references import resolve_geometry_reference
+from .source_inputs import parameter_source_metadata
 
 
 def _geometry_handler(
@@ -50,6 +51,7 @@ def _geometry_handler(
         component_id=COMPONENT_ID,
         kind=kind,
         scheme_index=payload.scheme_index,
+        metadata=parameter_source_metadata(context, payload),
     )
     try:
         if kind == "visualization":

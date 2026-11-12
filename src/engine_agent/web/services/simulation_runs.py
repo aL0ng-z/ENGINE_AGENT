@@ -40,8 +40,13 @@ def _computation_status(
 ) -> str:
     persisted_status = str(run.get("status") or "")
     domain_status = str(metadata.get("domain_status") or "").strip().lower()
-    if persisted_status in {"succeeded", "recovered"} and domain_status == "partial":
-        return "partial"
+    if persisted_status in {"succeeded", "recovered"}:
+        if domain_status in {"error", "failed", "failure"}:
+            return "failed"
+        if domain_status in {"stopped", "cancelled", "canceled"}:
+            return "cancelled"
+        if domain_status == "partial":
+            return "partial"
     return _COMPUTATION_STATUS.get(
         persisted_status,
         persisted_status or "unknown",

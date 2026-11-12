@@ -10,7 +10,10 @@ from __future__ import annotations
 from pathlib import Path
 from types import MappingProxyType
 from functools import partial
-from engine_agent.engineering.turbine.application.postprocess import render_b2b_contour, b2b_tool_handler
+from engine_agent.engineering.turbine.application.postprocess import (
+    render_b2b_contour,
+    b2b_tool_handler,
+)
 from engine_agent.engineering.turbine.adapters.outbound.boundaries import (
     read_design_boundary_conditions,
 )
@@ -70,6 +73,7 @@ from engine_agent.engineering.turbine.application.simulate import (
 from engine_agent.engineering.turbine.application.status import _status_handler
 from engine_agent.engineering.turbine.application.stop import _stop_handler
 from engine_agent.engineering.turbine.application.structural import _structural_handler
+from engine_agent.engineering.turbine.application.source_inputs import bind_tool_inputs
 from engine_agent.engineering.turbine.domain.identity import COMPONENT_ID, TOOL_NAMES
 from engine_agent.engineering.turbine.full_pipeline import (
     read_turbine_design_boundary_conditions,
@@ -167,6 +171,7 @@ def build_turbine_component(
                     read_design_boundary_conditions, runtime
                 ),
                 "render_b2b_contour": partial(render_b2b_contour, runtime),
+                "bind_tool_inputs": bind_tool_inputs,
             }
         ),
     )

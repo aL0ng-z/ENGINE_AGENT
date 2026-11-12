@@ -30,6 +30,7 @@ from engine_agent.engineering.performance.calculate_design_points import (
 from engine_agent.engineering.performance.domain.target import (
     COMPONENT_ID,
     _FUEL_LOWER_HEATING_VALUE_KJ_KG,
+    derive_component_targets,
 )
 from engine_agent.engineering.performance.generate_schemes import generate_schemes
 from engine_agent.engineering.performance.model_adapter import (
@@ -222,6 +223,15 @@ def _design_handler(
         ]
         ranked = ranked_all[: payload.candidate_count]
         valid = [item for item in ranked if item["rank"] is not None]
+        for candidate in valid:
+            candidate["target_bridge"] = derive_component_targets(candidate)
+            candidate["input_refs"] = {
+                "overall_run_id": run.run_id,
+                "candidate_id": candidate["candidate_id"],
+            }
+        (run.bundle_dir / "candidate_targets.json").write_text(
+            json.dumps(valid, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
 
         shutil.copy2(runtime.image_path, run.bundle_dir / "engine_cutaway.png")
         records = publish_component_run(
@@ -234,6 +244,7 @@ def _design_handler(
                 "ranked_schemes.csv": "overall_ranked_schemes",
                 "pareto_front.png": "overall_pareto_plot",
                 "engine_cutaway.png": "overall_engine_image",
+                "candidate_targets.json": "overall_candidate_targets",
             },
             logical_directories={"design_details": "overall_design_details"},
         )
@@ -279,6 +290,9 @@ def _design_handler(
                     1 for item in ranked if item.get("selected") is True
                 ),
                 "best_design": best,
+                "selected_candidate_id": best["candidate_id"] if valid else None,
+                "target_bridge": best["target_bridge"] if valid else None,
+                "input_refs": best["input_refs"] if valid else {},
                 "design_params": best["design_params"] if best else None,
                 "visualization_path": image_url,
                 "pareto_plot_path": plot_url,
@@ -307,3 +321,55 @@ def _design_handler(
             message=f"总体方案设计失败：{exc}",
             data={"component_id": COMPONENT_ID, "run_id": run.run_id, "error": str(exc)},
         )
+
+
+def load_candidate_facts(context, input_refs):
+    """明确旧候选可从已发布产物恢复，不依赖工作区最后一次总体设计。"""
+    run_id = input_refs.get("overall_run_id")
+    candidate_id = input_refs.get("candidate_id")
+    if not run_id or candidate_id is None:
+        return []
+    manager = context.metadata["run_manager"]
+    repository = manager.repository
+    run = repository.get_run(run_id)
+    if (
+        not run
+        or run.get("session_id") != context.session_id
+        or run.get("kind") != "performance_design"
+        or run.get("status") not in {"succeeded", "recovered"}
+    ):
+        raise ValueError("总体来源必须是当前会话已发布的总体设计")
+    artifacts = repository.list_artifacts(run_id=run_id)
+    record = next(
+        (item for item in artifacts if item.get("name") == "candidate_targets.json"), None
+    )
+    if record is not None:
+        candidates = json.loads(manager.verify_artifact_record(record).read_text(encoding="utf-8"))
+    else:
+        record = next(
+            (item for item in artifacts if item.get("name") == "ranked_schemes.csv"), None
+        )
+        if record is None:
+            raise ValueError("总体来源缺少已发布的候选数据")
+        path = manager.verify_artifact_record(record)
+        candidates = [_public_candidate(row, run_dir=path.parent) for row in _read_ranked(path)]
+    candidate = next(
+        (
+            item
+            for item in candidates
+            if item.get("candidate_id") == candidate_id and item.get("rank") is not None
+        ),
+        None,
+    )
+    if candidate is None:
+        raise ValueError("指定总体候选不存在或无有效结果")
+    if not candidate.get("target_bridge"):
+        candidate["target_bridge"] = derive_component_targets(candidate)
+    return [
+        {
+            "component": COMPONENT_ID,
+            "tool": "overall_design_tool",
+            "status": "success",
+            "data": {"run_id": run_id, "candidates": [candidate]},
+        }
+    ]

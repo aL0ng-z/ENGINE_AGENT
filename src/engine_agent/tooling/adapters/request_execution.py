@@ -14,13 +14,14 @@ run ID 去重收集与异常优先级。本入口返回 :class:`~engine_agent.co
 from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
+from dataclasses import replace
 from typing import Any, Protocol
 
 from engine_agent.core.identifiers import validate_run_id
 from engine_agent.core.immutable import thaw
 from engine_agent.application.ports.component_executor import ExecutionScope
 from engine_agent.core.results import TaskResult
-from engine_agent.tooling.contracts import ExecutionContext
+from engine_agent.tooling.contracts import ExecutionContext, ExecutionCancelled
 from engine_agent.tooling.registry import ToolRegistry
 
 
@@ -120,6 +121,31 @@ class RequestToolExecution:
 
     # -- formal entry point ---------------------------------------------------
 
+    def source_candidate_facts(self, input_refs):
+        """为明确总体来源读取已发布候选，工作区保留最新结果不限制历史引用。"""
+        if not input_refs.get("overall_run_id") or input_refs.get("candidate_id") is None:
+            return []
+        loader = (
+            self.context.metadata.get("component_operations", {})
+            .get("performance", {})
+            .get("load_candidate_facts")
+        )
+        return loader(input_refs=input_refs) if loader is not None else []
+
+    def prepare_tool_input(self, component_id, tool_name, payload, *, input_refs=None):
+        """在正式校验前用明确来源补齐参数；领域服务定位仅留在工具适配边界。"""
+        spec = self.registry.get(component_id, tool_name)
+        binder = (
+            self.context.metadata.get("component_operations", {})
+            .get(component_id, {})
+            .get("bind_tool_inputs")
+        )
+        values = dict(payload)
+        if binder is not None:
+            values = binder(spec=spec, payload=values, input_refs=input_refs or {})
+        spec.input_model.model_validate(values)
+        return values
+
     def invoke_tool(
         self,
         component_id: str,
@@ -127,6 +153,8 @@ class RequestToolExecution:
         payload: Mapping[str, Any],
         *,
         state: Mapping[str, Any] | None = None,
+        tool_call_id: str | None = None,
+        input_refs: Mapping[str, Any] | None = None,
     ) -> TaskResult:
         """Invoke one registered tool and return its formal ``TaskResult``.
 
@@ -148,17 +176,30 @@ class RequestToolExecution:
             )
 
         try:
+            context = self.context
+            if tool_call_id is not None or input_refs is not None:
+                context = replace(
+                    context,
+                    metadata={
+                        **context.metadata,
+                        **({"tool_call_id": tool_call_id} if tool_call_id is not None else {}),
+                        **({"input_refs": dict(input_refs)} if input_refs is not None else {}),
+                    },
+                )
             result = self.registry.invoke(
                 component_id,
                 tool_name,
                 payload,
-                self.context,
+                context,
             )
             if not isinstance(result, TaskResult):
                 raise TypeError(
                     f"registry returned {type(result).__name__} for {tool_name}, expected TaskResult"
                 )
         except BaseException as tool_error:
+            completed = getattr(tool_error, "completed_result", None)
+            if isinstance(tool_error, ExecutionCancelled) and isinstance(completed, TaskResult):
+                self.append_turn_run_id(state, completed.data)
             if checkpoint_callback is not None:
                 try:
                     self._after_tool(

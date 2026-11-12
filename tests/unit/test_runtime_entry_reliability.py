@@ -130,7 +130,7 @@ def test_restore_releases_lock_on_invalid_component_and_load_error(isolated_cont
         raise RuntimeError("temporary failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(isolated_container.session_registry, "load", broken)
+        patch.setattr(isolated_container.session_registry, "get", broken)
         assert client.post("/api/sessions/restore-error/restore").status_code == 500
     with ThreadPoolExecutor(max_workers=1) as pool:
         assert (

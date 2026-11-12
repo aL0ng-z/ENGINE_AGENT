@@ -330,7 +330,7 @@ def test_factory_registers_six_real_blueprints_and_injected_extensions(tmp_path)
         "engine_agent_sessions",
         "engine_agent_simulation",
     }
-    assert len(list(application.url_map.iter_rules())) == 26
+    assert len(list(application.url_map.iter_rules())) == 30
     assert "/api/progress/<session_id>/snapshot" in {
         rule.rule for rule in application.url_map.iter_rules()
     }

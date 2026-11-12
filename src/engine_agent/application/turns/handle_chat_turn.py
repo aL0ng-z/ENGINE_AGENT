@@ -61,6 +61,7 @@ class HandleChatTurn:
         sanitize_payload: Callable[[Any], Any],
         public_artifact_url_or_none: Callable[[Any], Any],
         sanitize_visualization_schemes: Callable[[Any], Any],
+        merge_native_result: Callable[..., Any] | None = None,
     ) -> None:
         self._lease = lease
         self._registry = registry
@@ -84,6 +85,7 @@ class HandleChatTurn:
         self._sanitize_payload = sanitize_payload
         self._public_artifact_url_or_none = public_artifact_url_or_none
         self._sanitize_visualization_schemes = sanitize_visualization_schemes
+        self._merge_native_result = merge_native_result
 
     def execute(self, command: ChatTurnCommand, *, workflow: Any) -> ChatTurnResponse:
         if not self._lease.acquire(command.session_id):
@@ -128,6 +130,9 @@ class HandleChatTurn:
             )
             cached = self._cached_state.get_or_create_state(session_id).get("state")
             previous_state = checkpoint.get("state") if checkpoint is not None else cached
+            if getattr(workflow, "native_checkpointing", False):
+                with memory._lock:
+                    previous_state = deepcopy(memory.current_state)
             previous_component_id = (
                 str(previous_state.get("component_id") or "compressor")
                 if isinstance(previous_state, Mapping)
@@ -240,7 +245,14 @@ class HandleChatTurn:
                     self._cached_state.get_or_create_state(session_id)["state"] = deepcopy(
                         workflow_state
                     )
-                    if run_result.recovery_memory is not None:
+                    if self._merge_native_result is not None and getattr(
+                        workflow, "native_checkpointing", False
+                    ):
+                        with memory._lock:
+                            self._merge_native_result(
+                                memory.current_state, workflow_state, baseline=previous_state
+                            )
+                    elif run_result.recovery_memory is not None:
                         memory = self._restore_memory(
                             memory,
                             run_result.recovery_memory,
@@ -270,27 +282,44 @@ class HandleChatTurn:
                 ):
                     continue
                 memory.add_assistant_message(intermediate_message, turn_id=turn_id)
-            if final_state.get("design_params"):
-                memory.current_state["design_params"] = final_state["design_params"]
-            memory.current_state["component_id"] = final_state.get("component_id", component_id)
-            memory.current_state["planning_mode"] = final_state.get("planning_mode", planning_mode)
-            memory.current_state["full_access_mode"] = bool(
-                final_state.get("full_access_mode", full_access_mode)
-            )
-            memory.current_state["component_state"] = deepcopy(
-                final_state.get("component_state") or {}
-            )
-            memory.current_state["component_workspaces"] = deepcopy(
-                final_state.get("component_workspaces") or {}
-            )
-            if final_state.get("active_design_ref"):
-                memory.current_state["active_design_ref"] = final_state["active_design_ref"]
-            memory.current_state["selected_scheme_indices"] = final_state.get(
-                "selected_scheme_indices", []
-            )
-            memory.current_state["performance_by_scheme"] = final_state.get(
-                "performance_by_scheme", {}
-            )
+            if self._merge_native_result is not None and getattr(
+                workflow, "native_checkpointing", False
+            ):
+                with memory._lock:
+                    self._merge_native_result(
+                        memory.current_state, final_state, baseline=previous_state
+                    )
+                    memory.current_state.update(
+                        planning_mode=final_state.get("planning_mode", planning_mode),
+                        full_access_mode=bool(
+                            final_state.get("full_access_mode", full_access_mode)
+                        ),
+                        workspace_component_id=workspace_component_id,
+                    )
+            else:
+                if final_state.get("design_params"):
+                    memory.current_state["design_params"] = final_state["design_params"]
+                memory.current_state["component_id"] = final_state.get("component_id", component_id)
+                memory.current_state["planning_mode"] = final_state.get(
+                    "planning_mode", planning_mode
+                )
+                memory.current_state["full_access_mode"] = bool(
+                    final_state.get("full_access_mode", full_access_mode)
+                )
+                memory.current_state["component_state"] = deepcopy(
+                    final_state.get("component_state") or {}
+                )
+                memory.current_state["component_workspaces"] = deepcopy(
+                    final_state.get("component_workspaces") or {}
+                )
+                if final_state.get("active_design_ref"):
+                    memory.current_state["active_design_ref"] = final_state["active_design_ref"]
+                memory.current_state["selected_scheme_indices"] = final_state.get(
+                    "selected_scheme_indices", []
+                )
+                memory.current_state["performance_by_scheme"] = final_state.get(
+                    "performance_by_scheme", {}
+                )
 
             if final_state.get("waiting_for_user"):
                 assistant_message = final_state.get("user_question", "请提供更多信息")
@@ -356,7 +385,11 @@ class HandleChatTurn:
             workflow_status = (
                 "failed"
                 if final_error
-                else "partial" if final_state.get("workflow_status") == "partial" else "completed"
+                else (
+                    final_state["workflow_status"]
+                    if final_state.get("workflow_status") in {"partial", "stopped"}
+                    else "completed"
+                )
             )
             issues = final_state.get("issues") or []
             assistant_message = self._extract_final(final_state)
@@ -388,6 +421,8 @@ class HandleChatTurn:
                 expected=terminal_expected,
                 saved_revision=terminal_revision,
             )
+            if workflow_status == "stopped" and getattr(workflow, "native_checkpointing", False):
+                workflow.cancel(session_id)
             self._log_response(
                 turn_id=turn_id,
                 assistant_message=assistant_message,
@@ -433,10 +468,18 @@ class HandleChatTurn:
                 session_id,
                 {
                     "type": "error" if final_error else "complete",
-                    "stage": "error" if final_error else "all_complete",
+                    "stage": (
+                        "error"
+                        if final_error
+                        else "stopped" if workflow_status == "stopped" else "all_complete"
+                    ),
                     "progress": 0 if final_error else 100,
                     "message": final_error
-                    or ("任务部分完成" if workflow_status == "partial" else "任务已完成"),
+                    or (
+                        "已取消任务的后续步骤。"
+                        if workflow_status == "stopped"
+                        else "任务部分完成" if workflow_status == "partial" else "任务已完成"
+                    ),
                     "workflow_status": workflow_status,
                     "issues": issues,
                     "token_usage": token_summary,

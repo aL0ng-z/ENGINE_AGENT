@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import datetime, timezone
-from threading import Lock, RLock
+from threading import RLock
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -13,7 +13,12 @@ from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWor
 from engine_agent.platform.public_payload import sanitize_public_payload, sanitize_public_text
 from engine_agent.tooling.contracts import CancellationToken, ExecutionCancelled
 
-from .native_state import _ENGINEERING_FIELDS, build_native_accepted_state, project_native_display
+from .native_state import (
+    _ENGINEERING_FIELDS,
+    build_native_accepted_state,
+    project_native_display,
+    merge_native_result,
+)
 
 
 def _now():
@@ -38,7 +43,16 @@ class BackgroundTaskService:
     def close(self):
         self.executor.shutdown(wait=True)
 
+    def conversation_lock(self, session_id):
+        with self._lock:
+            return self._conversation_locks.setdefault(session_id, RLock())
+
+    def _require_available_session(self, session_id):
+        if self.repository.get_session_status(session_id) == "trashed":
+            raise ValueError("会话位于回收站，请先恢复")
+
     def _owned_task(self, session_id, task_id):
+        self._require_available_session(session_id)
         task = self.repository.get_run(task_id)
         if not task or task["session_id"] != session_id or task["kind"] != "agent_task":
             raise ValueError("未找到当前会话的后台任务")
@@ -70,7 +84,8 @@ class BackgroundTaskService:
                 )
             return sanitize_public_payload(result)
 
-    def submit(self, state, goal):
+    def submit(self, state, goal, *, input_refs=None):
+        self._require_available_session(state["session_id"])
         task_id = "task_" + uuid4().hex[:16]
         turn_id = "turn_" + uuid4().hex[:16]
         initial = deepcopy(state)
@@ -80,6 +95,7 @@ class BackgroundTaskService:
             parameter_input=state["user_input"],
             turn_id=turn_id,
             execution_id=task_id,
+            input_refs=deepcopy(input_refs or state.get("input_refs", {})),
         )
         with self._lock:
             with self.repository.unit_of_work() as uow:
@@ -101,6 +117,7 @@ class BackgroundTaskService:
 
     def reply(self, session_id, task_id, message):
         with self._lock:
+            self._require_available_session(session_id)
             task = self._owned_task(session_id, task_id)
             if task["status"] != "waiting":
                 raise ValueError("该任务当前没有等待回答，请新建任务")
@@ -133,6 +150,9 @@ class BackgroundTaskService:
                         uow.save_run(run_id=task_id, status="stopped", metadata=data)
                         uow.update_turn(task["turn_id"], status="stopped")
                         uow.save_memory(session_id, memory)
+                workflow = self.services.runtime_config.workflow
+                if hasattr(workflow, "checkpointer"):
+                    workflow.cancel(task_id)
             elif task["status"] in {"running", "stopping"}:
                 self._tokens[task_id].cancel()
                 self.repository.update_run(task_id, status="stopping")
@@ -163,18 +183,40 @@ class BackgroundTaskService:
                     self._tokens.pop(task_id, None)
                     self._futures.pop(task_id, None)
                     return
-                self.repository.update_run(task_id, status="running", started_at=_now())
+                first_start = not task.get("started_at")
+                self.repository.update_run(
+                    task_id, status="running", started_at=task.get("started_at") or _now()
+                )
                 self.repository.update_turn(turn_id, status="running")
                 services.progress.clear(session_id, turn_id=turn_id)
             services.state.active_job_session_id = session_id
             registry = services.container.session_registry
             memory = registry.get(session_id)
+            baseline = deepcopy(data.get("result") or state)
+            if first_start:
+                with memory._lock:
+                    latest = build_native_accepted_state(
+                        state["user_input"],
+                        state.get("language", "zh"),
+                        memory.current_state,
+                        session_id=session_id,
+                        turn_id=turn_id,
+                        execution_id=task_id,
+                        workspace_component_id=state.get("workspace_component_id"),
+                        planning_mode=state.get("planning_mode"),
+                        full_access_mode=state.get("full_access_mode", False),
+                    )
+                    for key in _ENGINEERING_FIELDS | {"component_workspaces"}:
+                        if key in latest:
+                            state[key] = latest[key]
+                    baseline = deepcopy(state)
 
             def emit_progress(event):
                 services.progress.forward_engineering_event(
                     session_id, dict(event), turn_id=turn_id
                 )
 
+            execution = None
             try:
                 with (
                     registry.session(session_id),
@@ -196,14 +238,6 @@ class BackgroundTaskService:
                     ) as execution,
                 ):
                     result = project_native_display(workflow.run_turn(state, history=[]))
-                    result["_turn_run_ids"] = list(
-                        dict.fromkeys(
-                            [
-                                *result.get("_turn_run_ids", []),
-                                *execution.request_execution.run_ids,
-                            ]
-                        )
-                    )
                 status = (
                     "waiting"
                     if result.get("waiting_for_user")
@@ -215,8 +249,9 @@ class BackgroundTaskService:
                     else result.get("final_result")
                 )
                 message = message or result.get("error_message") or "任务已结束"
-            except ExecutionCancelled:
-                result, status, message = {}, "stopped", "已取消任务的后续步骤。"
+            except ExecutionCancelled as exc:
+                result = project_native_display(getattr(exc, "recovery_state", {}))
+                status, message = "stopped", "已取消任务的后续步骤。"
             except Exception as exc:
                 result = (
                     project_native_display(exc.recovery_state)
@@ -227,25 +262,26 @@ class BackgroundTaskService:
             finally:
                 services.state.active_job_session_id = None
 
+            if execution is not None:
+                result["_turn_run_ids"] = list(
+                    dict.fromkeys(
+                        [
+                            *result.get("_turn_run_ids", []),
+                            *execution.request_execution.run_ids,
+                        ]
+                    )
+                )
+
             with self._lock:
                 data["result"] = result
-                data["workspace_updates"] = {
-                    component: workspace
-                    for component, workspace in result.get("component_workspaces", {}).items()
-                    if workspace != state.get("component_workspaces", {}).get(component)
-                }
                 data["message"] = message
                 data["messages"].append({"role": "assistant", "content": message})
                 # 下一次明确答复从本任务的图恢复；不会读取主对话的图或 pending 状态。
                 data["state"] = {**state, **result}
                 with memory._lock:
-                    for key in _ENGINEERING_FIELDS:
-                        if key in result and result[key] != state.get(key):
-                            memory.current_state[key] = deepcopy(result[key])
-                    workspaces = memory.current_state.setdefault("component_workspaces", {})
-                    for component, workspace in result.get("component_workspaces", {}).items():
-                        if workspace != state.get("component_workspaces", {}).get(component):
-                            workspaces[component] = deepcopy(workspace)
+                    data["workspace_updates"] = merge_native_result(
+                        memory.current_state, result, baseline=baseline
+                    )
                     notification = f"后台任务 {task_id}：\n{message}"
                     memory.add_assistant_message(notification, turn_id=turn_id)
                     saved_status = "succeeded" if status == "completed" else status
@@ -260,6 +296,8 @@ class BackgroundTaskService:
                         uow.update_turn(turn_id, status=saved_status)
                 self._tokens.pop(task_id, None)
                 self._futures.pop(task_id, None)
+            if status == "stopped" and hasattr(workflow, "checkpointer"):
+                workflow.cancel(task_id)
             services.progress.publish(
                 session_id,
                 {"type": "complete", "stage": status, "message": message, "progress": 100},
@@ -267,14 +305,18 @@ class BackgroundTaskService:
             )
 
     def converse(self, command, workflow):
-        with self._lock:
-            lock = self._conversation_locks.setdefault(command.session_id, Lock())
+        lock = self.conversation_lock(command.session_id)
         if not lock.acquire(blocking=False):
             return ChatTurnResponse(
                 ChatTurnKind.BUSY, {"type": "busy", "error": "上一条对话正在回复，请稍后发送。"}, 1
             )
         try:
-            return self._converse(command, workflow)
+            if self.repository.get_session_status(command.session_id) == "trashed":
+                return ChatTurnResponse(
+                    ChatTurnKind.CONFLICT, {"error": "会话位于回收站，请先恢复"}
+                )
+            with self.services.container.session_registry.session(command.session_id):
+                return self._converse(command, workflow)
         finally:
             lock.release()
 
@@ -304,7 +346,12 @@ class BackgroundTaskService:
                 full_access_mode=full_access,
             )
             memory.current_state.update(
-                full_access_mode=full_access, planning_mode=state["planning_mode"]
+                full_access_mode=full_access,
+                planning_mode=state["planning_mode"],
+                component_id="chief",
+                workspace_component_id=command.workspace_component_id,
+                component_workspaces=deepcopy(state["component_workspaces"]),
+                native_checkpointing=True,
             )
             memory.add_user_message(command.user_message, turn_id=turn_id)
             history = deepcopy(memory.conversation_history)
@@ -315,7 +362,7 @@ class BackgroundTaskService:
             message = workflow.converse(
                 state,
                 history=history,
-                submit_task=lambda goal: self.submit(state, goal),
+                submit_task=lambda goal, **kwargs: self.submit(state, goal, **kwargs),
                 list_tasks=lambda: [
                     {k: task[k] for k in ("task_id", "goal", "status", "message", "event")}
                     for task in self.list_tasks(session_id)

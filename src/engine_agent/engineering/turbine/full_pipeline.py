@@ -8,9 +8,12 @@ import math
 import re
 import shutil
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from engine_agent.tooling.contracts import ExecutionCancelled
+from .runner import run_external_process
 from ._project_config import read_project_env
 from .monitor import (
     FinalEvidence,
@@ -132,6 +135,8 @@ def run_turbine_pipeline(
     design_settings: TurbineDesignSettings | None = None,
     optimization_settings: TurbineOptimizationSettings | None = None,
     progress_callback: Callable[[str, Mapping[str, Any]], None] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+    run_control: Any | None = None,
 ) -> TurbinePipelineResult:
     """Run the target → Design → Optimization → one-geometry turbine chain."""
 
@@ -199,7 +204,16 @@ def run_turbine_pipeline(
     monitor: PipelineMonitor | None = None
     monitor_lifecycle = None
     execution_errors: list[str] = []
+    stopped = False
+
+    def check_boundary():
+        if run_control is not None:
+            run_control.check_start()
+        if check_cancelled is not None:
+            check_cancelled()
+
     try:
+        check_boundary()
         if geometry_source is not None:
             if run_optimization:
                 raise ValueError("已有几何不能与重新优化同时执行")
@@ -236,6 +250,7 @@ def run_turbine_pipeline(
         if not result.design.success:
             raise RuntimeError(result.design.message or "turbine Design failed")
 
+        check_boundary()
         if run_optimization:
             result.optimization = run_turbine_optimization_stage(
                 design_result=result.design,
@@ -267,6 +282,7 @@ def run_turbine_pipeline(
             result.message = "turbine design chain completed"
             return result
 
+        check_boundary()
         _notify_progress(progress_callback, "geometry_start")
         final_parameters = run_context.geometry_input_dir / "design_table.csv"
         if geometry_source is not None:
@@ -334,6 +350,7 @@ def run_turbine_pipeline(
             result.message = "turbine geometry chain completed"
             return result
 
+        check_boundary()
         _notify_progress(progress_callback, "mesh_start")
         resources = load_resource_bundle(settings=settings)
         result.mesh = run_mesh_stage(
@@ -425,6 +442,7 @@ def run_turbine_pipeline(
         )
 
         _notify_progress(progress_callback, "cfx_pre_start")
+        check_boundary()
         result.cfx_pre = _prepare_cfx_pairs(
             run_dir,
             geometry_case_id,
@@ -447,6 +465,17 @@ def run_turbine_pipeline(
         reference_units: dict[str, str | None] | None = None
         condition_rows: list[dict[str, Any]] = []
         for condition in requested:
+            try:
+                check_boundary()
+            except ExecutionCancelled:
+                stopped = True
+            if stopped:
+                item = TurbineConditionResult(
+                    condition=condition, execution_status="stopped", message="未启动：后续工况已停止"
+                )
+                result.conditions.append(item)
+                condition_rows.append(_condition_row(item, run_dir))
+                continue
             cfx_summary = cfx_by_pair.get(condition.pair_id)
             condition_result = TurbineConditionResult(
                 condition=condition,
@@ -493,13 +522,33 @@ def run_turbine_pipeline(
                 performance_source=str(solver_paths["performance_source"]),
                 definition_file=str(run_dir / cfx_summary.definition_path),
             )
-            solver_result, solver_summary = _solve_condition(
-                run_dir,
-                condition,
-                initial,
-                result.cfx_pre.manifest_path,
-                settings,
-            )
+            if run_control is not None:
+                run_control.activate(condition.condition_id, solver_paths["performance_source"])
+            try:
+                options = {}
+                if run_control is not None:
+                    options["process_runner"] = partial(
+                        run_external_process,
+                        on_poll=run_control.deliver_stop,
+                        start_lock=run_control.lock,
+                        check_start=run_control.check_start,
+                    )
+                solver_result, solver_summary = _solve_condition(
+                    run_dir, condition, initial, result.cfx_pre.manifest_path, settings, **options
+                )
+            finally:
+                if run_control is not None:
+                    run_control.clear_active()
+            try:
+                check_boundary()
+            except ExecutionCancelled:
+                stopped = True
+            if stopped:
+                condition_result.solver = solver_summary
+                condition_result.execution_status = "stopped"
+                condition_result.message = "当前工况已结束；后续步骤与工况不再启动"
+                condition_rows.append(_condition_row(condition_result, run_dir))
+                continue
             condition_result.solver = solver_summary
             _notify_progress(
                 progress_callback,
@@ -742,15 +791,20 @@ def run_turbine_pipeline(
                 "artifacts were retained"
             )
         result.warnings = list(dict.fromkeys([*result.warnings, *monitor_warnings]))
-        result.status = "error" if execution_errors else "success"
+        result.status = "stopped" if stopped else "error" if execution_errors else "success"
         result.message = (
-            "; ".join(execution_errors)
-            if execution_errors
+            "turbine pipeline stopped; retained completed conditions and diagnostics"
+            if stopped
             else (
-                "turbine pipeline completed; "
-                f"accepted={accepted_count}/{condition_count}"
+                "; ".join(execution_errors)
+                if execution_errors
+                else ("turbine pipeline completed; " f"accepted={accepted_count}/{condition_count}")
             )
         )
+        return result
+    except ExecutionCancelled as exc:
+        result.status = "stopped"
+        result.message = str(exc)
         return result
     except Exception as exc:
         result.status = "error"
@@ -1045,6 +1099,8 @@ def _solve_condition(
     initial_field: SolverInitialField | None,
     cfx_manifest_path: Path,
     settings: PipelineSettings,
+    *,
+    process_runner=None,
 ) -> tuple[Any, Any | None]:
     if settings.cfx_solver_executable is None:
         raise ValueError("ENGINE_AGENT_TURBINE_CFX_SOLVER_EXECUTABLE is not configured")
@@ -1065,7 +1121,8 @@ def _solve_condition(
             worker_count=1,
             partition_count=settings.solver_partitions,
             timeout_seconds=settings.solver_timeout_seconds,
-        )
+        ),
+        **({"process_runner": process_runner} if process_runner is not None else {}),
     )
     summary = next(
         (item for item in result.manifest.cases if item.pair_id == condition.pair_id),
@@ -1203,6 +1260,7 @@ def _condition_row(result: TurbineConditionResult, run_dir: Path) -> dict[str, A
     convergence = result.convergence_assessment
     return {
         "condition_id": condition.condition_id,
+        "execution_status": result.execution_status,
         "is_design_point": condition.is_design_point,
         "speed_percent": condition.speed_percent,
         "rotation_speed_rpm": condition.rotation_speed_rpm,

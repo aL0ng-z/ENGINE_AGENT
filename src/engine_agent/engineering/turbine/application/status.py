@@ -18,19 +18,34 @@ def _status_handler(
     del runtime
     repository = context.metadata.get("session_repository")
     record = repository.get_run(payload.run_id) if repository is not None else None
-    if record is None or record.get("session_id") != context.session_id:
+    if (
+        record is None
+        or record.get("session_id") != context.session_id
+        or not str(record.get("kind") or "").startswith("turbine_")
+    ):
         return TaskResult(TaskStatus.ERROR, message="未找到当前会话中的涡轮任务。")
     persisted = str(record.get("status") or "unknown")
-    status = TaskStatus.RUNNING if persisted == "running" else TaskStatus.SUCCESS
-    if persisted in {"failed", "interrupted"}:
-        status = TaskStatus.ERROR
+    domain = (record.get("metadata") or {}).get("domain_status")
+    effective = domain if persisted in {"succeeded", "recovered"} and domain else persisted
+    status = {
+        "running": TaskStatus.RUNNING,
+        "waiting": TaskStatus.WAITING_FOR_USER,
+        "pending": TaskStatus.PENDING,
+        "success": TaskStatus.SUCCESS,
+        "succeeded": TaskStatus.SUCCESS,
+        "recovered": TaskStatus.SUCCESS,
+        "partial": TaskStatus.PARTIAL,
+        "stopped": TaskStatus.STOPPED,
+        "cancelled": TaskStatus.STOPPED,
+    }.get(effective, TaskStatus.ERROR)
     return TaskResult(
         status,
-        message=f"涡轮任务当前状态：{persisted}。",
+        message=f"涡轮任务当前状态：{effective}。",
         data={
             "component_id": COMPONENT_ID,
             "run_id": payload.run_id,
-            "status": persisted,
+            "status": effective,
+            "publication_status": (record.get("metadata") or {}).get("publication_status"),
             "active": persisted == "running",
         },
     )

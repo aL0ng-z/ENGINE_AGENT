@@ -123,7 +123,12 @@ def test_fact_projection_preserves_gallery_views_and_component_identity():
             }
         ],
     )
-    assert output["_visualization_all_schemes"] == views
+    projected = output["_visualization_all_schemes"]
+    assert [{key: item[key] for key in view} for item, view in zip(projected, views)] == views
+    assert all(
+        item["component_id"] == "compressor" and item["display_target"] == "gallery"
+        for item in projected
+    )
     assert output["workspace_component_id"] == "compressor"
     assert output["visualization_json_path"] == views[1]["json_path"]
     assert output["component_workspaces"]["compressor"]["component_state"]["views"] == views
