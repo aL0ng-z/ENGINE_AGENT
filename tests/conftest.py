@@ -18,7 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 collect_ignore = ["external"]
 CACHE_NAMES = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 SCANNED_ROOTS = tuple(
-    PROJECT_ROOT / name for name in (".github", "docs", "resources", "scripts", "src", "tests")
+    PROJECT_ROOT / name for name in (".github", "docs", "resources", "src", "tests")
 )
 
 
@@ -118,6 +118,15 @@ def pytest_collection_modifyitems(config, items):
     if excluded:
         items[:] = [item for item in items if item not in excluded]
         config.hook.pytest_deselected(items=excluded)
+
+
+@pytest.fixture
+def node_executable():
+    """与既有前端行为测试一致：缺少 Node.js 时明确跳过。"""
+    executable = shutil.which("node")
+    if executable is None:
+        pytest.skip("Node.js is required for frontend behavior tests")
+    return executable
 
 
 @pytest.fixture

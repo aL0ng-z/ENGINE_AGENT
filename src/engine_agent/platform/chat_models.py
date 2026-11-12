@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import urlparse
 
 
 class ConfiguredChatModelFactory:
@@ -54,7 +53,7 @@ class ConfiguredChatModelFactory:
         temperature: float = 0.0,
         max_retries: int = 2,
     ) -> Any:
-        """构建四角色共用的 DeepSeek 客户端；模式仅控制原生思考开关。"""
+        """构建四角色共用的 DeepSeek 协议客户端，允许自定义兼容端点。"""
 
         if planning_mode not in {"fast", "deep"}:
             raise ValueError("planning_mode 必须是 fast 或 deep")
@@ -62,8 +61,6 @@ class ConfiguredChatModelFactory:
         if not api_key:
             raise ValueError("尚未配置模型 API Key，请设置 OPENAI_API_KEY")
         base_url = self._config.openai_base_url or "https://api.deepseek.com"
-        if urlparse(base_url).hostname != "api.deepseek.com":
-            raise ValueError("四角色工作流当前仅支持 DeepSeek 官方 API")
         from .deepseek import ReasoningChatDeepSeek
 
         model_type = self._chat_model_type or ReasoningChatDeepSeek

@@ -31,10 +31,12 @@ def factory(**changes):
 
 @pytest.mark.parametrize("mode,thinking", [("fast", "disabled"), ("deep", "enabled")])
 @pytest.mark.parametrize("streaming", [False, True])
-def test_official_agent_roundtrip_preserves_reasoning_and_tools(mode, thinking, streaming):
+@pytest.mark.parametrize("base_url", ["https://api.deepseek.com", "https://gateway.example/v1"])
+def test_official_agent_roundtrip_preserves_reasoning_and_tools(mode, thinking, streaming, base_url):
     requests = []
 
     def respond(request):
+        assert str(request.url) == base_url + "/chat/completions"
         payload = json.loads(request.content)
         requests.append(payload)
         step = len(requests)
@@ -118,15 +120,16 @@ def test_official_agent_roundtrip_preserves_reasoning_and_tools(mode, thinking, 
         calls.append(value)
         return value * 2
 
-    model = factory().create_agent_model(planning_mode=mode, max_retries=0)
+    model = factory(openai_base_url=base_url).create_agent_model(planning_mode=mode, max_retries=0)
     assert isinstance(model, ChatDeepSeek)
+    assert str(model.root_client.base_url).rstrip("/") == base_url
     # 只替换 HTTP 传输；官方 SDK、模型适配器与 Agent 图均实际执行。
     from openai import OpenAI
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         sdk = OpenAI(
             api_key="test-key",
-            base_url="https://api.deepseek.com",
+            base_url=base_url,
             http_client=client,
             max_retries=0,
         )
@@ -156,9 +159,7 @@ def test_model_failure_propagates_without_rule_fallback():
             create_agent(model, []).invoke({"messages": [HumanMessage(content="hello")]})
 
 
-def test_unsupported_provider_and_mode_are_explicit_errors():
-    with pytest.raises(ValueError, match="DeepSeek"):
-        factory(openai_base_url="https://example.com/v1").create_agent_model()
+def test_unsupported_mode_is_an_explicit_error():
     with pytest.raises(ValueError, match="planning_mode"):
         factory().create_agent_model(planning_mode="unknown")
 

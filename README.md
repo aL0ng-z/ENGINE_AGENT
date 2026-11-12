@@ -95,6 +95,8 @@ var/assets/
 
 本机配置写在项目根目录 `.env` 中；`.env` 不提交 Git。关键项示例见 `.env.example`：
 
+当前原生四角色工作流使用 DeepSeek 协议适配器，允许通过 `OPENAI_BASE_URL` 指定兼容端点，不限定官方域名。`OPENAI_*` 是沿用的配置字段名；实际接入使用 OpenAI-compatible Chat Completions，思考开关、`reasoning_content` 回传和工具选择仍按 DeepSeek 协议处理，尚不能据此宣称支持所有供应商的原生 API。需填写目标服务对应的密钥和模型名；如自行配置了 `ENGINE_AGENT_ALLOWED_API_HOSTS`，该白名单仍生效，留空表示不按主机名限制。
+
 ```dotenv
 OPENAI_BASE_URL=https://api.deepseek.com/v1
 OPENAI_MODEL_NAME=deepseek-v4-pro
@@ -122,17 +124,38 @@ ENGINE_AGENT_CFX_MAX_ITERATIONS=100
 
 ## 启动网页
 
-在 PowerShell 中执行：
+新机器首次使用时，先安装 Miniconda，并在 PowerShell 中创建 Python 3.11 环境、安装项目：
 
 ```powershell
+conda create -n turbo-agent python=3.11 pip
+conda activate turbo-agent
 cd <仓库根目录>
-$env:PYTHONPATH = "$PWD\src"
-conda run -n turbo-agent python -c "from engine_agent.cli import web_main; raise SystemExit(web_main(['--host','127.0.0.1','--port','5002']))"
+python -m pip install -e ".[visualization]"
 ```
 
-然后访问 `http://127.0.0.1:5002`。
+这是源码开发安装，会安装声明的依赖并注册 `engine-agent-web` 命令，不需要手工制作 wheel。需要运行测试时，安装 `python -m pip install -e ".[visualization,dev]"`。Python 源码修改后重启服务即可；依赖或命令入口配置变更后重新执行安装命令。
+
+首次配置时，将 `.env.example` 复制为 `.env`，填写 API 配置，并按新机器实际位置调整资产和工程软件路径；已有 `.env` 时保留原文件。`var/assets/` 不随 Git 克隆，需要另行准备模型、几何库、程序和模板；完整 CFD/结构功能还需要相应工程软件、运行库及许可证。新会话的 `var/runtime/` 由程序自动创建。
+
+日常启动只需：
+
+```powershell
+conda activate turbo-agent
+cd <仓库根目录>
+engine-agent-web
+```
+
+默认访问 `http://127.0.0.1:5002`；监听地址和端口可在 `.env` 配置，也可用命令行覆盖：
+
+```powershell
+engine-agent-web --host 127.0.0.1 --port 5002
+```
+
+终端中按 `Ctrl+C` 退出。缺少 API 配置时仍可打开网页，但需配置后才能对话；启动网页不会自动执行模型设计或商业求解。同一运行目录只能有一个主服务，监听端口需要可用。以上说明依据当前安装配置，尚未完成全新机器的完整安装及工程链验收。
 
 ## 开发验证
+
+完整前端行为验证还需要安装 Node.js，并确保 `node` 在 `PATH` 中（可用 `node --version` 检查）。未安装时，相关用例会明确跳过；这种结果不代表前端行为已通过验证。
 
 非外部测试在收集前隔离默认 Settings、SQLite 和运行目录，并拒绝访问真实 `.env`、`var`、网络或商业程序。依赖本机资产的测试通过 `external_assets` 单独排除；商业求解器验收另行遵守授权边界。使用 `turbo-agent` 环境及 `pyproject.toml` 锁定的 LangChain/LangGraph 1.x、DeepSeek 与 SQLite 集成依赖：
 

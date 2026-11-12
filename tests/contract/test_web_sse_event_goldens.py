@@ -1027,27 +1027,36 @@ def _event_exit_census() -> list[dict]:
 
 
 def _site_key(site: dict) -> tuple:
-    return (site["file"], site["line"], site["function"], site["callee"])
+    return (site["file"], site["function"], site["callee"])
+
+
+def _indexed_callsites(entries: list[dict]) -> dict[tuple, dict]:
+    """按同一函数内的调用顺序区分重复出口；行号仅用于排序与诊断。"""
+    occurrences = {}
+    indexed = {}
+    for entry in sorted(entries, key=lambda value: value["site"]["line"]):
+        key = _site_key(entry["site"])
+        occurrence = occurrences.get(key, 0)
+        occurrences[key] = occurrence + 1
+        indexed[(*key, occurrence)] = entry
+    return indexed
 
 
 def test_ast_census_requires_a_contract_or_transport_exemption_for_every_event_exit():
-    actual = {_site_key(value["site"]): value["source"] for value in _event_exit_census()}
+    actual = _indexed_callsites(_event_exit_census())
     producer_entries = CENSUS_GOLDEN["producer_callsites"]
     exemption_entries = CENSUS_GOLDEN["transport_exemptions"]
     expected_entries = [*producer_entries, *exemption_entries]
-    expected = {_site_key(value["site"]): value["source"] for value in expected_entries}
+    expected = _indexed_callsites(expected_entries)
 
     assert len(actual) == 39
     assert len(producer_entries) == 33
     assert len(exemption_entries) == 6
     assert len(expected) == len(expected_entries)
     assert set(actual) == set(expected)
-    semantic_entries = [
-        *(entry for entry in producer_entries if "event_schemas" in entry),
-        *exemption_entries,
-    ]
-    for entry in semantic_entries:
-        assert actual[_site_key(entry["site"])] == entry["source"]
+    for key, entry in expected.items():
+        if "event_schemas" in entry or entry in exemption_entries:
+            assert actual[key]["source"] == entry["source"], actual[key]["site"]
 
     callable_contracts = {value["callable"]: value for value in GOLDEN["producer_contracts"]}
     for entry in producer_entries:

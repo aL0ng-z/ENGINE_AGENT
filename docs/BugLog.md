@@ -1,5 +1,68 @@
 # 缺陷记录
 
+## 2026-11-12：修复验收——TST-01～05 测试可靠性问题已修复
+
+- **修复结果**：以下 5 项测试问题已修复，原始位置与复现证据保留为审查时记录。业务源码没有改动。
+- **前端与环境**：异步脚本必须在全部断言执行完毕后输出专用完成标记，Python 同时检查退出码和完成标记；正常控制台日志不会影响判定。永不完成的 Promise 故障注入已验证会被拒绝。新增公共 Node fixture，缺少 Node 时明确跳过，README 已说明前置依赖。
+- **领域与架构**：I/O 合同改查当前压气机领域目录并拒绝空扫描；架构检查共用完整导入名称解析，5 种绝对/相对/子模块导入形式都能拦截 `core -> web` 违规依赖。
+- **SSE**：使用文件、函数、调用类型与同类调用顺序区分出口，行号只参与排序和诊断；排版变更可通过，字段变化或减少出口仍失败。原 golden、39 个出口及字段约束保持不变。
+- **验证**：相关 78 个唯一用例最终通过（首轮 75 通过、3 失败；修正测试细节后针对受影响的 8 项补跑全部通过，其中 5 项重叠，不累计为 83 项）；另模拟 Node 缺失，4 项明确跳过。历史清单检查已收集全部非外部用例。没有重新运行无业务代码变更的全量测试，也没有调用真实模型或商业软件。
+
+## 2026-11-12：测试代码 Review——可靠性与维护成本
+
+- **范围**：审查当前工作区中的 `tests/`，保留已有未提交修改。对 162 个测试文件做结构与 AST 筛查，重点阅读公共隔离、架构/接口合同、前端执行、模型协议、原生图和工程生命周期测试；不是逐条人工证明全部断言正确。
+- **整体判断**：分层和大量行为测试有实际价值，包含真实 Flask、SQLite、NativeAgentWorkflow、SDK 协议和 JavaScript 执行。确认 5 项测试自身的问题（4 项 P2、1 项 P3），详见 TST-01～05；普通回归全绿仍可能遗漏这些问题。
+- **实际运行**：使用 `turbo-agent` Python 3.11 执行 `python -B -m pytest -q --ignore=tests/external --tb=short --durations=12`，结果为 **1937 passed、6 skipped、3 deselected、1 warning，145.71 秒**。6 项跳过均为 Windows 符号链接权限不足，3 项为本机资产用例排除，警告来自第三方 `trustcall` 的 LangGraph 弃用导入。
+- **定向证据**：在系统临时目录执行 5 组质量探针，通过临时源码树、内存中的源码读取替身和 JS 故障注入，检查既有测试是否漏报/误报；没有修改业务源码或测试文件。脚本为 `%TEMP%/engine-agent-test-review-jy5uvqqs/review_probes.py`，结果为同目录 `results.json`。可用当前环境的 Python 执行该脚本并传入仓库绝对路径重现。
+- **建议顺序**：优先修复 TST-01～03 的漏报，再处理 TST-04 的误报和 TST-05 的环境依赖。前端源码字符串断言宜按真实需求逐步替换为已有 Node 行为测试方式；涉及架构路径和静态资源声明的合理静态合同继续保留。
+- **耗时观察**：历史 249 用例去向测试嵌套启动完整 pytest 收集，单项耗时 11.16 秒；SSE 动态调用点扫描耗时 6.40 秒。属于后续维护机会，本次没有为此增加缓存或测试框架。
+- **边界**：本次只新增审查记录，不修改业务/测试代码；未读取真实 `.env`、操作 `var/assets`，未调用在线模型或商业求解器，未创建 Git commit。真实模型精度、商业求解器结果和完整浏览器视觉效果不属于本次验证结论。
+
+## 2026-11-12：测试/前端——TST-01 异步断言尚未执行也能返回通过
+
+- **严重度**：P2；**状态**：FIXED（2026-11-12）。
+- **位置**：`tests/unit/test_background_tasks_frontend.py:55`、`:113-122`。
+- **场景**：后台轮询的异步调用一直不结束，测试应报告挂起或失败。
+- **根因**：Node 脚本通过异步 IIFE 执行断言，Python 端只检查进程退出码。未完成的 Promise 本身不会维持 Node 事件循环；当测试替身没有真实定时器/网络句柄时，Node 可以在 `await` 后的断言执行前以 0 退出，`subprocess.run(timeout=20)` 也无法发现这种提前退出。
+- **复现**：在既有 JS harness 加载真实脚本后，将 `context.pollBackgroundTasks` 注入为返回永不 resolve 的 Promise。调用实际 Python 测试函数，得到 `exit_code=0`、`pending_call_entered=true`、`assertions_finished=false`、`actual_python_test=passed`。
+- **建议**：全部异步断言结束后输出专用完成标记，Python 同时检查退出码和标记；继续保留进程超时。对其他只判断退出码的异步 JS harness 同步检查完成条件，优先复用已有执行方式。
+
+## 2026-11-12：测试/领域合同——TST-02 已删除目录导致 I/O 合同恒通过
+
+- **严重度**：P2；**状态**：FIXED（2026-11-12）。
+- **位置**：`tests/contract/test_domain_io_ports.py:7`、`:81-106`。
+- **场景**：开发者修改当前领域计算代码后，期望该合同发现不允许的文件系统 I/O。
+- **根因**：扫描目标仍是已不存在的 `src/engine_agent/domains/`。`rglob("*.py")` 返回空集合，`violations` 永远为空，测试不再检查任何实际模块。
+- **复现**：当前工作区 `target_exists=false`、`scanned_python_files=0`，直接执行既有测试仍为 `passed`；完整回归也将其计为通过。
+- **建议**：按当前架构选定仍要求通过端口使用 I/O 的具体模块，迁移扫描目标并断言扫描集合非空；若旧约束已经取消，则明确移除失效测试。不要直接把扫描范围扩大到整个 `engineering/`，该层本来包含合法的工程 I/O。
+
+## 2026-11-12：测试/架构合同——TST-03 相对导入绕过层间依赖检查
+
+- **严重度**：P2；**状态**：FIXED（2026-11-12）。
+- **位置**：`tests/contract/test_package_dependency_graph.py:150-159`；同类问题见 `tests/contract/test_architecture_boundaries.py:18`、`:258-288`。
+- **场景**：同一条禁止的 `core -> web` 依赖改写为 Python 相对导入。
+- **根因**：层级检查直接使用 `ImportFrom.module`，只有以 `engine_agent.` 开头的字符串才进入内部依赖判断；另一个纯净性检查主动忽略 `node.level > 0`。文件内已经存在用于循环依赖检查的相对导入解析器，但层级检查没有使用它。
+- **复现**：临时包的 `core/probe.py` 写为 `from engine_agent.web import probe` 时，层级检查和 core 纯净性检查均失败；改为语义相同的 `from ..web import probe` 后，两项均通过。无循环的反向依赖同时通过循环检查，不能由该测试补救。
+- **建议**：根据当前模块包路径和 `node.level` 解析完整模块名，再使用同一套层级规则；覆盖绝对导入、相对导入以及 `from .. import web` 的等价表达。复用现有解析逻辑，保留对外部框架依赖的检查。
+
+## 2026-11-12：测试/SSE 合同——TST-04 无语义变化的空行导致合同失败
+
+- **严重度**：P2；**状态**：FIXED（2026-11-12）。
+- **位置**：`tests/contract/test_web_sse_event_goldens.py:983-987`、`:1029-1044`；基准为 `tests/golden/web_event_producer_census.json`。
+- **场景**：给事件生产者源码增加空行或注释，没有修改事件名称、字段或调用关系。
+- **根因**：`_site_key` 将绝对源码行号作为调用点身份的一部分，与 golden 精确匹配，排版变化就会令所有后续调用点成为新增/缺失。
+- **复现**：原合同通过；仅在内存读取替身中给 `orchestration/adapters/langgraph/compressor/coordinator.py` 前加一个空行，原合同立即失败。前后均为 39 个出口，剔除行号后全部调用点和字段信息相同。没有改动该源码文件。
+- **建议**：行号仅用于失败定位，不作为语义相等的条件；按文件、限定函数名、调用类型及必要的同类调用序号识别调用点，继续检查事件字段和出口覆盖。
+
+## 2026-11-12：测试/环境依赖——TST-05 缺少 Node.js 时部分用例抛出无关 TypeError
+
+- **严重度**：P3；**状态**：FIXED（2026-11-12）。
+- **位置**：`tests/unit/test_partial_workflow_frontend.py:30-40`、`tests/unit/test_progress_recovery_frontend.py:126-136`；同类环境约定不一致见 `tests/unit/test_background_tasks_frontend.py:115-121`。
+- **场景**：按 README 安装 Python 的 `[visualization,dev]` 依赖，在没有 Node.js 的机器上运行普通回归。
+- **根因**：前两处将 `shutil.which("node")` 的返回值直接放进 argv；缺少 Node 时该值是 `None`，与其他前端测试已有的 `pytest.skip`/`skipif` 策略不一致，README 也未说明测试需要 Node。
+- **复现**：让正常的程序发现函数返回 `None`，直接执行两个现有测试，均得到 `TypeError: expected str, bytes or os.PathLike object, not NoneType`，尚未运行任何业务断言。
+- **建议**：明确 Node 是完整前端验证的前置依赖并补充文档；统一缺失依赖的处理，采用清楚的前置条件失败，或按项目选定的可选测试策略明确跳过，避免由底层 subprocess 类型错误代替诊断。
+
 ## 2026-11-12：修复验收——RV-01～12 与工具产物继承已收口
 
 - **修复结果**：下方 12 项 RV 缺陷及历史 ISRES 硬约束问题均已修复。原始源码行号和复现证据对应审查基线 `8e81d2e`，保留用于追溯；当前状态更新为 FIXED。

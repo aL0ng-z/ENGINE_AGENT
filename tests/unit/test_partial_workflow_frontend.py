@@ -1,11 +1,10 @@
 """部分完成经过实际协作显示函数，不能显示为全部成功或失败。"""
 
 from pathlib import Path
-import shutil
 import subprocess
 
 
-def test_partial_collaboration_status_and_unresolved_issue():
+def test_partial_collaboration_status_and_unresolved_issue(node_executable):
     script = r"""
 const fs = require('fs');
 const vm = require('vm');
@@ -29,7 +28,7 @@ assert.equal(action.textContent, '第二个方案缺少几何');
     root = Path(__file__).resolve().parents[2]
     result = subprocess.run(
         [
-            shutil.which("node"),
+            node_executable,
             "-e",
             script,
             str(root / "src/engine_agent/web/static/js/app/collaboration.js"),

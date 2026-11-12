@@ -1,11 +1,10 @@
 """执行真实 progress.js，注入 EventSource、网络和时钟替身。"""
 
 from pathlib import Path
-import shutil
 import subprocess
 
 
-def test_reconnect_deduplicates_resyncs_and_never_reposts_accepted_chat():
+def test_reconnect_deduplicates_resyncs_and_never_reposts_accepted_chat(node_executable):
     script = r"""
 const fs = require('fs');
 const vm = require('vm');
@@ -120,12 +119,13 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   pending();
   assert.equal(Source.instances.length, count);
   assert.equal(timers.size, 0);
+  console.log('__ENGINE_AGENT_JS_TEST_DONE__');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     root = Path(__file__).resolve().parents[2]
     result = subprocess.run(
         [
-            shutil.which("node"),
+            node_executable,
             "-e",
             script,
             str(root / "src/engine_agent/web/static/js/app/progress.js"),
@@ -136,3 +136,4 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
         timeout=20,
     )
     assert result.returncode == 0, result.stderr
+    assert "__ENGINE_AGENT_JS_TEST_DONE__" in result.stdout.splitlines(), "JavaScript 断言未全部完成"

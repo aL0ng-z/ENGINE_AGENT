@@ -251,6 +251,8 @@ flowchart TD
 
 模式作用于当前轮次的所有角色和专家，不改变工具权限或求解授权。`reasoning_content` 等供应商协议字段保存在图消息中，不作为用户聊天正文；未验证的其他供应商不作等价能力承诺。
 
+模型端点不再硬编码限制为 DeepSeek 官方域名。当前生产链通过 `ReasoningChatDeepSeek → ChatDeepSeek → OpenAI Python SDK → Chat Completions HTTP` 接入 `OPENAI_BASE_URL`；思考参数和工具对话仍遵循 DeepSeek 协议。旧兼容调用另有 `ChatOpenAI` 路径，但主流程没有按供应商自动切换适配器，也未接通 Anthropic/Gemini 等原生协议。可选的用户主机白名单独立于协议适配，模板默认留空。
+
 主界面显示四个角色、当前专家和工具状态，区分决策摘要、委派、工具执行、等待及完成/失败。工作区选择提供上下文，不能覆盖用户明确指定的领域；总师的总体结果仍使用 `performance` 工作区。
 
 ### 6.6 固定工程管线、兼容库与跨部件数据

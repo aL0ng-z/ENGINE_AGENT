@@ -1,11 +1,12 @@
 """执行真实任务面板脚本，验证后台刷新不占用或重置主对话。"""
 
 from pathlib import Path
-import shutil
 import subprocess
 
+import pytest
 
-def test_task_progress_preserves_chat_drafts_and_routes_task_reply():
+
+def test_task_progress_preserves_chat_drafts_and_routes_task_reply(node_executable):
     source = (
         Path(__file__).resolve().parents[2]
         / "src/engine_agent/web/static/js/app/background_tasks.js"
@@ -110,13 +111,36 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     await context.pollBackgroundTasks();
     assert.equal(list.children.length, 0);
     assert.equal(nodes.get('backgroundTasks').hidden, true);
+    console.log('__ENGINE_AGENT_JS_TEST_DONE__');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     completed = subprocess.run(
-        [shutil.which("node") or "node", "-e", script, str(source)],
+        [node_executable, "-e", script, str(source)],
         capture_output=True,
         text=True,
         encoding="utf-8",
         timeout=20,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "__ENGINE_AGENT_JS_TEST_DONE__" in completed.stdout.splitlines(), "JavaScript 断言未全部完成"
+
+
+def test_pending_poll_cannot_pass_frontend_assertions(monkeypatch, node_executable):
+    run = subprocess.run
+
+    def pending_poll(command, **kwargs):
+        command = list(command)
+        marker = "vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);"
+        assert command[2].count(marker) == 1
+        command[2] = command[2].replace(
+            marker,
+            marker + "\ncontext.pollBackgroundTasks = () => new Promise(() => {});",
+        )
+        completed = run(command, **kwargs)
+        assert completed.returncode == 0
+        assert completed.stdout == ""
+        return completed
+
+    monkeypatch.setattr(subprocess, "run", pending_poll)
+    with pytest.raises(AssertionError, match="JavaScript 断言未全部完成"):
+        test_task_progress_preserves_chat_drafts_and_routes_task_reply(node_executable)

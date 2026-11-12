@@ -58,8 +58,10 @@ def _run_node(script: str) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        timeout=20,
     )
     assert completed.returncode == 0, completed.stderr
+    assert "__ENGINE_AGENT_JS_TEST_DONE__" in completed.stdout.splitlines(), "JavaScript 断言未全部完成"
 
 
 def test_stop_assets_use_one_backend_owned_confirmation_window() -> None:
@@ -131,6 +133,7 @@ def test_cfd_run_card_formats_only_finite_structured_performance() -> None:
         "assert.deepEqual(normalizeSimulationPerformance({"
         "MassOut: null, IsEff2: 'NaN', PressRatio: Infinity"
         "}), {});\n"
+        "console.log('__ENGINE_AGENT_JS_TEST_DONE__');\n"
     )
     _run_node(script)
 
@@ -210,6 +213,7 @@ async function fetch(url, options) {{
     }}
   ]);
   assert.ok(messages.some(message => message.includes('75 秒内未退出')));
+  console.log('__ENGINE_AGENT_JS_TEST_DONE__');
 }})().catch(error => {{
   console.error(error);
   process.exitCode = 1;
@@ -259,6 +263,7 @@ async function fetch(url, options) {{
   assert.deepEqual(polled, ['a', 'b']);
   assert.ok(targets.every(target => target.stopConfirmTimeoutSeconds === null));
   assert.deepEqual(messages, ['等待涡轮求解结束', 'Fluent 已停止']);
+  console.log('__ENGINE_AGENT_JS_TEST_DONE__');
 }})().catch(error => {{ console.error(error); process.exitCode = 1; }});
 """
     _run_node(script)
@@ -386,5 +391,6 @@ assert.deepEqual(simulationRunsById[persistentRunId].performance, {{
 }});
 assert.deepEqual(Object.keys(runningSolves), []);
 assert.equal(resumed.length, 2);
+console.log('__ENGINE_AGENT_JS_TEST_DONE__');
 """
     _run_node(script)

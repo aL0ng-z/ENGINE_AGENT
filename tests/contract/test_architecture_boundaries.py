@@ -1,6 +1,8 @@
 import ast
 from pathlib import Path
 
+from _source_imports import source_imports
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 
@@ -10,14 +12,7 @@ def _python_sources(root: Path):
 
 
 def _absolute_imports(source: Path) -> set[str]:
-    imports: set[str] = set()
-    tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            imports.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            imports.add(node.module)
-    return imports
+    return {name for _line, name in source_imports(source, PACKAGE_ROOT)}
 
 
 def test_packaged_source_never_mutates_import_search_path():

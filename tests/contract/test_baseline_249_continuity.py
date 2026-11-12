@@ -70,6 +70,7 @@ def test_baseline_249_manifest_and_dispositions_are_live():
         "unchanged",
         "replaced",
         "superseded_by_PLAN",
+        "removed_by_request",
     }
     assert all(
         isinstance(definition, str) and definition.strip()
@@ -80,12 +81,15 @@ def test_baseline_249_manifest_and_dispositions_are_live():
     assert len(entries) == 249
     assert {entry["baseline_id"] for entry in entries} == set(baseline_ids)
     counts = Counter(entry["disposition"] for entry in entries)
-    assert counts == Counter({"unchanged": 182, "replaced": 26, "superseded_by_PLAN": 41})
+    assert counts == Counter(
+        {"unchanged": 166, "replaced": 26, "superseded_by_PLAN": 29, "removed_by_request": 28}
+    )
     assert dispositions["counts"] == {
         "replaced": 26,
-        "superseded_by_PLAN": 41,
+        "superseded_by_PLAN": 29,
         "total": 249,
-        "unchanged": 182,
+        "unchanged": 166,
+        "removed_by_request": 28,
     }
 
     current_ids = _collect_current_nonexternal_ids()
@@ -98,6 +102,11 @@ def test_baseline_249_manifest_and_dispositions_are_live():
         assert isinstance(entry["reason_code"], str) and entry["reason_code"].strip()
         assert isinstance(entry["reason"], str) and entry["reason"].strip()
         replacements = entry["replacement_ids"]
+        if entry["disposition"] == "removed_by_request":
+            assert replacements == []
+            assert entry["baseline_id"] not in current_ids
+            assert entry["reason_code"] == "scripts_removed_by_user_20261112"
+            continue
         assert isinstance(replacements, list) and replacements
         assert len(replacements) == len(set(replacements))
         assert set(replacements) <= current_ids

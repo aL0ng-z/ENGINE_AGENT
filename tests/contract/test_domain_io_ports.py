@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DOMAIN_ROOT = PROJECT_ROOT / "src" / "engine_agent" / "domains"
+DOMAIN_ROOT = PROJECT_ROOT / "src" / "engine_agent" / "engineering" / "compressor" / "domain"
 
 
 FORBIDDEN_CALLS = {
@@ -79,8 +79,10 @@ def _call_name(node: ast.Call) -> str:
 
 
 def test_compressor_domains_use_ports_for_filesystem_io():
+    sources = sorted(DOMAIN_ROOT.rglob("*.py"))
+    assert sources, f"领域 I/O 合同未找到 Python 源码：{DOMAIN_ROOT}"
     violations = []
-    for source_path in DOMAIN_ROOT.rglob("*.py"):
+    for source_path in sources:
         tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):

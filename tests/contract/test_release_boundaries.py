@@ -9,7 +9,7 @@ import stat
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
 SCANNED_ROOTS = tuple(
-    PROJECT_ROOT / name for name in (".github", "docs", "resources", "scripts", "src", "tests")
+    PROJECT_ROOT / name for name in (".github", "docs", "resources", "src", "tests")
 )
 CACHE_DIRECTORY_NAMES = {
     "__pycache__",
@@ -120,14 +120,12 @@ def test_checkout_root_contains_no_cache_legacy_or_machine_local_assets():
         # Ignored local diagnostics and scratch output; absent from clean checkouts.
         "tmp",
         "docs",
-        "scripts",
         "src",
         "tests",
         "var",
     }
     required_source_directories = {
         "docs",
-        "scripts",
         "src",
         "tests",
     }

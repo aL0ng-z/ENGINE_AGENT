@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
+
+from _source_imports import source_imports
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = PROJECT_ROOT / "src" / "engine_agent"
@@ -21,33 +22,13 @@ def _module_sources() -> dict[str, Path]:
 
 
 def _resolve_imports(module: str, path: Path, known: set[str]) -> set[str]:
-    package = module if path.name == "__init__.py" else module.rsplit(".", 1)[0]
     dependencies: set[str] = set()
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for node in ast.walk(tree):
-        candidates: list[str] = []
-        if isinstance(node, ast.Import):
-            candidates.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                base = package.split(".")
-                if node.level > 1:
-                    base = base[: -(node.level - 1)]
-                target = ".".join(base + ([node.module] if node.module else []))
-            else:
-                target = node.module or ""
-            if target:
-                candidates.append(target)
-                candidates.extend(
-                    f"{target}.{alias.name}" for alias in node.names if alias.name != "*"
-                )
-
-        for candidate in candidates:
-            current = candidate
-            while current and current not in known:
-                current = current.rsplit(".", 1)[0] if "." in current else ""
-            if current in known and current != module:
-                dependencies.add(current)
+    for _line, candidate in source_imports(path, PACKAGE_ROOT):
+        current = candidate
+        while current and current not in known:
+            current = current.rsplit(".", 1)[0] if "." in current else ""
+        if current in known and current != module:
+            dependencies.add(current)
     return dependencies
 
 
@@ -141,21 +122,13 @@ def test_low_layers_do_not_import_high_layers_or_legacy_tools():
     for path in PACKAGE_ROOT.rglob("*.py"):
         relative = path.relative_to(PACKAGE_ROOT)
         layer = relative.parts[0] if len(relative.parts) > 1 else ""
-        text = path.read_text(encoding="utf-8")
-        tree = ast.parse(text, filename=str(path))
-        for node in ast.walk(tree):
-            imported: list[str] = []
-            if isinstance(node, ast.Import):
-                imported.extend(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported.append(node.module)
-            for name in imported:
-                if name == "Tools" or name.startswith("Tools."):
-                    offenders.append((relative.as_posix(), node.lineno, name))
-                if name in {"conversation_memory", "i18n_messages"}:
-                    offenders.append((relative.as_posix(), node.lineno, name))
-                if name.startswith("engine_agent."):
-                    target_layer = name.split(".", 2)[1]
-                    if target_layer in forbidden_by_layer.get(layer, set()):
-                        offenders.append((relative.as_posix(), node.lineno, name))
+        for line, name in source_imports(path, PACKAGE_ROOT):
+            if name == "Tools" or name.startswith("Tools."):
+                offenders.append((relative.as_posix(), line, name))
+            if name in {"conversation_memory", "i18n_messages"}:
+                offenders.append((relative.as_posix(), line, name))
+            if name.startswith("engine_agent."):
+                target_layer = name.split(".", 2)[1]
+                if target_layer in forbidden_by_layer.get(layer, set()):
+                    offenders.append((relative.as_posix(), line, name))
     assert offenders == []
