@@ -107,7 +107,7 @@ from engine_agent.orchestration.adapters.langgraph.workspace_state import (
     pipeline_stage_workspace_update,
 )
 from engine_agent.platform.design_identity import design_task_id_for_execution
-from engine_agent.platform.settings import load_settings
+from engine_agent.tooling.adapters.agent_execution import current_execution_settings
 from engine_agent.tooling.contracts import ExecutionCancelled
 
 _TASK_AGENT = {
@@ -411,8 +411,8 @@ def run_cross_compressor_action(
             "task_id": task_id,
             "version": 1,
             "outlet_pressure": outlet_pressure / 101325.0,
-            "partition": requested_solver_cores(text, default=30),
-            "max_iterations": requested_solver_iterations(text, default=30),
+            "partition": requested_solver_cores(text, default=current_execution_settings().cfx_solve_partitions),
+            "max_iterations": requested_solver_iterations(text, default=current_execution_settings().cfx_max_iterations),
             "enable_web_monitor": True,
             "force_recalculate": False,
             "web_port": 5100,
@@ -1922,7 +1922,7 @@ def _turbine_tool_request(
                     if isinstance(component_state.get("confirmed_simulation_controls"), Mapping)
                     else {}
                 ).get("cores")
-                or requested_solver_cores(text, default=40)
+                or requested_solver_cores(text, default=current_execution_settings().cfx_solve_partitions)
             ),
             "maximum_iterations": int(
                 (
@@ -1930,7 +1930,7 @@ def _turbine_tool_request(
                     if isinstance(component_state.get("confirmed_simulation_controls"), Mapping)
                     else {}
                 ).get("maximum_iterations")
-                or requested_solver_iterations(text, default=30)
+                or requested_solver_iterations(text, default=current_execution_settings().cfx_max_iterations)
             ),
         }
         if component_state.get("params_66d"):
@@ -2173,7 +2173,7 @@ def _whole_engine_program(
         "performance",
         stage_task_ids,
     )
-    compressor_default_iterations = load_settings().cfx_max_iterations
+    solver_defaults = current_execution_settings()
     pipeline: dict[str, Any] = {
         "pipeline_version": "whole-engine-pipeline-v1",
         "stage_order": stage_order,
@@ -2187,12 +2187,12 @@ def _whole_engine_program(
             "overall_candidate_count": options["overall_candidate_count"],
             "component_candidate_count": options["component_candidate_count"],
             "compressor": {
-                "cores": requested_cores or 20,
-                "maximum_iterations": (requested_iterations or compressor_default_iterations),
+                "cores": requested_cores or solver_defaults.cfx_solve_partitions,
+                "maximum_iterations": (requested_iterations or solver_defaults.cfx_max_iterations),
             },
             "turbine": {
-                "cores": requested_cores or 40,
-                "maximum_iterations": requested_iterations or 30,
+                "cores": requested_cores or solver_defaults.cfx_solve_partitions,
+                "maximum_iterations": requested_iterations or solver_defaults.cfx_max_iterations,
             },
             "combustion": {
                 "cores": requested_cores or 24,
@@ -3144,8 +3144,8 @@ def _whole_engine_program(
                 if isinstance(turbine_params, list) and len(turbine_params) == 66
                 else None
             ),
-            "cores": requested_cores or 40,
-            "maximum_iterations": requested_iterations or 30,
+            "cores": requested_cores or solver_defaults.cfx_solve_partitions,
+            "maximum_iterations": requested_iterations or solver_defaults.cfx_max_iterations,
         },
     )
     turbine_run_id = turbine_pipeline.get("run_id")
@@ -3168,8 +3168,8 @@ def _whole_engine_program(
                         if isinstance(turbine_params, list) and len(turbine_params) == 66
                         else None
                     ),
-                    "cores": requested_cores or 40,
-                    "maximum_iterations": requested_iterations or 30,
+                    "cores": requested_cores or solver_defaults.cfx_solve_partitions,
+                    "maximum_iterations": requested_iterations or solver_defaults.cfx_max_iterations,
                     "rotation_speed_rpm": 61000.0,
                     "reference_map_only": True,
                 },

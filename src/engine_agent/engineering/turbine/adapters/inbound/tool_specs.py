@@ -83,8 +83,8 @@ class TurbineSimulationInput(TurbineTargetInput):
     optimization_algorithm: str = "pso"
     optimization_population_size: int = Field(default=40, ge=4, le=1000)
     optimization_generations: int = Field(default=30, ge=1, le=1000)
-    cores: int = Field(default=40, ge=1, le=256)
-    maximum_iterations: int = Field(default=30, ge=1, le=10000)
+    cores: int | None = Field(default=None, ge=1, le=256, description="未指定时使用项目 CFX 默认核数")
+    maximum_iterations: int | None = Field(default=None, ge=1, le=1000000, description="未指定时使用项目 CFX 默认最大迭代次数")
     inlet_total_temperature_k: float | None = Field(default=None, gt=0.0)
     inlet_total_pressure_pa: float | None = Field(default=None, gt=0.0)
     outlet_static_pressure_pa: float | None = Field(default=None, gt=0.0)

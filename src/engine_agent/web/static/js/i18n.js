@@ -292,6 +292,14 @@ const I18N = {
             "zh": "API 配置",
             "en": "API Configuration"
         },
+        "system_config": {
+            "zh": "系统配置",
+            "en": "System settings"
+        },
+        "reset_panel_layout": {
+            "zh": "恢复 3:2:1 布局",
+            "en": "Reset layout to 3:2:1"
+        },
         "api_provider": {
             "zh": "API 提供商",
             "en": "API Provider"

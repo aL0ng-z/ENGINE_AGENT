@@ -191,6 +191,13 @@
     },
     {
       "methods": [
+        "GET",
+        "PATCH"
+      ],
+      "route": "/api/config/runtime"
+    },
+    {
+      "methods": [
         "POST"
       ],
       "route": "/api/conversation"

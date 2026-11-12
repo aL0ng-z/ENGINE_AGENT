@@ -43,6 +43,10 @@ class BackgroundTaskService:
     def close(self):
         self.executor.shutdown(wait=True)
 
+    def has_pending_tasks(self):
+        with self._lock:
+            return any(not future.done() for future in self._futures.values())
+
     def conversation_lock(self, session_id):
         with self._lock:
             return self._conversation_locks.setdefault(session_id, RLock())

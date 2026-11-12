@@ -18,6 +18,7 @@ from engine_agent.platform.paths import RuntimePaths
 from engine_agent.platform.settings import Settings, load_settings
 
 from .state import SessionStateService
+from .runtime_settings import runtime_settings_payload, save_runtime_settings
 
 
 class RuntimeConfigService:
@@ -179,6 +180,14 @@ class RuntimeConfigService:
         if previous_workflow is not self.workflow and callable(getattr(previous_workflow, "close", None)):
             previous_workflow.close()
         return model_name
+
+    def engineering_settings(self) -> dict:
+        return runtime_settings_payload(self.settings)
+
+    def update_engineering_settings(self, values: object) -> dict:
+        # 新工程任务从 metadata 取得此快照，不替换工作流或清空会话。
+        self.settings = save_runtime_settings(self.settings, values)
+        return self.engineering_settings()
 
     @staticmethod
     def extract_final_message(state: MultiAgentState) -> str:

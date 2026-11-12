@@ -43,6 +43,9 @@ def bind_overall_inputs(component, tool_name, payload, input_refs, facts):
         for key, value in {**boundaries, **controls}.items():
             values.setdefault(key, value)
     elif tool_name == "cfd_simulation_tool":
+        for source, key in (("cores", "partition"), ("maximum_iterations", "max_iterations")):
+            if source in controls:
+                values.setdefault(key, controls[source])
         for source, key in (
             ("MassOut", "target_mass_flow"),
             ("PressRatio", "target_pressure_ratio"),

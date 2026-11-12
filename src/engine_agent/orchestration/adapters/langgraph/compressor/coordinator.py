@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 import json
-import os
+from engine_agent.tooling.adapters.agent_execution import current_execution_settings
 from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -150,7 +150,7 @@ def _dispatch_task_instance(
 
 def _configured_positive_int(name: str, default: int) -> int:
     try:
-        value = int(os.environ.get(name, str(default)))
+        value = int(current_execution_settings().canonical_environment().get(name, str(default)))
     except (TypeError, ValueError, OverflowError):
         return default
     return value if value > 0 else default
@@ -158,7 +158,7 @@ def _configured_positive_int(name: str, default: int) -> int:
 
 def _configured_positive_float(name: str, default: float) -> float:
     try:
-        value = float(os.environ.get(name, str(default)))
+        value = float(current_execution_settings().canonical_environment().get(name, str(default)))
     except (TypeError, ValueError, OverflowError):
         return default
     return value if value > 0 else default

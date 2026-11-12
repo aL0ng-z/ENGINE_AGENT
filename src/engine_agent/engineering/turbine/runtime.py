@@ -50,10 +50,12 @@ def _pipeline_settings(
     runtime: TurbineRuntime,
     bundle_parent: Path,
     *,
-    maximum_iterations: int = 30,
-    solver_partitions: int = 40,
+    maximum_iterations: int | None = None,
+    solver_partitions: int | None = None,
 ) -> PipelineSettings:
     settings = runtime.settings
+    maximum_iterations = settings.cfx_max_iterations if maximum_iterations is None else maximum_iterations
+    solver_partitions = settings.cfx_solve_partitions if solver_partitions is None else solver_partitions
     return PipelineSettings(
         _environment=settings.environment,
         runs_root=bundle_parent,

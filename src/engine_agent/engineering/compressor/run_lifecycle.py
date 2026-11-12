@@ -2532,7 +2532,12 @@ def _runtime_bound_spec(spec: ToolSpec, runtime) -> ToolSpec:
                     context,
                     metadata={
                         **context.metadata,
-                        "compressor_settings": replace(runtime.settings, **overrides),
+                        "compressor_settings": replace(
+                            context.metadata.get("compressor_settings")
+                            or context.metadata.get("settings")
+                            or runtime.settings,
+                            **overrides,
+                        ),
                     },
                 )
         if spec.name == "characteristic_line_tool" and getattr(payload, "source_run_id", None):

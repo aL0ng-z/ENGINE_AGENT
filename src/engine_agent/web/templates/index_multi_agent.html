@@ -348,7 +348,7 @@
         <div class="side-panel" id="sidePanel">
             <details class="side-details config-details" id="configDetails">
                 <summary class="side-details-summary">
-                    <span data-i18n="api_config">API 配置</span>
+                    <span data-i18n="system_config">系统配置</span>
                     <span class="side-details-hint side-details-expand" data-i18n="click_to_expand">点击展开</span>
                     <span class="side-details-hint side-details-collapse" data-i18n="click_to_collapse">点击折叠</span>
                 </summary>
@@ -382,6 +382,10 @@
                     </div>
                     <button type="submit" id="saveConfigButton" data-i18n="btn_save_test">保存并测试连接</button>
                 </form>
+            </div>
+            <div class="runtime-config-panel" id="runtimeConfigPanel"></div>
+            <div class="layout-config-actions">
+                <button type="button" id="resetPanelLayout" data-i18n="reset_panel_layout">恢复 3:2:1 布局</button>
             </div>
                 </div>
             </details>
@@ -471,6 +475,7 @@
     <script src="/static/js/app/layout.js"></script>
     <script src="/static/js/app/visualization.js"></script>
     <script src="/static/js/app/sessions.js"></script>
+    <script src="/static/js/app/runtime_config.js"></script>
     <script src="/static/js/app/progress.js"></script>
     <script src="/static/js/app/streaming.js"></script>
     <script src="/static/js/app/collaboration.js"></script>

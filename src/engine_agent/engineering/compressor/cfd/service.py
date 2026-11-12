@@ -20,7 +20,7 @@ def cfd_simulation_tool(
     target_task: str = "cfd_visualization",
     task_id: str = None,
     version: int = None,
-    outlet_pressure: float = 1.8010919,
+    outlet_pressure: float | None = None,
     partition: int | None = None,
     max_iterations: int | None = None,
     enable_web_monitor: bool = True,
@@ -63,7 +63,7 @@ def cfd_simulation_tool(
         * "cfd_visualization" - 完整流程（默认）
     - task_id (str): 设计任务ID，用于版本化路径管理（可选，自动推断）
     - version (int): 方案版本号，用于版本化路径管理（可选，默认为最新版本）
-    - outlet_pressure (float): 出口绝对压力(atm)，默认1.8010919
+    - outlet_pressure (float): 出口绝对压力(atm)，未提供时使用项目配置
     - partition (int): 本次求解并行核数；未提供时使用项目配置
     - max_iterations (int): 本次求解最大迭代轮数；未提供时使用项目配置
     - enable_web_monitor (bool): 是否启用求解Web监控，默认True
@@ -93,6 +93,7 @@ def cfd_simulation_tool(
             version = 1
 
         settings = current_compressor_runtime().settings
+        resolved_outlet_pressure = settings.cfx_outlet_pressure_atm if outlet_pressure is None else outlet_pressure
         resolved_partition = settings.cfx_solve_partitions if partition is None else partition
         _, resolved_max_iterations = resolve_iteration_limits(settings, max_iterations)
         if (
@@ -108,7 +109,7 @@ def cfd_simulation_tool(
             task_timestamp=task_timestamp,
             task_id=task_id,
             version=version,
-            outlet_pressure=outlet_pressure,
+            outlet_pressure=resolved_outlet_pressure,
             partition=resolved_partition,
             max_iterations=resolved_max_iterations,
             enable_web_monitor=enable_web_monitor,

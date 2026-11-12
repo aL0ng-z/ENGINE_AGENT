@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping
 from engine_agent.core.provenance import source_metadata, SOURCE_FIELDS
@@ -213,6 +214,14 @@ def _simulation_handler(
     *,
     run_characteristic: bool,
 ) -> TaskResult:
+    runtime = replace(runtime, settings=context.metadata.get("settings") or runtime.settings)
+    payload = payload.model_copy(update={
+        "cores": runtime.settings.cfx_solve_partitions if payload.cores is None else payload.cores,
+        "maximum_iterations": (
+            runtime.settings.cfx_max_iterations
+            if payload.maximum_iterations is None else payload.maximum_iterations
+        ),
+    })
     run = begin_component_run(
         context,
         component_id=COMPONENT_ID,

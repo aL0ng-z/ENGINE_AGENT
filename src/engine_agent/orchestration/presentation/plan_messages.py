@@ -285,7 +285,8 @@ def _turbine_boundary_confirmation_message(
 ) -> str:
     scheme = int(component_state.get("selected_scheme_index") or 1)
     optimization = "是" if "optimize" in task_plan else "否"
-    cores = int((controls or {}).get("cores") or 40)
+    cores = (controls or {}).get("cores")
+    cores_label = f"{int(cores)}核" if cores else "项目默认核数"
     return (
         "⚠️ **涡轮设计点仿真边界条件确认**\n\n"
         f"当前方案：方案{scheme}\n\n"
@@ -298,7 +299,7 @@ def _turbine_boundary_confirmation_message(
         f"- 入口总压：{float(boundaries['inlet_total_pressure_pa']):.6f} Pa\n"
         f"- 出口平均静压：{float(boundaries['outlet_static_pressure_pa']):.6f} Pa\n"
         f"- 转速：{float(boundaries['rotation_speed_rpm']):.6f} rpm\n"
-        f"- 求解配置：{cores}核\n"
+        f"- 求解配置：{cores_label}\n"
         f"- 本次是否先优化：{optimization}\n"
         "- 特性线：不执行\n\n"
         "请回复“确认”开始；如需修改，请按 K、Pa、rpm 给出，例如："

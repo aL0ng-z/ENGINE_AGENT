@@ -13,6 +13,7 @@
 """
 
 from __future__ import annotations
+from engine_agent.tooling.adapters.agent_execution import current_execution_settings
 from engine_agent.orchestration.adapters.langgraph.linear_execution import run_stage_sequence
 from engine_agent.core.workflow.model import (
     StageSpec,
@@ -506,9 +507,9 @@ def _announce_component_plan(
         notes.extend(
             [
                 (
-                    f"CFD uses {requested_solver_cores(text, default=40)} cores"
+                    f"CFD uses {requested_solver_cores(text, default=current_execution_settings().cfx_solve_partitions)} cores"
                     if language == "en"
-                    else f"CFD 使用{requested_solver_cores(text, default=40)}核"
+                    else f"CFD 使用{requested_solver_cores(text, default=current_execution_settings().cfx_solve_partitions)}核"
                 ),
                 (
                     (
@@ -1063,8 +1064,8 @@ def run_component_workflow(
             "target": deepcopy(target),
             "boundaries": boundaries,
             "controls": {
-                "cores": requested_solver_cores(text, default=40),
-                "maximum_iterations": requested_solver_iterations(text, default=30),
+                "cores": requested_solver_cores(text, default=current_execution_settings().cfx_solve_partitions),
+                "maximum_iterations": requested_solver_iterations(text, default=current_execution_settings().cfx_max_iterations),
             },
             "request_text": text,
         }

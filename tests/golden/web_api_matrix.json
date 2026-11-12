@@ -1472,6 +1472,62 @@
       "route": "/api/chat/cancel",
       "scenario": "chat_cancel",
       "status": 200
+    },
+    {
+      "fields": {
+        "read_only": "object",
+        "values": "object"
+      },
+      "id": "runtime_config_read",
+      "method": "GET",
+      "mimetype": "application/json",
+      "path": "/api/config/runtime",
+      "route": "/api/config/runtime",
+      "scenario": "plain",
+      "status": 200
+    },
+    {
+      "fields": {
+        "read_only": "object",
+        "success": "boolean",
+        "values": "object"
+      },
+      "id": "runtime_config_save",
+      "method": "PATCH",
+      "mimetype": "application/json",
+      "path": "/api/config/runtime",
+      "route": "/api/config/runtime",
+      "scenario": "runtime_config_success",
+      "status": 200
+    },
+    {
+      "fields": {
+        "error": "string",
+        "success": "boolean"
+      },
+      "id": "runtime_config_invalid",
+      "method": "PATCH",
+      "mimetype": "application/json",
+      "path": "/api/config/runtime",
+      "route": "/api/config/runtime",
+      "scenario": "invalid_json",
+      "status": 400
+    },
+    {
+      "fields": {
+        "error": "string",
+        "type": "string"
+      },
+      "headers": {
+        "Retry-After": "5"
+      },
+      "id": "runtime_config_busy",
+      "method": "PATCH",
+      "mimetype": "application/json",
+      "path": "/api/config/runtime",
+      "route": "/api/config/runtime",
+      "scenario": "busy",
+      "status": 409
     }
   ],
   "contract": "engine-agent-0.3-web-route-scenarios",

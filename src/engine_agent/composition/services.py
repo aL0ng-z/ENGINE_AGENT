@@ -78,6 +78,7 @@ def build_cross_component_stage_planner(
 def build_whole_engine_plan(
     *,
     compressor_default_iterations: int = 30,
+    solver_partitions: int = 20,
 ) -> Callable[..., dict[str, Any]]:
     """Return the whole-engine plan builder bound to orchestration planning."""
 
@@ -121,14 +122,14 @@ def build_whole_engine_plan(
                     "overall_candidate_count": options["overall_candidate_count"],
                     "component_candidate_count": options["component_candidate_count"],
                     "compressor": {
-                        "cores": requested_cores or 20,
+                        "cores": requested_cores or solver_partitions,
                         "maximum_iterations": (
                             requested_iterations or compressor_default_iterations
                         ),
                     },
                     "turbine": {
-                        "cores": requested_cores or 40,
-                        "maximum_iterations": requested_iterations or 30,
+                        "cores": requested_cores or solver_partitions,
+                        "maximum_iterations": requested_iterations or compressor_default_iterations,
                     },
                     "combustion": {
                         "cores": requested_cores or 24,

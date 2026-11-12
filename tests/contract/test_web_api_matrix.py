@@ -199,6 +199,8 @@ def _prepare_case(case, tmp_path, monkeypatch):
         }
     elif scenario == "config_incomplete":
         request_kwargs = {"json": {"api_key": "fake-key"}}
+    elif scenario == "runtime_config_success":
+        request_kwargs = {"json": {"values": {"cfx_solve_partitions": 16}}}
     elif scenario == "config_error":
         services.runtime_config.connection_tester = _raise("fake upstream failure")
         request_kwargs = {

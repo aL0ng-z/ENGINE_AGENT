@@ -1,103 +1,95 @@
-// ==================== 面板拖动调整大小功能 ====================
+// 三栏保存比例；最小宽度由 CSS 管理，窗口变窄时不覆盖用户比例。
 (function initResizers() {
-    const mainPanel = document.getElementById('mainPanel');
-    const imagePanel = document.getElementById('imagePanel');
-    const sidePanel = document.getElementById('sidePanel');
-    const resizer1 = document.getElementById('resizer1');
-    const resizer2 = document.getElementById('resizer2');
+    const panels = ['mainPanel', 'imagePanel', 'sidePanel'].map(id => document.getElementById(id));
+    const resizers = ['resizer1', 'resizer2'].map(id => document.getElementById(id));
+    const storageKey = 'engine_agent_panel_ratios';
+    const defaults = [3, 2, 1];
+    let ratios = defaults.slice();
+    let drag = null;
+    let resizeFrame = null;
 
-    let isResizing = false;
-    let currentResizer = null;
-    let startX = 0;
-    let startWidthLeft = 0;
-    let startWidthRight = 0;
-
-    // 最小宽度限制
-    const MIN_MAIN_WIDTH = 500;
-    const MIN_IMAGE_WIDTH = 300;
-    const MIN_SIDE_WIDTH = 250;
-
-    // 分隔条1：主面板 ↔ 图片面板
-    resizer1.addEventListener('mousedown', function(e) {
-        isResizing = true;
-        currentResizer = 'resizer1';
-        startX = e.clientX;
-        startWidthLeft = mainPanel.offsetWidth;
-        startWidthRight = imagePanel.offsetWidth;
-        resizer1.classList.add('resizing');
-        document.body.style.cursor = 'col-resize';
-        document.body.style.userSelect = 'none';
-        e.preventDefault();
-    });
-
-    // 分隔条2：图片面板 ↔ 侧边栏
-    resizer2.addEventListener('mousedown', function(e) {
-        isResizing = true;
-        currentResizer = 'resizer2';
-        startX = e.clientX;
-        startWidthLeft = imagePanel.offsetWidth;
-        startWidthRight = sidePanel.offsetWidth;
-        resizer2.classList.add('resizing');
-        document.body.style.cursor = 'col-resize';
-        document.body.style.userSelect = 'none';
-        e.preventDefault();
-    });
-
-    // 鼠标移动事件
-    document.addEventListener('mousemove', function(e) {
-        if (!isResizing) return;
-
-        const deltaX = e.clientX - startX;
-        let panelResized = false;
-
-        if (currentResizer === 'resizer1') {
-            // 调整主面板和图片面板
-            const newMainWidth = startWidthLeft + deltaX;
-            const newImageWidth = startWidthRight - deltaX;
-
-            if (newMainWidth >= MIN_MAIN_WIDTH && newImageWidth >= MIN_IMAGE_WIDTH) {
-                mainPanel.style.width = newMainWidth + 'px';
-                imagePanel.style.width = newImageWidth + 'px';
-                panelResized = true;
-            }
-        } else if (currentResizer === 'resizer2') {
-            // 调整图片面板和侧边栏
-            const newImageWidth = startWidthLeft + deltaX;
-            const newSideWidth = startWidthRight - deltaX;
-
-            if (newImageWidth >= MIN_IMAGE_WIDTH && newSideWidth >= MIN_SIDE_WIDTH) {
-                imagePanel.style.width = newImageWidth + 'px';
-                sidePanel.style.width = newSideWidth + 'px';
-                panelResized = true;
-            }
+    try {
+        const saved = JSON.parse(localStorage.getItem(storageKey));
+        if (Array.isArray(saved) && saved.length === 3
+            && saved.every(value => typeof value === 'number' && Number.isFinite(value) && value > 0)
+            && Number.isFinite(saved.reduce((sum, value) => sum + value, 0))) {
+            ratios = saved;
         }
+    } catch (_) { /* 存储不可用时仍支持当前页面内拖拽。 */ }
 
-        // 如果面板大小改变了，实时更新3D渲染器（使用节流避免性能问题）
-        if (panelResized && typeof onWindowResize3D === 'function') {
-            // 使用requestAnimationFrame确保平滑更新
-            if (!this.resizeAnimationFrame) {
-                this.resizeAnimationFrame = requestAnimationFrame(() => {
-                    onWindowResize3D();
-                    this.resizeAnimationFrame = null;
-                });
-            }
+    function applyRatios() {
+        const total = ratios.reduce((sum, value) => sum + value, 0);
+        panels.forEach((panel, index) => panel.style.setProperty('--panel-ratio', ratios[index] / total * 6));
+    }
+
+    function resizeViewer() {
+        if (resizeFrame !== null) return;
+        resizeFrame = requestAnimationFrame(() => {
+            resizeFrame = null;
+            if (typeof onWindowResize3D === 'function') onWindowResize3D();
+        });
+    }
+
+    function finishDrag() {
+        if (!drag) return;
+        const changed = drag.changed;
+        drag = null;
+        resizers.forEach(resizer => resizer.classList.remove('resizing'));
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        if (changed) {
+            try { localStorage.setItem(storageKey, JSON.stringify(ratios)); } catch (_) {}
         }
+        resizeViewer();
+    }
+
+    resizers.forEach((resizer, index) => {
+        resizer.addEventListener('mousedown', event => {
+            if (event.button !== 0 || window.matchMedia('(max-width: 760px)').matches) return;
+            drag = {
+                index,
+                x: event.clientX,
+                widths: panels.map(panel => panel.getBoundingClientRect().width),
+                minimums: panels.map(panel => parseFloat(getComputedStyle(panel).minWidth) || 0),
+                changed: false,
+            };
+            resizer.classList.add('resizing');
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+            event.preventDefault();
+        });
     });
 
-    // 鼠标释放事件
-    document.addEventListener('mouseup', function() {
-        if (isResizing) {
-            isResizing = false;
-            currentResizer = null;
-            resizer1.classList.remove('resizing');
-            resizer2.classList.remove('resizing');
-            document.body.style.cursor = '';
-            document.body.style.userSelect = '';
-
-            // 触发3D渲染器尺寸更新
-            if (typeof onWindowResize3D === 'function') {
-                onWindowResize3D();
-            }
-        }
+    document.addEventListener('mousemove', event => {
+        if (!drag) return;
+        const {index, widths, minimums} = drag;
+        const pairWidth = widths[index] + widths[index + 1];
+        const leftWidth = Math.max(minimums[index], Math.min(
+            pairWidth - minimums[index + 1], widths[index] + event.clientX - drag.x
+        ));
+        const next = widths.slice();
+        next[index] = leftWidth;
+        next[index + 1] = pairWidth - leftWidth;
+        // flex-basis 为 0；边框不参与 flex 增长权重。
+        ratios = next.map((width, i) => {
+            const style = getComputedStyle(panels[i]);
+            return width - (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.borderRightWidth) || 0);
+        });
+        drag.changed = true;
+        applyRatios();
+        resizeViewer();
     });
+    document.addEventListener('mouseup', finishDrag);
+    window.addEventListener('blur', finishDrag);
+    window.addEventListener('resize', () => { finishDrag(); resizeViewer(); });
+    document.getElementById('resetPanelLayout').addEventListener('click', () => {
+        finishDrag();
+        ratios = defaults.slice();
+        try { localStorage.removeItem(storageKey); } catch (_) {}
+        applyRatios();
+        resizeViewer();
+    });
+
+    applyRatios();
+    new ResizeObserver(resizeViewer).observe(panels[1]);
 })();
