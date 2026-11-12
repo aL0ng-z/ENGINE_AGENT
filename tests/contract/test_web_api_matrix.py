@@ -42,6 +42,9 @@ class _Workflow:
     def cancel(self, session_id):
         return True
 
+    def converse(self, state, **kwargs):
+        return "fake response"
+
     def run_turn(self, state, **kwargs):
         if self.mode == "exception":
             raise RuntimeError("fake workflow failure")
@@ -164,6 +167,18 @@ def _prepare_case(case, tmp_path, monkeypatch):
         request_kwargs = {"data": "not-json", "content_type": "text/plain"}
     elif scenario == "invalid_session_json":
         request_kwargs = {"json": {"session_id": "bad!"}}
+    elif scenario == "conversation_response":
+        request_kwargs = {"json": {"message": "hello", "session_id": "golden-chat"}}
+    elif scenario in {"background_reply", "background_cancel"}:
+        registry.save("golden-task")
+        repository.begin_turn("golden-task", "task-turn", status="waiting")
+        repository.save_run(
+            run_id="task_golden", session_id="golden-task", turn_id="task-turn",
+            kind="agent_task", status="waiting",
+            metadata={"goal": "test", "state": {}, "messages": []},
+        )
+        monkeypatch.setattr(services.background_tasks, "_enqueue", lambda *_args: None)
+        request_kwargs = {"json": {"session_id": "golden-task", "message": "answer"}}
     elif scenario == "busy":
         monkeypatch.setattr(services.state, "begin_exclusive", lambda *_args: False)
         if case["route"].startswith("/api/chat"):

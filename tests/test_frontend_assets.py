@@ -19,6 +19,7 @@ def test_main_template_uses_split_versioned_assets():
         "progress.js",
         "streaming.js",
         "collaboration.js",
+        "background_tasks.js",
     ]
     positions = []
     for filename in expected_scripts:

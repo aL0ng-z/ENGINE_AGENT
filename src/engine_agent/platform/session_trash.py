@@ -259,6 +259,10 @@ class SessionTrashManager:
             delete_native_thread(
                 self._contained(self.runtime_paths.graph_state_db), safe_session
             )
+            for task in self.repository.list_runs(session_id=safe_session, kind="agent_task"):
+                delete_native_thread(
+                    self._contained(self.runtime_paths.graph_state_db), task["run_id"]
+                )
             if not self.repository.purge_trashed_session(safe_session):
                 raise SessionTrashError(f"session purge was rejected: {safe_session}")
         except Exception:

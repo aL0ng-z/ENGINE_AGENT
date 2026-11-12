@@ -59,6 +59,14 @@ class Question(BaseModel):
     question: str
 
 
+class BackgroundTaskRequest(BaseModel):
+    goal: str = Field(description="完整的工程任务，保留用户参数、目标、约束及跨部件依赖")
+
+
+class BackgroundTaskReference(BaseModel):
+    task_id: str = Field(description="任务列表中实际存在的 task_id")
+
+
 class TurnResult(BaseModel):
     """总师对本次逻辑请求的最终结论，不把中间重试当成最终失败。"""
 
@@ -235,6 +243,48 @@ class NativeAgentWorkflow:
         from engine_agent.platform.chat_models import ConfiguredChatModelFactory
 
         return ConfiguredChatModelFactory(self.settings).create_agent_model(planning_mode=mode)
+
+    def converse(self, state, *, history, submit_task, list_tasks, reply_to_task):
+        """前台总师只交流和提交任务；工程图由后台服务独立运行。"""
+        tools = [
+            StructuredTool(
+                name="submit_background_task",
+                description="提交工程任务并立即返回任务编号，不等待工程完成。相关步骤及跨部件依赖放在同一任务。",
+                args_schema=BackgroundTaskRequest,
+                func=lambda goal: _json(submit_task(goal)),
+            ),
+            StructuredTool(
+                name="reply_to_background_task",
+                description="将用户本轮原话转交给指定的待回答任务；不得自行生成求解确认。",
+                args_schema=BackgroundTaskReference,
+                func=lambda task_id: _json(reply_to_task(task_id)),
+            ),
+        ]
+        agent = create_agent(
+            self._model("conversation", state.get("planning_mode", "deep")),
+            tools,
+            system_prompt=(
+                "你是 EngineAgent 的对话总师。主对话可在工程任务运行时继续交流。"
+                "普通问答直接回答；需要生成、优化、仿真、绘图或读取工程数据时提交后台任务。"
+                "一次任务保留所有相关步骤、精确参数、禁止求解等约束及跨部件依赖，交给后台总师协调专家。"
+                "提交成功仅表示已排队，不能声称工程已完成或伪造结果。已有任务运行时不重复提交它。"
+                "回答进度以提供的任务记录为准。用户明确回答某个待输入任务时，调用回复工具转交本轮原话；"
+                "对象不明确则先询问，普通聊天不能当成求解确认。任务完成和待回答通知会自动展示。"
+                "每次只调用一个工具；最后调用 TurnResult 给出本轮对话答复。使用用户语言。"
+                "当前工作区与工程结果：" + _json(state.get("component_workspaces", {}))
+                + "；当前部件：" + state.get("workspace_component_id", "performance")
+                + "；后台任务：" + _json(list_tasks())
+            ),
+            response_format=ToolStrategy(TurnResult),
+            middleware=[sequential_calls, require_turn_result],
+        )
+        messages = [
+            (HumanMessage if item["role"] == "user" else AIMessage)(content=str(item["content"]))
+            for item in history
+            if item.get("content") and item.get("role") in {"user", "assistant"}
+        ]
+        result = agent.invoke({"messages": messages})
+        return result["structured_response"].summary
 
     def _build(self, execution, request):
         catalog = build_agent_catalog(execution.registry)
@@ -517,8 +567,9 @@ class NativeAgentWorkflow:
         if execution is None:
             raise RuntimeError("原生图必须在请求级工具执行作用域中运行")
         session_id = execution.context.session_id
+        thread_id = execution.context.metadata.get("graph_thread_id", session_id)
         config = {
-            "configurable": {"thread_id": session_id},
+            "configurable": {"thread_id": thread_id},
             "recursion_limit": max(recursion_limit, 128),
         }
         # 先从原生 checkpoint 读取中断上下文；业务库的旧队列不参与恢复。
@@ -589,7 +640,7 @@ class NativeAgentWorkflow:
                 "outcome": {},
             }
         with self._lock:
-            self._active[session_id] = execution.context.cancellation_token
+            self._active[thread_id] = execution.context.cancellation_token
         interrupts = []
         events = []
         observed = [fact for fact in recovered if fact.get("request_id") == request["request_id"]]
@@ -645,7 +696,7 @@ class NativeAgentWorkflow:
                 )
             return output
         except ExecutionCancelled:
-            self.checkpointer.delete_thread(session_id)
+            self.checkpointer.delete_thread(thread_id)
             raise
         except Exception as exc:
             snapshot = graph.get_state(config)
@@ -664,7 +715,7 @@ class NativeAgentWorkflow:
             raise NativeWorkflowError(exc, recovery) from exc
         finally:
             with self._lock:
-                self._active.pop(session_id, None)
+                self._active.pop(thread_id, None)
 
     def _checkpoint_facts(self, config, snapshot, request_id):
         """读取本次未完成外层节点下已提交的子工具结果，支持进程重开。"""

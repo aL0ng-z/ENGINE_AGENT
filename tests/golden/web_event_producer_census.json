@@ -767,6 +767,57 @@
         "dynamic_payload": true,
         "fields": {}
       }
+    },
+    {
+      "event_schemas": [
+        "complete"
+      ],
+      "site": {
+        "callee": "publish",
+        "file": "web/services/background_tasks.py",
+        "function": "_run",
+        "line": 263
+      },
+      "source": {
+        "event_types": [
+          "complete"
+        ],
+        "fields": {
+          "message": "dynamic",
+          "progress": "integer",
+          "stage": "dynamic",
+          "type": "string"
+        }
+      }
+    },
+    {
+      "event_schemas": [
+        "complete",
+        "error"
+      ],
+      "site": {
+        "callee": "publish",
+        "file": "web/services/background_tasks.py",
+        "function": "_converse",
+        "line": 334
+      },
+      "source": {
+        "event_types": [
+          "complete",
+          "error"
+        ],
+        "fields": {
+          "message": "dynamic",
+          "progress": "integer",
+          "stage": "string",
+          "type": "string",
+          "workflow_status": "string"
+        },
+        "stages": [
+          "all_complete",
+          "error"
+        ]
+      }
     }
   ],
   "transport_exemptions": [
@@ -824,10 +875,22 @@
         "callee": "publish",
         "file": "web/services/progress.py",
         "function": "forward_engineering_event",
-        "line": 433
+        "line": 445
       },
       "source": {
         "payload_kind": "name"
+      }
+    },
+    {
+      "reason": "后台任务按独立 turn 转交原生图事件，沿用现有工程进度规范化与 SSE 传输。",
+      "site": {
+        "callee": "forward_engineering_event",
+        "file": "web/services/background_tasks.py",
+        "function": "emit_progress",
+        "line": 174
+      },
+      "source": {
+        "payload_kind": "call"
       }
     }
   ]

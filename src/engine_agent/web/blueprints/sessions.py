@@ -696,19 +696,29 @@ def get_session_simulation_runs(session_id):
 @blueprint.route("/api/sessions/<session_id>/restore", methods=["POST"])
 def restore_session(session_id):
     services = get_web_services()
-    if not services.state.begin_exclusive():
-        return system_busy_response()
+    acquired = services.state.begin_exclusive()
     try:
         session_id = validate_session_id(session_id)
+        background_restore = bool(
+            services.container.session_repository.list_runs(session_id=session_id, kind="agent_task")
+        )
+        if not acquired and not background_restore:
+            return system_busy_response()
         session_metadata = services.container.session_repository.get_session_metadata(session_id)
         if session_metadata is None:
             return jsonify({"status": "error", "message": "会话不存在"}), 404
         if session_metadata.get("status") == "trashed":
             return jsonify({"status": "error", "message": "会话位于回收站，请先恢复"}), 409
-        memory = services.container.session_registry.load(session_id)
+        memory = (
+            services.container.session_registry.get(session_id)
+            if background_restore else services.container.session_registry.load(session_id)
+        )
         if memory is None:
             return jsonify({"status": "error", "message": "会话状态损坏"}), 500
         checkpoint = services.container.session_repository.get_checkpoint(session_id)
+        if background_restore:
+            # 后台任务的等待位置属于任务图；主窗口刷新只恢复已完成数据和对话。
+            checkpoint = None
         restored_state = (
             checkpoint.get("state")
             if checkpoint
@@ -845,7 +855,8 @@ def restore_session(session_id):
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 500
 
     finally:
-        services.state.end_exclusive()
+        if acquired:
+            services.state.end_exclusive()
 
 
 @blueprint.route("/api/sessions/<session_id>/archive", methods=["POST"])

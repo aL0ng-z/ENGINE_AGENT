@@ -166,9 +166,11 @@ def _save_graph_state(saver, session_id, namespace=""):
 
 def test_native_threads_survive_trash_restore_but_purge_removes_all_namespaces(tmp_path):
     runtime, repository, _, _ = _published_session(tmp_path)
+    repository.save_run(run_id="task_background", session_id="session_1", kind="agent_task", status="waiting")
     manager = SessionTrashManager(runtime, repository)
     with SqliteSaver.from_conn_string(str(runtime.graph_state_db)) as saver:
         own = [_save_graph_state(saver, "session_1", ns) for ns in ("", "chief:child")]
+        own.extend(_save_graph_state(saver, "task_background", ns) for ns in ("", "chief:child"))
         other = _save_graph_state(saver, "other_session")
         manager.trash("session_1")
         manager.untrash("session_1")
@@ -181,6 +183,9 @@ def test_native_threads_survive_trash_restore_but_purge_removes_all_namespaces(t
         assert saver.get_tuple(other) is not None
         assert saver.conn.execute(
             "SELECT count(*) FROM writes WHERE thread_id = ?", ("session_1",)
+        ).fetchone()[0] == 0
+        assert saver.conn.execute(
+            "SELECT count(*) FROM writes WHERE thread_id = ?", ("task_background",)
         ).fetchone()[0] == 0
         assert saver.conn.execute(
             "SELECT count(*) FROM writes WHERE thread_id = ?", ("other_session",)

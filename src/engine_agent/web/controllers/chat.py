@@ -26,7 +26,7 @@ from engine_agent.web.services.chat_turn import (
 )
 
 
-def handle_chat():
+def handle_chat(*, interactive=False):
     services = get_web_services()
     workflow = services.runtime_config.workflow
     if not workflow:
@@ -80,8 +80,11 @@ def handle_chat():
         planning_mode=planning_mode,
         full_access_mode=raw_full_access_mode,
     )
-    use_case = build_chat_turn_use_case(services)
-    response = use_case.execute(command, workflow=workflow)
+    if interactive:
+        response = services.background_tasks.converse(command, workflow)
+    else:
+        use_case = build_chat_turn_use_case(services)
+        response = use_case.execute(command, workflow=workflow)
     return present_chat_turn_response(response)
 
 

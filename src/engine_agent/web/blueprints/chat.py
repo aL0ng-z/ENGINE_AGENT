@@ -31,6 +31,45 @@ def chat():
     return handle_chat()
 
 
+@blueprint.route("/api/conversation", methods=["POST"])
+def conversation():
+    """持续对话入口；工程任务提交后在独立任务图中执行。"""
+    return handle_chat(interactive=True)
+
+
+@blueprint.route("/api/tasks", methods=["GET"])
+def background_tasks():
+    try:
+        session_id = validate_session_id(request.args.get("session_id", "default"))
+    except ValueError as exc:
+        return jsonify({"error": sanitize_public_text(str(exc))}), 400
+    return jsonify({"tasks": get_web_services().background_tasks.list_tasks(session_id)})
+
+
+@blueprint.route("/api/tasks/<task_id>/reply", methods=["POST"])
+@blueprint.route("/api/tasks/<task_id>/cancel", methods=["POST"])
+def background_task_action(task_id):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "请求体必须是 JSON 对象"}), 400
+    try:
+        session_id = validate_session_id(data.get("session_id", "default"))
+        task_id = validate_session_id(task_id)
+        service = get_web_services().background_tasks
+        if request.path.endswith("/cancel"):
+            result = service.cancel(session_id, task_id)
+        else:
+            message = data.get("message")
+            if not isinstance(message, str) or not message.strip():
+                raise ValueError("请输入任务答复")
+            if len(message) > get_web_services().max_user_message_chars:
+                raise ValueError("任务答复过长")
+            result = service.reply(session_id, task_id, message)
+        return jsonify(result)
+    except ValueError as exc:
+        return jsonify({"error": sanitize_public_text(str(exc))}), 400
+
+
 @blueprint.route("/api/chat/cancel", methods=["POST"])
 def cancel_chat():
     """取消图中的后续动作；工程求解器仍通过已有的安全停止入口处理。"""
@@ -66,7 +105,7 @@ def _display_history(memory) -> list[dict]:
             if message_turn:
                 target = next(
                     (item for item in reversed(records) if item.get("turn_id") == message_turn),
-                    target,
+                    None,
                 )
             if target is None or "assistant_response" in target:
                 target = {

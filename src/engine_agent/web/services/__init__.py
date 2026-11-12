@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import atexit
 
 from flask import current_app
 
@@ -30,6 +31,7 @@ class WebServices:
     monitor_activation: MonitorActivationService
     callbacks: EngineeringCallbackBinder
     max_user_message_chars: int
+    background_tasks: object = None
 
     @classmethod
     def from_container(cls, container: ApplicationContainer) -> "WebServices":
@@ -71,6 +73,10 @@ class WebServices:
             ),
         )
         services.monitor_activation = MonitorActivationService(services)
+        from .background_tasks import BackgroundTaskService
+
+        services.background_tasks = BackgroundTaskService(services)
+        atexit.register(services.background_tasks.close)
         return services
 
 

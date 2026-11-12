@@ -62,7 +62,7 @@ flowchart TB
 
 运行基础为 Python 3.11，当前机器使用已有的 `turbo-agent` 环境。Flask 承担 HTTP 服务，LangGraph 承担图编排，LangChain 适配 LLM 与工具，PyTorch 承担本地模型推理，NumPy/SciPy/pymoo 等承担数值与优化计算，SQLite 承担元数据存储，PyVista 承担工程场景处理。
 
-Web 主应用持有会话缓存、执行锁、工具注册表和四个组件的 runtime。当前 Web 服务使用应用实例级执行锁接收工程对话；原生角色与工具交接按顺序执行。数值工具内部仍可使用已有的工程批处理，不另加跨角色并行调度。
+Web 主应用持有会话缓存、执行锁、工具注册表和四个组件的 runtime。主窗口通过 `/api/conversation` 交流和提交后台任务，工程运行期间可继续对话。后台工程队列保持串行执行，并与直接工程 API 共用执行锁；原生角色与工具交接按顺序执行，数值工具内部仍可使用已有的工程批处理。
 
 LLM 调用经网络连接到所配置的端点。本地模型按组件需要加载和缓存。NUMECA、CFX、Fluent 等由工程适配器启动为外部进程，状态和输出由 runtime 管理。Viewer 和 CFD 监控通过容器注入的 launcher 按需启动，当前后台服务器实现使用线程；独立 Viewer CLI 也可启动自己的进程。
 
@@ -124,7 +124,9 @@ src/engine_agent/
 
 ## 5. 一轮请求怎样执行
 
-`POST /api/chat` 和 `POST /api/chat/stream` 连接同一处理入口。HTTP 返回本轮结果，原生图事件与工程进度经现有 SSE 通路发送。
+主界面使用 `POST /api/conversation`。对话总师回答普通问题，将完整工程目标交给后台任务，并立即返回任务编号；依赖步骤和跨部件协作保留在同一任务内。`GET /api/tasks` 返回当前会话的任务记录，`POST /api/tasks/<task_id>/reply` 定向恢复该任务的追问或求解确认，`cancel` 取消其后续步骤。每项任务有独立执行记录和可展开的答复区域，目前没有为每个专家提供独立的长期聊天窗口。
+
+原有 `POST /api/chat` 和 `POST /api/chat/stream` 保留直接执行行为，连接同一处理入口。HTTP 返回本轮结果，原生图事件与工程进度经现有 SSE 通路发送。以下为直接执行流程：
 
 ```mermaid
 sequenceDiagram
@@ -437,9 +439,11 @@ flowchart TD
 
 新请求的业务快照使用 `accepted`、`waiting`、`terminal` 等阶段记录用户可见状态；旧数据中仍可能存在 `planned`、`before_tool`、`after_tool`。关键保存使用事务与 revision 检查，启动恢复协调运行记录和本机产物。
 
-图执行状态单独存放于 `var/runtime/state/agent_graph.sqlite3`，由官方 `SqliteSaver` 管理，线程 ID 对应 `session_id`。`interrupt()` 追问和求解确认从该库通过 `Command(resume=...)` 恢复，避免与业务库同名表冲突。旧会话首次进入新图时加载历史及已完成结果，忽略旧待执行队列和旧求解授权；原生取消丢弃待恢复图线程，不自动重放工程调用。
+图执行状态单独存放于 `var/runtime/state/agent_graph.sqlite3`，由官方 `SqliteSaver` 管理。直接执行的线程 ID 对应 `session_id`，后台任务的线程 ID 对应 `task_id`；工程上下文仍使用原 `session_id`，保留方案和产物归属。后台任务以 `runs.kind=agent_task` 保存目标、状态和展示结果，完成反馈追加到主会话历史。重启后未完成的执行不会自动重放，待回答任务可通过定向答复恢复。
 
-仅真实待回答的 interrupt 进入恢复分支；模型异常后收到的新消息会终止旧待执行链，再按最新指令规划，保留历史和已完成工具事实。移入回收站与恢复保留图状态；永久清除会话时，Web 和 CLI 统一清除对应 thread 的所有子图 checkpoint 和中间写入，图清理失败时保留回收站记录和文件。
+`interrupt()` 追问和求解确认从图数据库通过 `Command(resume=...)` 恢复，避免与业务库同名表冲突。旧会话首次进入新图时加载历史及已完成结果，忽略旧待执行队列和旧求解授权；原生取消丢弃待恢复图线程，不自动重放工程调用。后台任务的确认不会由无关的主对话自动恢复。
+
+仅真实待回答的 interrupt 进入恢复分支；模型异常后收到的新消息会终止旧待执行链，再按最新指令规划，保留历史和已完成工具事实。移入回收站与恢复保留图状态；永久清除会话时，Web 和 CLI 统一清除主线程及所属后台任务线程的所有子图 checkpoint 和中间写入，图清理失败时保留回收站记录和文件。
 
 ### 8.3 执行上下文与 LLM 上下文
 

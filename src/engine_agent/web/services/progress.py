@@ -73,6 +73,18 @@ class ProgressBroker:
             {"type": "resync_required", "stage": "resync_required", "sequence": sequence}
         )
 
+    def latest_event(
+        self, session_id: str, turn_id: str, *, stage: str | None = None
+    ) -> dict[str, Any]:
+        """后台任务卡片读取最近一次进度，不影响任何 SSE 订阅。"""
+        key = self._channel_key(session_id, turn_id)
+        with self._lock:
+            for serialized in reversed(self.backlogs.get(key, ())):
+                event = json.loads(serialized)
+                if stage is None or event.get("stage") == stage:
+                    return event
+            return {}
+
     def snapshot(self, session_id: str, turn_id: str | None = None) -> dict[str, Any]:
         key = self._channel_key(session_id, turn_id)
         with self._lock:

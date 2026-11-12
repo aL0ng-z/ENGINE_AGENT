@@ -1555,7 +1555,7 @@ async function sendMessage() {
         // 获取当前语言设置
         const currentLanguage = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
 
-        const response = await fetch('/api/chat', {
+        const response = await fetch('/api/conversation', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
