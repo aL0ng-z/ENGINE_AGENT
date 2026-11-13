@@ -66,14 +66,14 @@ COMMAND FILE:
   CFX Pre Version = {cfx_version}
 END
 
->load filename={base}, mode=def, recoverSession=no, replaceFlow=yes, overwrite=yes
+>load filename="{base}", mode=def, recoverSession=no, replaceFlow=yes, overwrite=yes
 > update
 >gtmAction, op=deleteComposite, {_COMPOSITES}
 >gtmAction, op=deleteAssembly, Assembly,Assembly 2,Assembly 3
 > update
->gtmImport filename={cgns}, type=CGNS, units=mm, genOpt= -n, specOpt= -P -E -c -f -i0, nameStrategy= Assembly
+>gtmImport filename="{cgns}", type=CGNS, units=mm, genOpt= -n, specOpt= -P -E -c -f -i0, nameStrategy= Assembly
 > update
->writeCaseFile filename={output},operation=write def file
+>writeCaseFile filename="{output}",operation=write def file
 > update
 """
 
@@ -117,7 +117,7 @@ def render_centrifugal_ccl(
     return text
 
 
-def read_centrifugal_ccl_config(path: str | Path) -> dict[str, float | int]:
+def read_centrifugal_ccl_config(path: str | Path) -> dict[str, float | int | str]:
     """读取已发布 CCL 的实际工况；旧文件缺失的字段不由新请求补齐。"""
 
     source = Path(path)
@@ -137,6 +137,11 @@ def read_centrifugal_ccl_config(path: str | Path) -> dict[str, float | int]:
         match = re.search(rf"^\s*{label}\s*=\s*([-+\d.eE]+)", text, re.MULTILINE)
         if match is not None:
             result[key] = convert(match.group(1))
+    from .solver_settings import read_cfx_turbulence_model
+
+    turbulence = read_cfx_turbulence_model(text)
+    if turbulence is not None:
+        result["turbulence_model"] = turbulence
     return result
 
 

@@ -17,7 +17,6 @@ EDITABLE_FIELDS = {
     "cfx_solve_partitions": int,
     "cfx_min_iterations": int,
     "cfx_max_iterations": int,
-    "cfd_max_concurrency": int,
     "cfx_turbulence_model": str,
     "cfx_inlet_total_pressure_atm": float,
     "cfx_inlet_total_temperature_k": float,
@@ -26,7 +25,6 @@ EDITABLE_FIELDS = {
     "design_top_k": int,
     "design_batch_size": int,
     "design_timesteps": int,
-    "structural_max_concurrency": int,
 }
 READ_ONLY_FIELDS = (
     "context_window_tokens",

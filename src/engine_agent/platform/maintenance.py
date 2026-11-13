@@ -207,12 +207,18 @@ class StorageMaintenance:
                     )
 
         recovered_runs: list[str] = []
+        failed_publications: list[str] = []
         registered_artifacts: list[str] = []
         cleaned_design_promotions: list[str] = []
         for recovery_status in ("running", "interrupted"):
             for run in self.repository.list_runs(status=recovery_status):
+                if run.get("kind") == "agent_task":
+                    continue  # 后台任务只保存业务状态/图线程，没有工程发布目录。
                 recovered = self._recover_published_run(run)
                 if recovered is None:
+                    current = self.repository.get_run(run["run_id"])
+                    if current and current["status"] == "failed":
+                        failed_publications.append(str(run["run_id"]))
                     cleaned = self.rollback_incomplete_design_promotion(run)
                     if cleaned is not None:
                         cleaned_design_promotions.append(cleaned)
@@ -230,11 +236,14 @@ class StorageMaintenance:
                 len(marked_missing)
                 + len(registered_artifacts)
                 + len(recovered_runs)
+                + len(failed_publications)
                 + len(cleaned_design_promotions)
             ),
         }
         if cleaned_design_promotions:
             report["cleaned_design_promotions"] = sorted(cleaned_design_promotions)
+        if failed_publications:
+            report["failed_publications"] = sorted(failed_publications)
         return report
 
     def recover_visualizations(
@@ -1097,6 +1106,15 @@ class StorageMaintenance:
 
         marker_path = self._contained(self.run_manager.completion_marker_path(run_id))
         if not marker_path.exists():
+            # 无完成标记的半发布结果不能恢复为成功；保留文件供诊断，解除遗留锁。
+            lock = self._contained(self.run_manager.publication_lock_path(run_id))
+            if lock.exists():
+                self._reject_link(lock)
+                self.repository.update_run(
+                    run_id, status="failed", error="publication interrupted before completion marker",
+                    finished_at=self._utc_now().isoformat(),
+                )
+                self.run_manager.clear_publication_lock(run_id)
             return None
         self._reject_link(marker_path)
         if not marker_path.is_file() or marker_path.stat().st_size > 64 * 1024:
@@ -1444,6 +1462,8 @@ class StorageMaintenance:
             if run_id:
                 artifacts_by_run.setdefault(str(run_id), []).append(artifact)
         for run in self.repository.list_runs():
+            if run.get("kind") == "agent_task":
+                continue  # 不能把 task_* 任务记录当作 r_* 工程目录清理。
             status = str(run.get("status") or "")
             age = now - self._run_timestamp(run)
             if status in _SUCCESSFUL_RUN_STATUSES and age >= self.policy.successful_work_age:

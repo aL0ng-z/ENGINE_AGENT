@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from engine_agent.orchestration.adapters.langgraph.native_graph import TurnResult
 from engine_agent.bootstrap import create_application_container
 from engine_agent.platform import Settings
 from engine_agent.web.app import create_app
@@ -43,7 +44,7 @@ class _Workflow:
         return True
 
     def converse(self, state, **kwargs):
-        return "fake response"
+        return TurnResult(status="completed", summary=("fake response"))
 
     def run_turn(self, state, **kwargs):
         if self.mode == "exception":

@@ -17,7 +17,7 @@ def context(container, session="owner", execution="request"):
     return container.execution_context(session_id=session, execution_id=execution)
 
 
-def source_run(container, *, valid=True, published=True, point_status="success"):
+def source_run(container, *, valid=True, published=True, point_status="success", rotation_speed=None):
     run = begin_component_run(context(container), component_id="turbine", kind="simulation")
     for name in (
         "geometry/blade.geomTurbo",
@@ -35,6 +35,7 @@ def source_run(container, *, valid=True, published=True, point_status="success")
             include_all_files=True,
             result_metadata={
                 "cfd_design_point": {
+                    "condition": {"rotation_speed_rpm": rotation_speed},
                     "execution_status": point_status,
                     "performance": {
                         "massflow": 0.86,

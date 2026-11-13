@@ -15,7 +15,7 @@ from ..paths import current_cfd_paths as CFDPaths
 from ..paths import current_versioned_paths as VersionedPaths
 from .adapter import CfxRunner, cfx_solve_error_detail
 from .centrifugal import read_centrifugal_ccl_config, render_centrifugal_ccl
-from .solver_settings import resolve_iteration_limits
+from .solver_settings import apply_cfx_solver_settings, resolve_iteration_limits
 from .atomic_solve import _clear_stale_solver_outputs
 from .atomic_stop import start_cfx5_stop
 from .control import stop_request_started_at
@@ -276,7 +276,7 @@ def _run_cfd_solve(
             minimum, maximum = resolve_iteration_limits(runtime.settings, max_iterations)
             pressure = 1.8010919 if outlet_pressure is None else outlet_pressure
             private_ccl.write_text(
-                render_centrifugal_ccl(
+                apply_cfx_solver_settings(render_centrifugal_ccl(
                     Path(runtime.paths.cfx_seed_dir) / "centrifugal_template.ccl",
                     outlet_pressure_atm=pressure,
                     rotation_speed_rpm=runtime.settings.compressor_rotation_speed_rpm,
@@ -284,7 +284,8 @@ def _run_cfd_solve(
                     inlet_total_temperature_k=runtime.settings.cfx_inlet_total_temperature_k,
                     minimum_iterations=minimum,
                     maximum_iterations=maximum,
-                ),
+                ), min_iterations=minimum, max_iterations=maximum,
+                    turbulence_model=runtime.settings.cfx_turbulence_model),
                 encoding="utf-8",
             )
         else:

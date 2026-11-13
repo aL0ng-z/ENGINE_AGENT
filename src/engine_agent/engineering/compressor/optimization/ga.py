@@ -35,7 +35,7 @@ def run_ga(
     crossover_probability = 0.7
     if seed is None:
         seed = int(time.time()) % 10000
-    np.random.seed(seed)
+    rng = np.random.default_rng(seed)
 
     sampler = qmc.LatinHypercube(d=NUM_PARAMS, seed=seed)
     population = np.array([init_params.copy()] + list(sampler.random(n=pop_size - 1)))
@@ -76,13 +76,13 @@ def run_ga(
         trials: list[np.ndarray] = []
         for index in range(pop_size):
             candidates = [candidate for candidate in range(pop_size) if candidate != index]
-            a, b, c = np.random.choice(candidates, 3, replace=False)
+            a, b, c = rng.choice(candidates, 3, replace=False)
             mutant = population[a] + mutation_factor * (population[b] - population[c])
             mutant = np.clip(mutant, 0, 1)
             trial = population[index].copy()
-            cross_points = np.random.rand(NUM_PARAMS) < crossover_probability
+            cross_points = rng.random(NUM_PARAMS) < crossover_probability
             if not np.any(cross_points):
-                cross_points[np.random.randint(NUM_PARAMS)] = True
+                cross_points[rng.integers(NUM_PARAMS)] = True
             trial[cross_points] = mutant[cross_points]
             trials.append(trial)
 

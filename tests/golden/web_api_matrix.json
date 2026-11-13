@@ -10,7 +10,8 @@
         "requires_user_input": "boolean",
         "turn_id": "string",
         "type": "string",
-        "workflow_status": "string"
+        "workflow_status": "string",
+        "issues": "array"
       },
       "id": "conversation_response",
       "method": "POST",
@@ -978,19 +979,16 @@
     },
     {
       "fields": {
-        "error": "string",
-        "type": "string"
+        "message": "string",
+        "status": "string"
       },
-      "headers": {
-        "Retry-After": "5"
-      },
-      "id": "session_restore_busy",
+      "id": "session_restore_missing_during_engineering",
       "method": "POST",
       "mimetype": "application/json",
       "path": "/api/sessions/golden-restore/restore",
       "route": "/api/sessions/<session_id>/restore",
       "scenario": "busy",
-      "status": 409
+      "status": 404
     },
     {
       "fields": {

@@ -14,10 +14,28 @@ from ._shared import system_busy_response
 blueprint = Blueprint("engine_agent_config", __name__)
 
 
+def _begin_update(services):
+    runtime = services.runtime_config
+    if not runtime.lifecycle_lock.acquire(blocking=False):
+        return False
+    if not services.state.begin_exclusive():
+        runtime.lifecycle_lock.release()
+        return False
+    if runtime.active_requests or services.background_tasks.has_pending_tasks():
+        _end_update(services)
+        return False
+    return True
+
+
+def _end_update(services):
+    services.state.end_exclusive()
+    services.runtime_config.lifecycle_lock.release()
+
+
 @blueprint.route("/api/config", methods=["POST"])
 def update_config():
     services = get_web_services()
-    if not services.state.begin_exclusive():
+    if not _begin_update(services):
         return system_busy_response()
     try:
         data = request.get_json(silent=True)
@@ -40,7 +58,7 @@ def update_config():
             sanitize_public_payload({"success": False, "error": f"配置失败: {str(exc)}"})
         ), 502
     finally:
-        services.state.end_exclusive()
+        _end_update(services)
 
 
 @blueprint.route("/api/config/runtime", methods=["GET", "PATCH"])
@@ -48,7 +66,7 @@ def runtime_settings():
     services = get_web_services()
     if request.method == "GET":
         return jsonify(services.runtime_config.engineering_settings())
-    if not services.state.begin_exclusive():
+    if not _begin_update(services):
         return system_busy_response()
     try:
         if services.background_tasks.has_pending_tasks():
@@ -64,7 +82,7 @@ def runtime_settings():
             return jsonify(success=False, error="无法保存 .env，原配置继续生效，请检查文件写入权限"), 500
         return jsonify(success=True, **payload)
     finally:
-        services.state.end_exclusive()
+        _end_update(services)
 
 
 __all__ = ["blueprint"]

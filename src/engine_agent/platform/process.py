@@ -203,7 +203,10 @@ class RunningCommand:
             return "", ""
         input_text = None if self._input_sent else self.spec.input_text
         self._input_sent = self._input_sent or input_text is not None
-        stdout, stderr = self._process.communicate(input=input_text)
+        try:
+            stdout, stderr = self._process.communicate(input=input_text, timeout=5.0)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("process output pipes remained open after launcher exit; tree cleanup unconfirmed") from exc
         self._stdout = stdout or ""
         self._stderr = stderr or ""
         self._communicated = True
@@ -293,9 +296,7 @@ class RunningCommand:
             else:
                 self._process.wait(timeout=effective_timeout)
         except subprocess.TimeoutExpired:
-            self._terminate_process(grace_seconds=5.0)
-            self._collect_output()
-            return self._complete(timed_out=True, terminated=True, returncode=None)
+            return self.terminate_tree(timed_out=True)
         return self._complete()
 
     def _terminate_process(self, *, grace_seconds: float) -> None:
@@ -341,6 +342,8 @@ class RunningCommand:
         with self._lock:
             was_running = self.running
             if not was_running:
+                if timed_out:
+                    raise RuntimeError("launcher exited before timed-out process tree cleanup was confirmed")
                 return self._complete()
 
             if os.name != "nt":
@@ -381,9 +384,9 @@ class RunningCommand:
             return self._complete(terminated=True, timed_out=timed_out)
 
     def cancel(self, *, grace_seconds: float = 5.0) -> CommandResult:
-        """Alias for ``terminate`` used by cancellation-aware adapters."""
+        """停止请求对应的整个进程树。"""
 
-        return self.terminate(grace_seconds=grace_seconds)
+        return self.terminate_tree(timeout_seconds=max(1.0, grace_seconds))
 
 
 class CommandRunner:
@@ -408,69 +411,7 @@ class CommandRunner:
         return tuple(path.resolve() for path in resolved if not path.exists())
 
     def run(self, spec: CommandSpec) -> CommandResult:
-        effective_dry_run = self.dry_run or spec.dry_run
-        argv = tuple(spec.argv)
-        if effective_dry_run:
-            result = CommandResult(
-                argv=argv,
-                returncode=None,
-                stdout="",
-                stderr="",
-                duration_seconds=0.0,
-                dry_run=True,
-            )
-            return result.check_returncode() if spec.check else result
-
-        environment = dict(self.base_env)
-        if spec.env:
-            environment.update(spec.env)
-
-        started = time.perf_counter()
-        try:
-            completed = subprocess.run(
-                argv,
-                cwd=None if spec.cwd is None else os.fspath(spec.cwd),
-                env=environment,
-                timeout=spec.timeout,
-                check=False,
-                shell=False,
-                capture_output=spec.capture_output,
-                stdout=subprocess.DEVNULL if spec.discard_output else None,
-                stderr=subprocess.DEVNULL if spec.discard_output else None,
-                input=spec.input_text,
-                text=True,
-                encoding=spec.encoding,
-                errors="replace",
-                creationflags=spec.creationflags,
-            )
-            result = CommandResult(
-                argv=argv,
-                returncode=completed.returncode,
-                stdout=completed.stdout or "",
-                stderr=completed.stderr or "",
-                duration_seconds=time.perf_counter() - started,
-                missing_outputs=self._missing_outputs(spec),
-            )
-        except subprocess.TimeoutExpired as exc:
-            result = CommandResult(
-                argv=argv,
-                returncode=None,
-                stdout=_stringify_output(exc.stdout, spec.encoding),
-                stderr=_stringify_output(exc.stderr, spec.encoding),
-                duration_seconds=time.perf_counter() - started,
-                timed_out=True,
-            )
-        except OSError as exc:
-            result = CommandResult(
-                argv=argv,
-                returncode=None,
-                stdout="",
-                stderr="",
-                duration_seconds=time.perf_counter() - started,
-                launch_error=str(exc),
-            )
-
-        return result.check_returncode() if spec.check else result
+        return self.start(spec).wait()
 
     def start(self, spec: CommandSpec) -> RunningCommand:
         """Start a controlled shell-free command for polling/cancellation."""

@@ -183,8 +183,9 @@ F 依赖于 22 个整数决策变量 [x1, x2, ..., x22]，范围：x1-x22 ∈ [0
         raise ValueError(
             f"LLM response dimension error: expected {NUM_PARAMS} parameters, got {len(values)}"
         )
-    if max(values) > 1:
-        values = [value / 1000.0 for value in values]
+    if not all(np.isfinite(value) and 0 <= value <= 1000 for value in values):
+        raise ValueError("LLM parameter vector must contain finite values in [0, 1000]")
+    values = [value / 1000.0 for value in values]
     if verbose:
         print("    [LLM] Successfully obtained new mean vector")
     return np.clip(values, 0, 1)
@@ -226,7 +227,7 @@ def run_llm(
     reward_history: list[dict[str, Any]] = []
     if seed is None:
         seed = int(time.time()) % 10000
-    np.random.seed(seed)
+    rng = np.random.default_rng(seed)
 
     for generation in range(1, max_gen + 1):
         if check_cancelled is not None:
@@ -255,7 +256,7 @@ def run_llm(
             )
             samples = [best_params.copy()]
             samples.extend(
-                np.clip(np.random.normal(current_mean, 0.05), 0, 1) for _ in range(pop_size - 1)
+                np.clip(rng.normal(current_mean, 0.05), 0, 1) for _ in range(pop_size - 1)
             )
         sample_arrays = [np.array(sample) for sample in samples]
         performances = batch_evaluator(sample_arrays)

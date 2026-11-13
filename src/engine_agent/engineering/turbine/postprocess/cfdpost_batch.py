@@ -119,7 +119,7 @@ def render_table_session(state_file: Path, output_csv: Path, table_name: str) ->
         "COMMAND FILE:\n"
         "  CFX Post Version = 21.2\n"
         "END\n\n"
-        f">readstate filename={state_file.as_posix()}, mode=append, load=false, "
+        f'>readstate filename="{state_file.as_posix()}", mode=append, load=false, '
         "keepexpressions=true\n"
         "> update\n\n"
         f"TABLE:{table_name}\n"
@@ -128,7 +128,7 @@ def render_table_session(state_file: Path, output_csv: Path, table_name: str) ->
         "  Table Export Trailing Separators = True\n"
         "  Table Export Separator = Comma\n"
         "END\n"
-        f">table save={output_csv.as_posix()}, name={table_name}\n\n"
+        f'>table save="{output_csv.as_posix()}", name={table_name}\n\n'
         ">quit\n"
     )
 

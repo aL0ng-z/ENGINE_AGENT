@@ -20,10 +20,19 @@ from engine_agent.tooling import TaskStatus
 
 _CCL = """FLOW: Flow Analysis 1
   DOMAIN: impeller
+    TURBULENCE MODEL:
+      Option = SST
+    END
   END
   DOMAIN: diff_rad
+    TURBULENCE MODEL:
+      Option = SST
+    END
   END
   DOMAIN: diff_ax
+    TURBULENCE MODEL:
+      Option = SST
+    END
   END
   SOLVER CONTROL:
     CONVERGENCE CONTROL:
@@ -61,7 +70,8 @@ def stack(tmp_path):
 
 def _context(container, turn):
     container.session_repository.begin_turn("review", turn, status="running")
-    return container.execution_context(session_id="review", execution_id=turn, turn_id=turn)
+    return container.execution_context(session_id="review", execution_id=turn, turn_id=turn,
+        metadata={"settings": container.component_runtime("compressor").settings})
 
 
 def _publish_case(container, *, name="centrifugal_scheme1_v1", manifest=False, ambiguous=False):

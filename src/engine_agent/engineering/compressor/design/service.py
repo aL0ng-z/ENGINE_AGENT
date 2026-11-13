@@ -116,15 +116,17 @@ def _generate_candidates(
     condition_min = np.asarray(normalisation["condition_min"], dtype=np.float32)
     condition_max = np.asarray(normalisation["condition_max"], dtype=np.float32)
     condition = (target - condition_min) / (condition_max - condition_min + 1.0e-12)
-    if random_seed is not None:
-        torch.manual_seed(int(random_seed))
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(int(random_seed))
+    generator = torch.Generator(device=next(model.parameters()).device)
+    if random_seed is None:
+        generator.seed()
+    else:
+        generator.manual_seed(int(random_seed))
     normalized = model.sample(
         condition,
         n_samples=n_samples,
         guidance_scale=None,
         steps=sampling_steps,
+        generator=generator,
     )
     geometry_min = np.asarray(normalisation["geometry_min"], dtype=np.float32)
     geometry_max = np.asarray(normalisation["geometry_max"], dtype=np.float32)

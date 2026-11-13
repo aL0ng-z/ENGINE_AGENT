@@ -22,26 +22,6 @@ function getLocalAgentInfo() {
 // 兼容性：保留 agentInfo 变量供旧代码使用
 let agentInfo = getLocalAgentInfo();
 
-function componentDisplayName(componentId) {
-    const lang = typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh';
-    const names = lang === 'en'
-        ? {
-            chief: 'Chief',
-            performance: 'Overall',
-            compressor: 'Compressor',
-            turbine: 'Turbine',
-            combustion: 'Combustor'
-        }
-        : {
-            chief: '\u603b\u5e08',
-            performance: '总体',
-            compressor: '压气机',
-            turbine: '涡轮',
-            combustion: '燃烧室'
-        };
-    return names[String(componentId || '')] || '';
-}
-
 function componentAwareAgentInfo(agentId, componentId) {
     const role = String(agentId || '').split('.')[0];
     const specialty = String(agentId || '').split('.')[1];

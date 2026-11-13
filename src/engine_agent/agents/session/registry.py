@@ -51,17 +51,16 @@ class SessionRegistry:
         safe_id = self.context.resolve(session_id)
         with self._lock:
             instance = self._instances.get(safe_id)
-            if instance is None:
-                payload = self.store.load(safe_id)
-                instance = (
-                    ConversationMemory.from_dict(payload)
-                    if payload is not None
-                    else ConversationMemory()
-                )
-                self._instances[safe_id] = instance
-                self._evict_locked()
-            else:
+            if instance is not None:
                 self._instances.move_to_end(safe_id)
+                return instance
+        # 磁盘读取与反序列化不占全局缓存锁；竞争加载只发布一个实例。
+        payload = self.store.load(safe_id)
+        loaded = ConversationMemory.from_dict(payload) if payload is not None else ConversationMemory()
+        with self._lock:
+            instance = self._instances.setdefault(safe_id, loaded)
+            self._instances.move_to_end(safe_id)
+            self._evict_locked()
             return instance
 
     def set(
@@ -89,7 +88,9 @@ class SessionRegistry:
 
     def save(self, session_id: str) -> str:
         safe_id = validate_session_id(session_id)
-        return self.store.save(safe_id, self.get(safe_id).snapshot())
+        memory = self.get(safe_id)
+        with memory._lock:
+            return self.store.save(safe_id, memory.snapshot())
 
     def load(self, session_id: str) -> Optional[ConversationMemory]:
         safe_id = validate_session_id(session_id)

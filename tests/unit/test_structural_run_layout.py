@@ -19,6 +19,7 @@ from engine_agent.tooling import TaskResult, TaskStatus, ToolSpec
 
 class _Input(BaseModel):
     value: int = 1
+    rotation_speed: float | None = None
 
 
 class _StructuralRunner:
@@ -174,6 +175,7 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
         "verdict": "not_evaluated",
     }
     assert result.data["conditions"] == {
+        "material_mode": "override",
         "rotation_speed_rpm": 22080.0,
         "rotation_speed_rad_s": 22080 * 2 * 3.141592653589793 / 60,
         "density_kg_m3": 7850,
@@ -235,6 +237,7 @@ def test_managed_structural_solver_uses_scratch_and_publishes_only_clean_results
         geometry_bytes
     ).hexdigest()
     assert input_manifest["conditions"] == {
+        "material_mode": "override",
         "rotation_speed_rpm": 22080.0,
         "rotation_speed_rad_s": 22080 * 2 * 3.141592653589793 / 60,
         "density_kg_m3": 7850,

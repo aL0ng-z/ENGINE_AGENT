@@ -66,6 +66,10 @@ def web_main(argv: Sequence[str] | None = None) -> int:
         from engine_agent.web.factory import create_app
 
         application = create_app(container=container)
+        if arguments.host and host not in {"0.0.0.0", "::"}:
+            application.config["TRUSTED_HOSTS"] = list(dict.fromkeys(
+                [*(application.config.get("TRUSTED_HOSTS") or []), host]
+            ))
         application.run(
             host=host,
             port=port,
@@ -213,8 +217,13 @@ def storage_main(argv: Sequence[str] | None = None) -> int:
 
     _harden_console()
     arguments = _storage_parser().parse_args(argv)
+    owner = None
     try:
         maintenance = _storage_maintenance()
+        if arguments.command == "reconcile" or getattr(arguments, "apply", False):
+            from .platform.runtime_owner import RuntimeOwner
+
+            owner = RuntimeOwner.acquire(maintenance.runtime_paths.data_dir)
         if arguments.command == "inspect":
             result = maintenance.inspect()
         elif arguments.command == "reconcile":
@@ -241,6 +250,9 @@ def storage_main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    finally:
+        if owner is not None:
+            owner.close()
     print(
         json.dumps(
             {"ok": True, **result},

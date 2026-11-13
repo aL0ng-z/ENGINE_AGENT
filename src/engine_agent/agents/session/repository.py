@@ -347,9 +347,13 @@ class SqliteSessionRepository:
         *,
         include_archived: bool = False,
         include_trashed: bool = False,
+        session_id: str | None = None,
     ) -> List[Dict[str, Any]]:
         clauses: list[str] = []
         parameters: list[Any] = []
+        if session_id is not None:
+            clauses.append("s.session_id = ?")
+            parameters.append(validate_session_id(session_id))
         if not include_archived:
             clauses.append("s.status <> 'archived'")
         if not include_trashed:
@@ -384,6 +388,11 @@ class SqliteSessionRepository:
         finally:
             connection.close()
         return [self._session_summary(row) for row in rows]
+
+    def get_session_summary(self, session_id: str) -> Dict[str, Any] | None:
+        """只解码目标会话，供历史和监控投影使用。"""
+        rows = self.list(session_id=session_id, include_archived=True, include_trashed=True)
+        return rows[0] if rows else None
 
     def list_sessions(
         self,
@@ -442,7 +451,11 @@ class SqliteSessionRepository:
             continuation = {
                 "stage": row["checkpoint_stage"],
                 "revision": row["checkpoint_revision"],
-                "resumable": row["checkpoint_stage"] == "waiting",
+                "resumable": (
+                    row["checkpoint_stage"] == "waiting"
+                    and isinstance(state, Mapping)
+                    and bool(state.get("native_checkpointing"))
+                ),
             }
             if isinstance(state, Mapping):
                 for key in (

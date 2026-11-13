@@ -157,7 +157,10 @@ def _load_resources(
             device=session.device,
             checkpoint=checkpoint,
         )
-        session.cache.clear()
+        # 生成模型共享同一缓存；仅淘汰旧的 ViT 条目。
+        for cache_key in list(session.cache):
+            if isinstance(cache_key, tuple) and not str(cache_key[0]).startswith("fm_cfg:"):
+                session.cache.pop(cache_key, None)
         session.cache[key] = resources
         return resources
 

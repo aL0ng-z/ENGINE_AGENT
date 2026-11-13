@@ -89,8 +89,9 @@ def _arguments(tool, messages):
     if tool == "blade_design_tool":
         return {"MassOut": 0.88, "IsEff2": 0.75, "PressRatio": 4.68, "top_k": 1}
     if tool in {"blade_performance_evaluation_tool", "compressor_geometry_tool"}:
-        params = _latest(messages, "blade_design_tool")["designs"][0]["params_22d"]
-        return {"params_22d": [params] if tool == "blade_performance_evaluation_tool" else params}
+        # 模型只接收方案引用，参数由程序从受管来源补齐。
+        assert _latest(messages, "blade_design_tool")["active_design_ref"]
+        return {}
     if tool in {"blade_visualization_tool", "turbine_visualization_tool"}:
         geometry = (
             "compressor_geometry_tool"
@@ -121,7 +122,8 @@ def _arguments(tool, messages):
         "turbine_performance_evaluation_tool",
         "turbine_simulation_tool",
     }:
-        return {"params_66d": _latest(messages, "turbine_design_tool")["params_66d"]}
+        assert _latest(messages, "turbine_design_tool")["active_design_ref"]
+        return {}
     if tool == "overall_pipeline_summary_tool":
         facts = _facts(messages)
         errors = [
@@ -198,6 +200,24 @@ def _install_fake_tools(container, monkeypatch, *, omit_compressor_performance=F
     space = load_parameter_space()
     turbine_params = [(low + high) / 2 for low, high in zip(space.lower, space.upper)]
     calls = []
+    design_sources = {}
+    from engine_agent.tooling.adapters.request_execution import RequestToolExecution
+
+    original_prepare = RequestToolExecution.prepare_tool_input
+
+    def prepare(execution, component, tool, payload, *, input_refs=None):
+        reference = (input_refs or {}).get(component, {})
+        source = design_sources.get(reference.get("run_id"))
+        if source is None:
+            return original_prepare(execution, component, tool, payload, input_refs=input_refs)
+        # 替身模拟按引用读取工程数据；保留正式 Schema 校验及真实请求调用边界。
+        field = "params_22d" if component == "compressor" else "params_66d"
+        values = dict(payload)
+        if field in execution.registry.get(component, tool).input_model.model_fields:
+            values.setdefault(field, [source] if tool == "blade_performance_evaluation_tool" else source)
+        return original_prepare(execution, component, tool, values, input_refs={})
+
+    monkeypatch.setattr(RequestToolExecution, "prepare_tool_input", prepare)
 
     def handler(spec, payload, context):
         checkpoint = container.session_repository.get_checkpoint(context.session_id)
@@ -275,6 +295,11 @@ def _install_fake_tools(container, monkeypatch, *, omit_compressor_performance=F
             data.update(
                 visualization_path="/api/artifacts/a_0000000000000101",
                 visualization_json_path="/api/artifacts/a_0000000000000102",
+            )
+        if spec.name in {"blade_design_tool", "turbine_design_tool"}:
+            data["active_design_ref"] = {"run_id": run.run_id, "source_run_id": run.run_id}
+            design_sources[run.run_id] = (
+                list(BLADE_22D_BASELINE) if spec.component == "compressor" else turbine_params
             )
         return TaskResult(TaskStatus.SUCCESS, data=data)
 

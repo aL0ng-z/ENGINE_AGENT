@@ -799,7 +799,7 @@
         "callee": "publish",
         "file": "web/services/background_tasks.py",
         "function": "_converse",
-        "line": 381
+        "line": 413
       },
       "source": {
         "event_types": [
@@ -811,11 +811,13 @@
           "progress": "integer",
           "stage": "string",
           "type": "string",
-          "workflow_status": "string"
+          "workflow_status": "dynamic",
+          "issues": "dynamic"
         },
         "stages": [
           "all_complete",
-          "error"
+          "error",
+          "partial"
         ]
       }
     }

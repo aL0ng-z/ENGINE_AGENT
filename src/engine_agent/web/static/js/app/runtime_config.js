@@ -7,7 +7,7 @@
         compressor: ['压气机 CFD 与边界条件', 'Compressor CFD and boundaries'],
         design: ['压气机设计与结构', 'Compressor design and structure'],
         readonly: ['其他生效配置（只读）', 'Other active settings (read only)'],
-        hint: ['保存到 .env，并用于后续任务；工程任务运行或排队时请稍后保存。', 'Save to .env for subsequent tasks. Wait until engineering tasks and the queue are idle.'],
+        hint: ['保存到 .env，并用于后续任务；当前工程任务串行执行，对话、任务运行或排队时请稍后保存。', 'Save to .env for subsequent tasks. Engineering tasks run serially; wait until conversations and tasks are idle.'],
         save: ['保存并生效', 'Save and apply'],
         loading: ['正在读取配置…', 'Loading settings…'],
         saving: ['正在保存…', 'Saving…'],
@@ -26,7 +26,6 @@
             ['cfx_max_iterations', '默认最大迭代次数', 'Default maximum iterations', 1, 1000000],
         ]],
         ['compressor', [
-            ['cfd_max_concurrency', '同时计算的 CFD 任务数', 'Concurrent CFD tasks', 1, 20],
             ['cfx_turbulence_model', '湍流模型', 'Turbulence model'],
             ['cfx_inlet_total_pressure_atm', '入口总压 (atm)', 'Inlet total pressure (atm)', 0, null, 'any'],
             ['cfx_inlet_total_temperature_k', '入口总温 (K)', 'Inlet total temperature (K)', 0, null, 'any'],
@@ -37,7 +36,6 @@
             ['design_top_k', '默认方案数', 'Default candidate count', 1, 20],
             ['design_batch_size', '生成批量', 'Generation batch size', 10, 500],
             ['design_timesteps', '采样步数', 'Sampling steps', 10, 500],
-            ['structural_max_concurrency', '同时计算的结构任务数', 'Concurrent structural tasks', 1, 20],
         ]],
     ];
     const readOnly = [

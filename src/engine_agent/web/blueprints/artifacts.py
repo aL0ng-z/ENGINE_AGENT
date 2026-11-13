@@ -57,14 +57,17 @@ def get_artifact(artifact_id):
                 ),
             }
         )
-    return send_file(
+    active_document = path.suffix.lower() in {".html", ".htm", ".svg"}
+    response = send_file(
         path,
         mimetype=record.get("media_type"),
-        as_attachment=str(request.args.get("download", "")).lower() in {"1", "true", "yes"},
+        as_attachment=active_document or str(request.args.get("download", "")).lower() in {"1", "true", "yes"},
         download_name=record.get("name") or path.name,
         conditional=True,
         etag=record.get("sha256") or True,
     )
+    response.headers["Content-Security-Policy"] = "sandbox"
+    return response
 
 
 @blueprint.route("/api/visualization/history", methods=["GET"])

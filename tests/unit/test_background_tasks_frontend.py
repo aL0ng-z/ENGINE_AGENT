@@ -25,6 +25,7 @@ const nodes = new Map(['backgroundTasks', 'backgroundTaskList'].map(id => [id, n
 const posts = [], messages = [];
 const chatImages = [], galleryItems = [];
 let renders = 0;
+const timers = new Map(); let timerId = 0, runQueries = 0;
 let tasks = [{task_id: 'task_A', turn_id: 'turn_A', goal: '优化', status: 'running', updated_at: '2026-01-01', event: {message: '迭代1'}}];
 let resolveFetch;
 let defer = false;
@@ -33,7 +34,11 @@ const context = vm.createContext({
     sendButton: {disabled: false}, userInput: {value: '我的主对话草稿'},
     progressEventSource: {id: 'main-stream'}, activeProgressTurnId: 'main-turn',
     document: {getElementById: id => nodes.get(id), createElement: () => new Element()},
-    window: {addEventListener() {}, setInterval() {}}, console, Date,
+    window: {addEventListener() {},
+        setTimeout(fn, delay) { timers.set(++timerId, {fn, delay}); return timerId; },
+        clearTimeout(id) { timers.delete(id); }}, console, Date,
+    fetchPersistedSimulationRuns: async () => { runQueries++; return []; },
+    restoreSimulationRuns() {},
     renderMarkdownSafe: text => text,
     rememberLiveComponentWorkspace() {},
     rememberLiveComponentGalleryItem: (component, item) => galleryItems.push({component, ...item}),
@@ -54,6 +59,7 @@ const context = vm.createContext({
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
 (async () => {
     await context.pollBackgroundTasks();
+    assert.equal(timers.size, 1);
     const list = nodes.get('backgroundTaskList');
     assert.equal(list.children.length, 1);
     const card = list.children[0];
@@ -95,8 +101,11 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     assert.equal(galleryItems.length, 1);
     assert.equal(galleryItems[0].component, 'compressor');
     context.isProcessing = false;
+    const finalRunQueries = runQueries;
     await context.pollBackgroundTasks();
     assert.equal(renders, before + 1);
+    assert.equal(timers.size, 0);
+    assert.equal(runQueries, finalRunQueries);
     assert.deepEqual(chatImages, [{id: 'a_1111111111111111', label: '叶高云图'}]);
     await context.pollBackgroundTasks();
     assert.equal(chatImages.length, 1);
@@ -107,6 +116,8 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     resolveFetch({ok: true, json: async () => ({tasks: [{...tasks[0], goal: '旧会话结果'}]})});
     await pending;
     assert.ok(!card.children[0].textContent.includes('旧会话结果'));
+    assert.equal(timers.size, 1);
+    assert.equal([...timers.values()][0].delay, 0);
     defer = false; tasks = [];
     await context.pollBackgroundTasks();
     assert.equal(list.children.length, 0);
@@ -144,3 +155,75 @@ def test_pending_poll_cannot_pass_frontend_assertions(monkeypatch, node_executab
     monkeypatch.setattr(subprocess, "run", pending_poll)
     with pytest.raises(AssertionError, match="JavaScript 断言未全部完成"):
         test_task_progress_preserves_chat_drafts_and_routes_task_reply(node_executable)
+
+
+def test_final_artifact_refresh_retries_and_recovers_on_focus(node_executable):
+    source = Path(__file__).parents[2] / "src/engine_agent/web/static/js/app/background_tasks.js"
+    script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
+class Element {
+    constructor() {this.children = []; this.dataset = {}; this.listeners = {};}
+    append(...items) {this.children.push(...items);}
+    appendChild(item) {this.append(item);}
+    replaceChildren() {this.children = [];}
+    setAttribute() {}
+    addEventListener(name, fn) {this.listeners[name] = fn;}
+}
+const panel = new Element(), list = new Element(), timers = new Map(), listeners = {};
+let timerId = 0, queries = 0, restored = [], fail = true, tasks = [
+    {task_id:'task_A',status:'completed',goal:'geometry',updated_at:'v1',messages:[]}
+];
+const context = vm.createContext({
+    sessionId:'owner', isProcessing:false, Date, console,
+    window:{addEventListener:(name,fn)=>listeners[name]=fn,
+        setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,delay});return timerId;},
+        clearTimeout:id=>timers.delete(id)},
+    document:{createElement:()=>new Element(),getElementById:id=>id==='backgroundTaskList'?list:panel},
+    renderMarkdownSafe:x=>x, addMessage(){}, rememberLiveComponentWorkspace(){},
+    renderLiveComponentWorkspace(){}, artifactUrlFromPayload(){return null;},
+    fetch:async()=>({ok:true,json:async()=>({tasks})}),
+    fetchPersistedSimulationRuns:async()=>{queries++;if(fail)throw Error('temporary 503');return [{run_id:'current'}];},
+    restoreSimulationRuns:runs=>restored.push(runs)
+});
+vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),context);
+async function fire(expectedDelay) {
+    assert.equal(timers.size,1);
+    const [id,item]=[...timers][0];timers.delete(id);
+    assert.equal(item.delay,expectedDelay);await item.fn();
+}
+(async()=>{
+    await context.pollBackgroundTasks();
+    await fire(2000);await fire(4000);await fire(8000);
+    assert.equal(queries,4);assert.equal(timers.size,0);assert.equal(restored.length,0);
+    assert.equal(panel.children[0].hidden,false);
+    fail=false;await listeners.focus();
+    assert.equal(queries,5);assert.equal(restored.length,1);assert.equal(timers.size,0);
+    assert.equal(panel.children[0].hidden,true);
+    await context.pollBackgroundTasks();assert.equal(queries,5);
+
+    // 活跃任务不受终态三次同步上限限制，产物故障时仍更新任务状态。
+    tasks=[{...tasks[0],status:'running',updated_at:'v2'}];fail=true;
+    await context.pollBackgroundTasks();
+    for(let i=0;i<5;i++)await fire(2000);
+    assert.equal(timers.size,1);
+    tasks=[{...tasks[0],status:'completed',updated_at:'v3'}];fail=false;
+    await fire(2000);assert.equal(timers.size,0);
+    assert.ok(list.children[0].children[0].textContent.includes('已完成'));
+
+    // 切会话时旧的终态产物请求尚未完成，不能把旧列表应用到新会话。
+    let resolveOld;
+    tasks=[{...tasks[0],updated_at:'v4'}];
+    context.fetchPersistedSimulationRuns=()=>new Promise(resolve=>resolveOld=resolve);
+    const pending=context.pollBackgroundTasks();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(typeof resolveOld,'function');
+    context.sessionId='new-owner';await context.pollBackgroundTasks();
+    resolveOld([{run_id:'stale'}]);await pending;
+    assert.equal(restored.length,1);
+    tasks=[];await fire(0);assert.equal(timers.size,0);
+    console.log('artifact-refresh-verified');
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run([node_executable, "-e", script, str(source)], capture_output=True, text=True, encoding="utf-8", timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "artifact-refresh-verified" in result.stdout

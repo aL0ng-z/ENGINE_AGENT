@@ -9,9 +9,9 @@ import math
 import os
 import re
 import shutil
-import subprocess
 from datetime import datetime
 from pathlib import Path
+from engine_agent.platform.process import CommandRunner, CommandSpec
 
 from engine_agent.engineering.turbine._project_config import project_root
 
@@ -93,16 +93,12 @@ def write_thermal_material(path: Path, thermal_material: dict) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="ascii")
 
 
-def run_program(command: list[str | Path], work_dir: Path) -> None:
+def run_program(command: list[str | Path], work_dir: Path, *, env=None) -> None:
     environment = dict(os.environ)
     environment["OMP_NUM_THREADS"] = str(STRUCTURAL_CORE_COUNT)
     environment["MKL_NUM_THREADS"] = str(STRUCTURAL_CORE_COUNT)
-    subprocess.run(
-        [str(item) for item in command],
-        cwd=work_dir,
-        check=True,
-        env=environment,
-    )
+    CommandRunner().run(CommandSpec(command, cwd=work_dir, check=True,
+        env=env or environment, timeout=3600, capture_output=False))
 
 
 def require_nonempty(work_dir: Path, *names: str) -> None:
@@ -182,7 +178,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, run_command=None) -> int:
+    execute = run_command or run_program
     args = parse_args(argv)
     geom = args.geom.expanduser().resolve()
     res = args.res.expanduser().resolve()
@@ -192,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     results = run_dir / "results"
 
     for name in ASSET_NAMES:
-        shutil.copy2(ASSETS / name, work / name)
+        shutil.copy2(args.config.expanduser().resolve().parent / name, work / name)
 
     rotor_geom = work / f"{geom.stem}_{config['rotor_row']}.geomTurbo"
     extract_row(geom, rotor_geom, config["rotor_row"])
@@ -218,9 +215,9 @@ def main(argv: list[str] | None = None) -> int:
     write_structural_material(work / "strmat.dat", resolved["material"])
     write_thermal_material(work / "Tmat.dat", resolved["thermal_material"])
 
-    run_program([work / "Blade_DTrans.exe"], work)
+    execute([work / "Blade_DTrans.exe"], work)
     require_nonempty(work, "PSdata.dat", "para.dat")
-    run_program([work / "Blade_mesh.exe"], work)
+    execute([work / "Blade_mesh.exe"], work)
     require_nonempty(work, "FEM_3D20.dat", "bdsurface.dat", "nodeFxyz.dat")
     nodes, elements = read_mesh_shape(work / "FEM_3D20.dat")
 
@@ -234,9 +231,10 @@ def main(argv: list[str] | None = None) -> int:
         cfx["boundary"],
         cfx["variable"],
         cfx["temperature_unit"],
+        run_command=execute,
     )
 
-    run_program(
+    execute(
         [
             work / "TChazhi.exe",
             "--source",
@@ -261,13 +259,13 @@ def main(argv: list[str] | None = None) -> int:
     require_nonempty(work, "TBc.dat", "temperature_mapping_diagnostics.csv")
     mapped_temperature = read_temperature_file(work / "TBc.dat", has_header=True)
 
-    run_program([work / "CacuTemp_3D20.exe"], work)
+    execute([work / "CacuTemp_3D20.exe"], work)
     require_nonempty(work, "Nt.dat")
     volume_temperature = convert_nt_to_rth(
         work / "Nt.dat", work / "nT.rth", nodes
     )
 
-    run_program([work / "Solve_3D20.exe"], work)
+    execute([work / "Solve_3D20.exe"], work)
     require_nonempty(work, "tecplot.plt", "应力计算结果.dat", "file.log")
     log = (work / "file.log").read_text(encoding="gbk", errors="replace")
     if "Solution is done!" not in log or "Cannot open the file nT.rth" in log:

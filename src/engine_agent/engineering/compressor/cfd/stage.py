@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import datetime
 import os
+import math
 from pathlib import Path
 import re
 from typing import Any, Callable, Mapping, Sequence
@@ -168,6 +169,27 @@ def _plan_tasks(
     else:
         start_index = 0
     return tuple(required[start_index:])
+
+
+def _same_solve_conditions(previous, settings, outlet_pressure, max_iterations):
+    """仅工况一致的已发布结果可跳过求解，缺失旧工况不推断相同。"""
+    from .solver_settings import resolve_iteration_limits
+
+    minimum, maximum = resolve_iteration_limits(settings, max_iterations)
+    if str(previous.get("turbulence_model", "")).strip().casefold() != settings.cfx_turbulence_model.strip().casefold():
+        return False
+    requested = {
+        "outlet_pressure": outlet_pressure,
+        "inlet_total_pressure_atm": settings.cfx_inlet_total_pressure_atm,
+        "inlet_total_temperature_k": settings.cfx_inlet_total_temperature_k,
+        "rotation_speed_rpm": settings.compressor_rotation_speed_rpm,
+        "min_iterations": minimum,
+        "max_iterations": maximum,
+    }
+    return all(
+        key in previous and math.isclose(float(previous[key]), float(value), rel_tol=1e-10)
+        for key, value in requested.items()
+    )
 
 
 def execute_cfd_tasks(
@@ -461,6 +483,13 @@ def run_full_simulation(
             else:
                 state = _legacy_state(csv_path, scheme_index, task_timestamp)
 
+            if target_task != "post" and (state.get("has_res") or state.get("has_flowfield")):
+                from ..context import current_compressor_runtime
+
+                force_recalculate = force_recalculate or not _same_solve_conditions(
+                    state.get("config") or {}, current_compressor_runtime().settings,
+                    outlet_pressure, max_iterations,
+                )
             tasks = _plan_tasks(
                 target_task,
                 state,

@@ -2,6 +2,7 @@
 
 from threading import Event
 
+from engine_agent.orchestration.adapters.langgraph.native_graph import TurnResult
 from engine_agent.web.factory import create_app
 from engine_agent.web.services.background_tasks import BackgroundTaskService
 from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
@@ -31,8 +32,8 @@ def test_chat_and_new_tasks_remain_available_during_long_task(isolated_container
     class Workflow:
         def converse(self, state, *, submit_task, **kwargs):
             if state["user_input"].startswith("执行"):
-                return submit_task(state["user_input"])["task_id"]
-            return "可以继续讨论压比"
+                return TurnResult(status="completed", summary=(submit_task(state["user_input"])["task_id"]))
+            return TurnResult(status="completed", summary=("可以继续讨论压比"))
 
         def run_turn(self, state, **kwargs):
             execution = current_tool_execution()
@@ -156,6 +157,19 @@ def test_native_background_confirmation_is_task_scoped(isolated_container, tmp_p
         assert not executed
         assert client.get("/api/tasks?session_id=shared").json["tasks"][0]["status"] == "waiting"
         services.background_tasks.close()
+        before_run = isolated_container.session_repository.get_run(task["task_id"])
+        before_turn = isolated_container.session_repository.get_turn(task["turn_id"])
+        checkpoint_config = {"configurable": {"thread_id": task["task_id"]}}
+        before_checkpoint = workflow.checkpointer.get_tuple(checkpoint_config)
+        services.runtime_config.workflow = None
+        unavailable = client.post(
+            f"/api/tasks/{task['task_id']}/reply", json={"session_id": "shared", "message": "确认"}
+        )
+        assert unavailable.status_code == 503
+        assert isolated_container.session_repository.get_run(task["task_id"]) == before_run
+        assert isolated_container.session_repository.get_turn(task["turn_id"]) == before_turn
+        assert workflow.checkpointer.get_tuple(checkpoint_config) == before_checkpoint
+        assert not executed
         workflow.close()
         workflow = NativeAgentWorkflow(
             settings=None,
@@ -194,9 +208,9 @@ def test_cancelled_queue_does_not_run_and_failure_keeps_chat_available(isolated_
     class Workflow:
         def converse(self, state, *, submit_task, **kwargs):
             return (
-                submit_task(state["user_input"])["task_id"]
+                TurnResult(status="completed", summary=(submit_task(state["user_input"])["task_id"]
                 if state["user_input"].startswith("任务")
-                else "还可以聊天"
+                else "还可以聊天"))
             )
 
         def run_turn(self, state, **kwargs):

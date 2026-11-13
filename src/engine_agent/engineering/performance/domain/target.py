@@ -341,6 +341,10 @@ def derive_component_targets(best_design: Mapping[str, Any]) -> dict[str, Any]:
         "source_candidate_id": int(best_design.get("candidate_id", 0) or 0),
         "mapping_mode": "physical_overall_values_with_training_bounds",
         "clipped_fields": clipped_fields,
+        "warnings": [
+            "燃烧室使用固定部件设计点（继承总体燃料热值），不等同于总体热力站位工况。",
+            *(["部分部件目标已截断到代理模型训练范围，不代表原始总体站位值：" + ", ".join(clipped_fields)] if clipped_fields else []),
+        ],
         "source_overall": {
             "corrected_mass_flow": raw_corrected_flow,
             "compressor_inlet_actual_mass_flow": raw_flow,

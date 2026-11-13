@@ -112,11 +112,8 @@ PostprocessCallable = Callable[[Path], object]
 
 
 def _relative_journal_path(path: Path, root: Path) -> str:
-    try:
-        relative = path.resolve(strict=False).relative_to(root.resolve())
-    except ValueError as exc:
-        raise ValidationError(f"Journal 路径逃逸 Code 根目录：{path}") from exc
-    return "./" + relative.as_posix()
+    # 路径已由资产和运行目录合同校验，绝对路径允许数据盘与代码分离。
+    return path.resolve(strict=False).as_posix().replace('"', r'\"')
 
 
 def load_template(path: Path | str) -> str:
@@ -159,7 +156,7 @@ def render_journal(template: str, case: CaseSpec, paths: ProjectPaths) -> str:
     rendered = _PLACEHOLDER_RE.sub(lambda match: replacements[match.group(1)], template)
     rendered = rendered.replace(
         "; Fluent 24.2 batch template. All paths are relative to the Code directory.",
-        "; Fluent 21.2 batch template. Paths are relative to the EngineAgent project root.",
+        "; Fluent 21.2 batch template. Managed input and output paths are absolute.",
     )
     # Fluent 21.2's ``pick-a-real`` selector depends on the unit printed in the
     # named-expression table.  Omitting it returns ``#f`` even when evaluation
@@ -444,7 +441,7 @@ def _relocate_fluent_sidecars(
     relocated: list[Path] = []
     for pattern in (f"fluent-*-{pid}.trn", f"cleanup-fluent-*-{pid}.bat"):
         for source in root.glob(pattern):
-            if not source.is_file():
+            if not source.is_file() or source.parent == output_dir:
                 continue
             destination = output_dir / source.name
             source.replace(destination)
@@ -528,7 +525,7 @@ def run_case(
         atomic_write_json(status_path, status)
         with log_path.open("w", encoding="utf-8", newline="\n") as log_stream:
             try:
-                process = process_factory(list(prepared.command), **_popen_kwargs(root_path))
+                process = process_factory(list(prepared.command), **_popen_kwargs(output_dir))
             except OSError as exc:
                 process_error = f"Fluent 启动失败：{exc}"
                 log_stream.write(process_error + "\n")
@@ -560,7 +557,7 @@ def run_case(
                         pass
 
         if process is not None:
-            _relocate_fluent_sidecars(root_path, output_dir, process)
+            _relocate_fluent_sidecars(output_dir, output_dir, process)
 
         process_ok = process is not None and process_error is None and return_code == 0
         log_ok = process is not None and stream_complete and not log_failures
@@ -604,7 +601,7 @@ def run_case(
             atomic_write_json(status_path, status)
             with probe_log_path.open("w", encoding="utf-8", newline="\n") as probe_log:
                 try:
-                    probe_process = process_factory(list(probe_command), **_popen_kwargs(root_path))
+                    probe_process = process_factory(list(probe_command), **_popen_kwargs(output_dir))
                 except OSError as exc:
                     probe_error = f"Fluent 性能探针启动失败：{exc}"
                     probe_log.write(probe_error + "\n")
@@ -633,7 +630,7 @@ def run_case(
                         probe_log.flush()
 
             if probe_process is not None:
-                _relocate_fluent_sidecars(root_path, output_dir, probe_process)
+                _relocate_fluent_sidecars(output_dir, output_dir, probe_process)
             _, artifact_checks = check_artifacts(
                 output_dir,
                 prepared.spec.out,

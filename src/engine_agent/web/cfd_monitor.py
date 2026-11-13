@@ -103,6 +103,9 @@ def start_web_monitor(
     }
     stop_event = stop_event or threading.Event()
     app = Flask(__name__)
+    from engine_agent.platform.http_security import install_http_security
+
+    install_http_security(app, host=host, allowed_origins=allowed_cors_origins)
 
     # 使用可变容器存储当前扫描目录，以便 API 运行时可切换
     dir_state = {"current_dir": base_dir}

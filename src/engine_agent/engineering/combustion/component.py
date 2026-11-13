@@ -61,7 +61,7 @@ def build_combustion_component(
 ) -> BuiltCombustionComponent:
     """装配燃烧室组件；Fluent 可执行文件路径由环境变量注入。"""
 
-    paths = ProjectPaths.from_root(settings.project_root)
+    paths = ProjectPaths.from_root(settings.project_root, asset_dir=settings.asset_dir, data_dir=runtime_paths.data_dir)
     configured = settings.environment_value(
         "ENGINE_AGENT_FLUENT_EXE",
         r"C:\Program Files\ANSYS Inc\v212\fluent\ntbin\win64\fluent.exe",

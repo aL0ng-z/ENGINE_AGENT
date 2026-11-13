@@ -34,6 +34,11 @@ class StartupCoordinator:
 
         self.owner.assert_owned(self.runtime_paths.data_dir)
         self.session_repository.mark_running_interrupted()
+        for status in ("queued", "stopping"):
+            for task in self.session_repository.list_runs(kind="agent_task", status=status):
+                with self.session_repository.unit_of_work() as uow:
+                    uow.save_run(run_id=task["run_id"], status="interrupted")
+                    uow.update_turn(task["turn_id"], status="interrupted")
         StorageMaintenance(
             self.runtime_paths,
             self.session_repository,

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from engine_agent.agents.session import use_session_registry
 from engine_agent.application.turns.responses import ChatTurnKind, ChatTurnResponse, conflict
-from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError
+from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError, TurnResult
 from engine_agent.platform.public_payload import sanitize_public_payload, sanitize_public_text
 from engine_agent.tooling.contracts import CancellationToken, ExecutionCancelled
 
@@ -25,6 +25,10 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+class WorkflowUnavailable(RuntimeError):
+    """当前没有可执行任务的工作流；不得消耗已保存的等待位置。"""
+
+
 class BackgroundTaskService:
     def __init__(self, services):
         self.services = services
@@ -35,10 +39,6 @@ class BackgroundTaskService:
         self._conversation_locks = {}
         self._tokens = {}
         self._futures = {}
-        for status in ("queued", "stopping"):
-            for task in self.repository.list_runs(kind="agent_task", status=status):
-                self.repository.update_run(task["run_id"], status="interrupted")
-                self.repository.update_turn(task["turn_id"], status="interrupted")
 
     def close(self):
         self.executor.shutdown(wait=True)
@@ -54,6 +54,12 @@ class BackgroundTaskService:
     def _require_available_session(self, session_id):
         if self.repository.get_session_status(session_id) == "trashed":
             raise ValueError("会话位于回收站，请先恢复")
+
+    def _require_workflow(self):
+        workflow = self.services.runtime_config.workflow
+        if workflow is None:
+            raise WorkflowUnavailable("请先配置 API，再继续后台任务。")
+        return workflow
 
     def _owned_task(self, session_id, task_id):
         self._require_available_session(session_id)
@@ -101,7 +107,9 @@ class BackgroundTaskService:
             execution_id=task_id,
             input_refs=deepcopy(input_refs or state.get("input_refs", {})),
         )
-        with self._lock:
+        with self.services.runtime_config.lifecycle_lock, self._lock:
+            workflow = self._require_workflow()
+            self._require_available_session(state["session_id"])
             with self.repository.unit_of_work() as uow:
                 uow.begin_turn(state["session_id"], turn_id, status="accepted")
                 uow.save_run(
@@ -112,7 +120,7 @@ class BackgroundTaskService:
                     status="queued",
                     metadata={"goal": goal, "state": initial, "messages": []},
                 )
-            self._enqueue(task_id)
+            self._enqueue(task_id, workflow)
         return {
             "task_id": task_id,
             "status": "queued",
@@ -120,7 +128,8 @@ class BackgroundTaskService:
         }
 
     def reply(self, session_id, task_id, message):
-        with self._lock:
+        with self.services.runtime_config.lifecycle_lock, self._lock:
+            workflow = self._require_workflow()
             self._require_available_session(session_id)
             task = self._owned_task(session_id, task_id)
             if task["status"] != "waiting":
@@ -131,7 +140,7 @@ class BackgroundTaskService:
             data["message"] = "已收到回答，等待继续执行"
             self.repository.update_run(task_id, status="queued", metadata=data)
             self.repository.update_turn(task["turn_id"], status="accepted")
-            self._enqueue(task_id)
+            self._enqueue(task_id, workflow)
         return {"task_id": task_id, "status": "queued"}
 
     def cancel(self, session_id, task_id):
@@ -158,14 +167,18 @@ class BackgroundTaskService:
                 if hasattr(workflow, "checkpointer"):
                     workflow.cancel(task_id)
             elif task["status"] in {"running", "stopping"}:
-                self._tokens[task_id].cancel()
-                self.repository.update_run(task_id, status="stopping")
+                token = self._tokens.get(task_id)
+                if token is not None:
+                    token.cancel()
+                    self.repository.update_run(task_id, status="stopping")
+                else:
+                    self.repository.update_run(task_id, status="interrupted")
+                    self.repository.update_turn(task["turn_id"], status="interrupted")
             return {"task_id": task_id, "status": self.repository.get_run(task_id)["status"]}
 
-    def _enqueue(self, task_id):
+    def _enqueue(self, task_id, workflow):
         token = CancellationToken()
         self._tokens[task_id] = token
-        workflow = self.services.runtime_config.workflow
         self._futures[task_id] = self.executor.submit(self._run, task_id, workflow, token)
 
     def _run(self, task_id, workflow, token):
@@ -277,6 +290,9 @@ class BackgroundTaskService:
                 )
 
             with self._lock:
+                if token.is_cancelled:
+                    status, message = "stopped", "已取消任务的后续步骤。"
+                    result.update(workflow_status="stopped", waiting_for_user=False, pending_interaction=None)
                 data["result"] = result
                 data["message"] = message
                 data["messages"].append({"role": "assistant", "content": message})
@@ -363,7 +379,7 @@ class BackgroundTaskService:
                 uow.save_memory(session_id, memory)
                 uow.begin_turn(session_id, turn_id, status="running")
         try:
-            message = workflow.converse(
+            result = workflow.converse(
                 state,
                 history=history,
                 submit_task=lambda goal, **kwargs: self.submit(state, goal, **kwargs),
@@ -373,21 +389,34 @@ class BackgroundTaskService:
                 ],
                 reply_to_task=lambda task_id: self.reply(session_id, task_id, command.user_message),
             )
-            kind, status = ChatTurnKind.COMPLETED, "succeeded"
+            if not isinstance(result, TurnResult):
+                raise TypeError("对话工作流必须返回 TurnResult")
+            outcome = result.status
+            message, issues = result.summary, result.issues
+            kind, status = {
+                "completed": (ChatTurnKind.COMPLETED, "succeeded"),
+                "partial": (ChatTurnKind.PARTIAL, "partial"),
+                "failed": (ChatTurnKind.WORKFLOW_FAILED, "failed"),
+            }[outcome]
+        except WorkflowUnavailable as exc:
+            message = sanitize_public_text(str(exc))
+            kind, status, outcome, issues = ChatTurnKind.UNCONFIGURED, "failed", "failed", [message]
         except Exception as exc:
             message = sanitize_public_text(str(exc))
-            kind, status = ChatTurnKind.INTERNAL_FAILURE, "failed"
+            kind, status, outcome, issues = ChatTurnKind.INTERNAL_FAILURE, "failed", "failed", [message]
         with memory._lock:
             memory.add_assistant_message(message, turn_id=turn_id)
+            memory.current_state.update(workflow_status=outcome, issues=issues)
             with self.repository.unit_of_work() as uow:
                 uow.save_memory(session_id, memory)
-                uow.update_turn(turn_id, status=status)
+                uow.update_turn(turn_id, status=status, error={"issues": issues} if issues else None)
         self.services.progress.publish(
             session_id,
             {
                 "type": "error" if status == "failed" else "complete",
-                "stage": "error" if status == "failed" else "all_complete",
-                "workflow_status": "failed" if status == "failed" else "completed",
+                "stage": "error" if status == "failed" else "partial" if status == "partial" else "all_complete",
+                "workflow_status": outcome,
+                "issues": issues,
                 "message": message,
                 "progress": 100,
             },
@@ -399,9 +428,10 @@ class BackgroundTaskService:
                 {
                     "message": message,
                     "turn_id": turn_id,
-                    "type": "response" if status == "succeeded" else "error",
+                    "type": "error" if status == "failed" else "response",
                     "error": message if status == "failed" else None,
-                    "workflow_status": "completed" if status == "succeeded" else "failed",
+                    "workflow_status": outcome,
+                    "issues": issues,
                     "requires_user_input": False,
                     "planning_mode": state["planning_mode"],
                     "full_access_mode": full_access,

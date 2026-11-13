@@ -8,7 +8,7 @@ import subprocess
 import time
 from typing import Any
 
-from engine_agent.engineering.compressor.cfd.adapter import CfxRunner
+from engine_agent.engineering.compressor.cfd.adapter import CfxRunner, cfx_post_error_detail
 from engine_agent.engineering.compressor.cfd.control import stop_request_started_at
 from engine_agent.engineering.compressor.cfd.solver_settings import (
     CfxSolverSettingsError,
@@ -94,7 +94,7 @@ def run_cfx_post_only(
   CFX Post Version = 21.2
 END
 
->load filename={res_file_path.replace(chr(92), '/')}, force_reload=true
+>load filename="{res_file_path.replace(chr(92), '/')}", force_reload=true
 > turbo init
 
 TABLE:Performance
@@ -112,7 +112,8 @@ TABLE:Performance
   Export Table Only=True
   Table Export Separator=Tab
 END
->table save={perf_file.replace(chr(92), '/')}, name=Performance
+>table save="{perf_file.replace(chr(92), '/')}", name=Performance
+>quit
 """
 
     with open(cse_path, "w", encoding="utf-8") as f:
@@ -141,8 +142,9 @@ END
             return {"error": "CFX后处理超时（超过10分钟）"}
         if post_result.launch_error is not None:
             raise RuntimeError(post_result.launch_error)
-        if post_result.returncode != 0:
-            return {"error": f"CFX后处理失败: {post_result.stderr[:500]}"}
+        semantic_error = cfx_post_error_detail(post_result)
+        if post_result.returncode != 0 or semantic_error:
+            return {"error": f"CFX后处理失败: {(semantic_error or post_result.stderr)[:500]}"}
         if post_result.missing_outputs:
             return {"error": f"CFX后处理未生成性能文件: {perf_file}"}
     except subprocess.TimeoutExpired as exc:
@@ -543,7 +545,7 @@ def run_cfx_characteristic_solve_post(
   CFX Post Version = 21.2
 END
 
->load filename={res_file_path.replace(chr(92), '/')}, force_reload=true
+>load filename="{res_file_path.replace(chr(92), '/')}", force_reload=true
 > turbo init
 
 TABLE:Performance
@@ -561,7 +563,8 @@ TABLE:Performance
   Export Table Only=True
   Table Export Separator=Tab
 END
->table save={perf_file.replace(chr(92), '/')}, name=Performance
+>table save="{perf_file.replace(chr(92), '/')}", name=Performance
+>quit
 """
 
     with open(cse_path, "w", encoding="utf-8") as f:
@@ -594,9 +597,10 @@ END
             return {"error": "CFX后处理超时（超过10分钟）"}
         if post_result.launch_error is not None:
             raise RuntimeError(post_result.launch_error)
-        if post_result.returncode != 0:
+        semantic_error = cfx_post_error_detail(post_result)
+        if post_result.returncode != 0 or semantic_error:
             finish_monitor("error", "CFX 后处理失败")
-            return {"error": f"CFX后处理失败: {post_result.stderr}"}
+            return {"error": f"CFX后处理失败: {semantic_error or post_result.stderr}"}
         if post_result.missing_outputs:
             finish_monitor("error", "CFX 后处理未生成性能文件")
             return {"error": f"CFX后处理未生成性能文件: {perf_file}"}

@@ -165,11 +165,9 @@ class ViewerRuntime:
             not isinstance(artifact_id, str) or not _ARTIFACT_ID_PATTERN.fullmatch(artifact_id)
         ):
             raise ValueError("artifact_id is invalid")
-        runtime = ViewerRuntime.from_settings(
-            self.settings,
-            self.runtime_paths,
-            repository=self.repository,
-        )
+        from copy import copy
+
+        runtime = copy(self)
         runtime.default_artifact_id = artifact_id or self.default_artifact_id
         return runtime
 
@@ -227,6 +225,10 @@ def _register_viewer_state(
     dataset_id = uuid.uuid4().hex
     with runtime.viewer_states_lock:
         now = time.time()
+        for existing_id, state in runtime.viewer_states.items():
+            if state.processor is processor and state.artifact_id == artifact_id:
+                state.last_access = now
+                return existing_id
         expired = [
             key
             for key, state in runtime.viewer_states.items()
@@ -412,8 +414,15 @@ def load_artifact(
 
     runtime = _viewer_runtime(runtime)
     directory = resolve_artifact_directory(artifact_id, runtime)
+    # 来源仍逐次验证；仅复用已解析网格，不缓存产物完整性判定。
+    with runtime.viewer_states_lock:
+        for dataset_id, state in list(runtime.viewer_states.items()):
+            if state.artifact_id == artifact_id and _get_viewer_state(dataset_id, runtime):
+                return state.processor, state.data_type
     try:
-        return load_folder(os.fspath(directory), runtime)
+        processor, data_type = load_folder(os.fspath(directory), runtime)
+        _register_viewer_state(processor, data_type, runtime, artifact_id=artifact_id)
+        return processor, data_type
     except Exception as exc:
         raise ArtifactResolutionError("Artifact dataset could not be loaded") from exc
 
@@ -811,6 +820,8 @@ def get_session_history():
                 ):
                     continue
                 public_item = {"artifact_id": artifact_id}
+                if isinstance(item.get("label"), str):
+                    public_item["label"] = item["label"]
                 if item.get("type") in {"cfd", "structural"}:
                     public_item["type"] = item["type"]
                 if isinstance(item.get("timestamp"), str):
@@ -914,6 +925,9 @@ def create_app(
     if config:
         application.config.update(config)
     application.extensions[VIEWER_RUNTIME_EXTENSION] = viewer_runtime
+    from engine_agent.platform.http_security import install_http_security
+
+    install_http_security(application, host=viewer_runtime.settings.viewer_host)
     application.register_blueprint(viewer_blueprint)
     return application
 
@@ -964,6 +978,8 @@ def run_cfd_web_viewer(
         print(f"[Info] 使用配置的默认 Artifact: {runtime.default_artifact_id or 'none'}")
 
     application = create_app(viewer_runtime=runtime)
+    if host not in {"0.0.0.0", "::"}:
+        application.config["TRUSTED_HOSTS"].append(host)
 
     try:
         application.run(

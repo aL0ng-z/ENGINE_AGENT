@@ -14,7 +14,7 @@ from engine_agent.engineering.component_runtime import (
 from engine_agent.engineering.turbine.adapters.inbound.tool_specs import (
     TurbineOptimizationInput,
 )
-from engine_agent.engineering.turbine.design import predict_performance_from_params
+from engine_agent.engineering.turbine.design import predict_performance_from_params, PerformancePredictor
 from engine_agent.engineering.turbine.design.contracts import TurbineDesignResult
 from engine_agent.engineering.turbine.design.parameter_space import params_by_name
 from engine_agent.engineering.turbine.domain.identity import COMPONENT_ID
@@ -41,9 +41,12 @@ def _optimization_handler(
     )
     try:
         target = payload.target()
+        design_settings = _design_settings(runtime, seed=payload.seed)
+        predictor = PerformancePredictor(model_dir=design_settings.model_dir, device=design_settings.device)
         initial_prediction = predict_performance_from_params(
             payload.params_66d,
-            settings=_design_settings(runtime, seed=payload.seed),
+            settings=design_settings,
+            predictor=predictor,
         )
         design = TurbineDesignResult(
             status="success",
@@ -63,6 +66,7 @@ def _optimization_handler(
                 relative_error_tolerance=payload.relative_error_tolerance,
             ),
             efficiency_tolerance=payload.relative_error_tolerance,
+            predictor=predictor,
         )
         if not result.success:
             raise RuntimeError(result.message)

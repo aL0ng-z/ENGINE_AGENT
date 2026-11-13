@@ -9,6 +9,23 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import numpy as np
 
 _TRAME_RACY_BOOTSTRAP = "setTimeout(() => OfflineLocalView.load(container, { base64Str }),0);"
+_SCREENSHOT_BRIDGE = """<script>
+window.addEventListener('message', async event => {
+  if (event.source !== window.parent || event.data?.type !== 'engine-agent-screenshot') return;
+  const requestId = event.data.requestId;
+  if (typeof requestId !== 'string') return;
+  try {
+    // vtk.js 默认不保留 WebGL drawing buffer；captureImages 会安排下一次渲染后读取。
+    const images = window.global?.renderWindow?.captureImages('image/png', {resetCamera: false});
+    const data = images?.length ? await images[0] : null;
+    const blob = typeof data === 'string' && data.startsWith('data:image/png;')
+      ? await (await fetch(data)).blob() : null;
+    window.parent.postMessage({type: 'engine-agent-screenshot-result', requestId, blob}, '*');
+  } catch (_) {
+    window.parent.postMessage({type: 'engine-agent-screenshot-result', requestId, blob: null}, '*');
+  }
+});
+</script>"""
 _TRAME_READY_BOOTSTRAP = """(() => {
   let remainingAttempts = 500;
   const loadSceneWhenReady = () => {
@@ -33,10 +50,8 @@ def _stabilize_trame_scene_bootstrap(output_path: str) -> None:
 
     path = Path(output_path)
     html = path.read_text(encoding="utf-8")
-    if _TRAME_RACY_BOOTSTRAP not in html:
-        return
     path.write_text(
-        html.replace(_TRAME_RACY_BOOTSTRAP, _TRAME_READY_BOOTSTRAP, 1),
+        html.replace(_TRAME_RACY_BOOTSTRAP, _TRAME_READY_BOOTSTRAP, 1) + _SCREENSHOT_BRIDGE,
         encoding="utf-8",
     )
 

@@ -105,6 +105,7 @@ class ConditionalFlowMatching(nn.Module):
         guidance_scale: float | None = None,
         steps: int | None = None,
         progress_callback: Callable[..., None] | None = None,
+        generator: torch.Generator | None = None,
     ):
         guidance = (
             self.guidance_scale if guidance_scale is None else float(guidance_scale)
@@ -132,7 +133,7 @@ class ConditionalFlowMatching(nn.Module):
         condition_count = len(condition_tensor)
         condition_tensor = condition_tensor.repeat_interleave(n_samples, dim=0)
         total = condition_count * n_samples
-        x = torch.randn(total, self.geometry_dim, device=device)
+        x = torch.randn(total, self.geometry_dim, device=device, generator=generator)
         delta_time = 1.0 / step_count
         report_every = max(1, step_count // 20)
         for step in range(step_count):

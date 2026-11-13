@@ -20,7 +20,7 @@ from engine_agent.engineering.turbine.runtime import (
     TurbineRuntime,
     _run_root,
 )
-from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
+from engine_agent.tooling.contracts import ExecutionContext, ExecutionCancelled, TaskResult, TaskStatus
 
 
 def _source(context, runtime, run_id):
@@ -71,6 +71,7 @@ def _source(context, runtime, run_id):
             "source_result_path": result.relative_to(root).as_posix(),
             "source_convergence": point.get("convergence"),
             "source_target_assessment": point.get("target_assessment"),
+            "source_rotation_speed_rpm": (point.get("condition") or {}).get("rotation_speed_rpm"),
         },
     )
 
@@ -82,6 +83,16 @@ def _structural_handler(
 ) -> TaskResult:
     try:
         source_record, source_root, source_metadata = _source(context, runtime, payload.run_id)
+        rotation_speed_rpm = payload.rotation_speed_rpm
+        if rotation_speed_rpm is None:
+            rotation_speed_rpm = source_metadata.get("source_rotation_speed_rpm")
+        if rotation_speed_rpm is None:
+            boundaries = (context.metadata.get("input_refs") or {}).get("overall_simulation_boundaries") or {}
+            rotation_speed_rpm = boundaries.get("turbine", boundaries).get("rotation_speed_rpm")
+        if rotation_speed_rpm is not None:
+            rotation_speed_rpm = float(rotation_speed_rpm)
+            if not math.isfinite(rotation_speed_rpm) or rotation_speed_rpm <= 0:
+                raise ValueError("结构转速必须是正有限值")
         repository = context.metadata["session_repository"]
         previous = [
             item
@@ -97,7 +108,7 @@ def _structural_handler(
         allocated = None
         metadata = {
             **source_metadata,
-            "rotation_speed_rpm": payload.rotation_speed_rpm,
+            "rotation_speed_rpm": rotation_speed_rpm,
             "analysis_type": "structural",
             "target_task": "structural_visualization",
         }
@@ -177,9 +188,10 @@ def _structural_handler(
         summary = runtime.engineering_io.structural(
             source_root,
             run.bundle_dir,
-            payload.rotation_speed_rpm,
+            rotation_speed_rpm,
             on_start=on_start,
             on_complete=on_complete,
+            context=context,
         )
         records = publish_component_run(
             run,
@@ -261,6 +273,9 @@ def _structural_handler(
                 "artifacts": artifact_payload(records),
             },
         )
+    except ExecutionCancelled as exc:
+        fail_component_run(run, exc)
+        raise
     except Exception as exc:
         context.report(
             type="error",

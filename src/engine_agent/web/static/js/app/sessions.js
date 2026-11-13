@@ -214,6 +214,7 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
                 });
             }
             sessionId = savedSessionId;
+            if (typeof pollBackgroundTasks === 'function') pollBackgroundTasks();
             const restoredEpoch = sessionViewEpoch;
             persistActiveSession();
             const restoredPlanningMode = String(data.planning_mode || '').trim().toLowerCase();
@@ -360,6 +361,7 @@ async function startNewSession(options = {}) {
     sessionStorage.setItem('engine_agent_active_component', activeComponentId);
     userInput.value = '';
     sessionId = createSessionId();
+    if (typeof pollBackgroundTasks === 'function') pollBackgroundTasks();
     persistActiveSession();
     setPlanningMode('deep');
     await setFullAccessMode(false, {persist: false});

@@ -15,12 +15,13 @@ from ..paths import current_cfd_paths as CFDPaths
 from ..paths import current_versioned_paths as VersionedPaths
 from .adapter import CfxRunner, cfx_pre_error_detail
 from .centrifugal import (
+    read_centrifugal_ccl_config,
     render_autogrid_script,
     render_centrifugal_ccl,
     render_cfx_pre_session,
 )
 from .step_support import _report_progress, step_scope
-from .solver_settings import resolve_iteration_limits
+from .solver_settings import apply_cfx_solver_settings, resolve_iteration_limits
 
 
 def _case_directories(
@@ -132,7 +133,7 @@ def _run_mesh_preprocessing(
         _write_text(autogrid_script, render_autogrid_script(private_trb, mesh_base))
         _write_text(
             ccl_file,
-            render_centrifugal_ccl(
+            apply_cfx_solver_settings(render_centrifugal_ccl(
                 ccl_seed,
                 outlet_pressure_atm=float(outlet_pressure),
                 rotation_speed_rpm=settings.compressor_rotation_speed_rpm,
@@ -140,9 +141,11 @@ def _run_mesh_preprocessing(
                 inlet_total_temperature_k=settings.cfx_inlet_total_temperature_k,
                 minimum_iterations=resolved_min_iterations,
                 maximum_iterations=resolved_max_iterations,
-            ),
+            ), min_iterations=resolved_min_iterations, max_iterations=resolved_max_iterations,
+                turbulence_model=settings.cfx_turbulence_model),
         )
         _write_text(pre_file, render_cfx_pre_session(private_base_def, cgns_file, output_def))
+        result["config"] = read_centrifugal_ccl_config(ccl_file)
 
         result.update(
             cgns_path=str(cgns_file),

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ipaddress
 import atexit
+from contextlib import contextmanager
+from threading import RLock
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -39,6 +41,20 @@ class RuntimeConfigService:
         self.settings = self.settings_factory()
         self.workflow: Any | None = None
         self.initialized = False
+        self.lifecycle_lock = RLock()
+        self.active_requests = 0
+
+    @contextmanager
+    def use_workflow(self):
+        """取得当前工作流并持有请求租约，配置切换不能关闭在途实例。"""
+        with self.lifecycle_lock:
+            workflow = self.workflow
+            self.active_requests += 1
+        try:
+            yield workflow
+        finally:
+            with self.lifecycle_lock:
+                self.active_requests -= 1
 
     def _create_workflow(self):
         from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
@@ -178,6 +194,7 @@ class RuntimeConfigService:
             raise
         print("[Web] 多智能体工作流已初始化")
         if previous_workflow is not self.workflow and callable(getattr(previous_workflow, "close", None)):
+            atexit.unregister(previous_workflow.close)
             previous_workflow.close()
         return model_name
 

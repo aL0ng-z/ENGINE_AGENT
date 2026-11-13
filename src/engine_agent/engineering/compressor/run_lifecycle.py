@@ -2512,7 +2512,7 @@ def _runtime_bound_spec(spec: ToolSpec, runtime) -> ToolSpec:
             source_id = (context.metadata.get("input_refs") or {}).get("source_run_id")
             if source_id:
                 payload = payload.model_copy(update={"source_run_id": source_id})
-        if spec.name == "cfd_simulation_tool":
+        if spec.name in {"cfd_simulation_tool", "structural_simulation_tool", "characteristic_line_tool"}:
             references = context.metadata.get("input_refs") or {}
             boundaries = references.get("overall_simulation_boundaries") or {}
             boundaries = boundaries.get("compressor", boundaries)
@@ -2570,6 +2570,18 @@ def _runtime_bound_spec(spec: ToolSpec, runtime) -> ToolSpec:
             payload = payload.model_copy(update={"design_task_id": task_id})
         payload, context = _bind_source_design(runtime, spec, payload, context)
         payload, context = _resolve_design_csv_input(runtime, payload, context)
+        if spec.name == "structural_simulation_tool" and payload.rotation_speed is None:
+            from .cfd.published_inputs import published_cfd_inputs
+
+            task_id = getattr(payload, "task_id", None) or context.metadata.get("design_task_id")
+            scheme = getattr(payload, "scheme_index", None) or context.metadata.get("scheme_index")
+            version = getattr(payload, "version", None) or context.metadata.get("design_version")
+            refs = context.metadata.get("input_refs") or {}
+            source_id = refs.get("source_run_id") or (refs.get("compressor") or {}).get("source_run_id")
+            source = published_cfd_inputs(context, task_id, scheme, version, source_run_id=source_id) if task_id and scheme and version else None
+            source_speed = ((source or {}).get("config") or {}).get("rotation_speed_rpm")
+            if source_speed is not None:
+                payload = payload.model_copy(update={"rotation_speed": source_speed})
         if (
             "params_22d" in type(payload).model_fields
             and not getattr(payload, "design_task_id", None)

@@ -4,14 +4,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import datetime
+import json
+import math
 import os
+from pathlib import Path
 import re
+import shutil
 from typing import Any, Callable, Mapping, Sequence
 
 from engine_agent.tooling.contracts import ExecutionCancelled
 
 from ..cfd.step_support import step_scope
-from ..context import current_engineering_context
+from ..context import current_compressor_runtime, current_engineering_context
 from ..contracts.simulation import STRUCTURAL_STAGES, stages_through
 from ..geometry.status import detect_scheme_cfd_status, detect_scheme_structural_status
 from ..paths import current_versioned_paths as VersionedPaths
@@ -81,6 +85,7 @@ def _versioned_state(task_id: str, scheme_index: int, version: int) -> dict[str,
         "geomturbo_path": geomturbo_path if has_geometry else None,
         "has_plt_files": has_results,
         "structural_dir": structural_dir if structural_dir and os.path.isdir(structural_dir) else None,
+        "conditions": _published_conditions(context, structural_dir, task_id, scheme_index, version),
         "completed_steps": [
             name
             for present, name in (
@@ -90,6 +95,53 @@ def _versioned_state(task_id: str, scheme_index: int, version: int) -> dict[str,
             if present
         ],
     }
+
+
+def _published_conditions(context, structural_dir, task_id, scheme_index, version):
+    """只读取选中结果目录所属 Run 的已验证 manifest，不猜测历史工况。"""
+    manager = context.metadata.get("run_manager") if context is not None else None
+    if manager is None or structural_dir is None:
+        return {}
+    repository = manager.repository
+    selected = Path(structural_dir).resolve()
+    for run in repository.list_runs(session_id=context.session_id, design_task_id=task_id, kind="structural"):
+        if (run.get("status") not in {"succeeded", "recovered"}
+            or run.get("scheme_index") != scheme_index or run.get("design_version") != version):
+            continue
+        artifacts = repository.list_artifacts(run_id=run["run_id"])
+        if not any(item.get("is_directory") and
+                   (manager.runtime_paths.data_dir / item["relative_path"]).resolve() == selected
+                   for item in artifacts):
+            continue
+        manifests = [item for item in artifacts if item.get("name") == "result.json"
+                     and not item.get("is_directory") and item.get("role") == "result"
+                     and item.get("status") in {"ready", "published", "available"}]
+        if len(manifests) != 1:
+            return {}
+        try:
+            path = manager.verify_artifact_record(manifests[0])
+            document = json.loads(Path(path).read_text(encoding="utf-8"))
+            data = document.get("result", {}).get("data", {})
+            value = data.get("conditions") or data.get("results", {}).get("structural_solve", {}).get("conditions")
+            return dict(value) if isinstance(value, dict) else {}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {}
+    return {}
+
+
+def _same_conditions(previous, requested):
+    if not isinstance(previous, Mapping) or previous.get("material_mode") != requested["material_mode"]:
+        return False
+    if requested.keys() - previous.keys():
+        return False
+    keys = ["rotation_speed_rpm"]
+    if requested["material_mode"] == "override":
+        keys.extend(("density_kg_m3", "youngs_modulus_pa", "poisson_ratio"))
+    try:
+        return all(math.isclose(float(previous[key]), requested[key], rel_tol=1e-10)
+                   for key in keys)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _legacy_state(
@@ -151,6 +203,24 @@ def execute_structural_tasks(
     result = _empty_result(task_id, version)
     geomturbo_path = initial_state.get("geomturbo_path")
     structural_dir = initial_state.get("structural_dir")
+    if "structural_solve" not in tasks and initial_state.get("conditions"):
+        result["conditions"] = dict(initial_state["conditions"])
+        context = current_engineering_context(required=False)
+        run_context = context.execution.run_context if context is not None else None
+        if "structural_visualization" in tasks and run_context is not None and structural_dir:
+            # Viewer 的延迟发布事件必须引用本次私有发布目录；保留源 Run 不变。
+            destination = Path(VersionedPaths.get_versioned_structural_dir(
+                task_id or run_context.design_task_id, scheme_index,
+                version or run_context.design_version))
+            source = Path(structural_dir)
+            if source.resolve() != destination.resolve():
+                for item in source.iterdir():
+                    if item.is_file() and (
+                        item.suffix.lower() in {".plt", ".geomturbo"}
+                        or item.name in {"应力计算结果.dat", "structural-result.json"}
+                    ):
+                        shutil.copy2(item, destination / item.name)
+            structural_dir = str(destination)
 
     for task_name in tasks:
         context = current_engineering_context(required=False)
@@ -195,6 +265,8 @@ def execute_structural_tasks(
                 )
                 return result
             structural_dir = step_result.get("output_dir")
+            if step_result.get("conditions"):
+                result["conditions"] = dict(step_result["conditions"])
 
         elif task_name == "structural_visualization":
             if not structural_dir or not path_exists(structural_dir):
@@ -256,6 +328,12 @@ def run_full_structural_analysis(
                 state = _versioned_state(task_id, scheme_index, version)
             else:
                 state = _legacy_state(csv_path, scheme_index, task_timestamp)
+            if state.get("has_plt_files") and target_task != "geometry":
+                conditions = step.resolve_structural_conditions(current_compressor_runtime().settings,
+                    rotation_speed=rotation_speed, density=density,
+                    youngs_modulus=youngs_modulus, poisson_ratio=poisson_ratio)
+                force_recalculate = force_recalculate or not _same_conditions(
+                    state.get("conditions"), conditions)
             tasks = _plan_tasks(
                 target_task,
                 state,

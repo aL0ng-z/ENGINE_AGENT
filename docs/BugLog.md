@@ -1,3 +1,56 @@
+## 2026-11-13：第二轮实际功能流程9类缺陷复现与修复
+
+审查基线为ebb0e61加当时未提交修改；以下保留修复前场景。R2-01～R2-09已按用户批准方案修复并验收，状态均为FIXED。完整审查证据见REVIEW.md，实施及分组测试结果见DevLog.md。
+
+### 平台与后台生命周期
+- R2-01 [P1][FIXED]：正式submit生成task_标识，StartupCoordinator恢复后进入按r_格式校验的文件系统对账，ValueError阻断冷启动；过期failed任务也令prune dry-run失败。已用真实submit/SQLite/启动协调器在临时目录复现。
+- R2-06 [P1][FIXED]：workflow未配置时回复waiting任务，接口200后异步变failed，错误NoneType.run_turn；配置恢复后因状态不再waiting而不能继续。Flask场景已复现。
+
+### 工程部件与方案决策
+- R2-02 [P1][FIXED]：结构结果已有plt时，改72000rpm/密度9000仍只计划structural_visualization，不重新计算应力。真实stage调度及替身边界复现。
+- R2-03 [P1][FIXED]：涡轮方案2的来源引用被StructuredTool的默认scheme_index=1覆盖，真实Native/registry链路捕获参数来自方案1；第二名candidate_id还可触发无唯一匹配错误。
+- R2-04 [P1][FIXED]：模型摘要无条件删除候选列表，candidate29的低SFC指标与ID不可见，无法按用户要求比较并选非默认候选；完整候选仍留在持久结果中。
+- R2-05 [P1][FIXED]：设置k epsilon并强制重算的压气机设计点CFD，正式工具dry-run生成CCL仍是SST；特性线应用配置的行为与设计点不一致。
+
+### Web与状态投影
+- R2-07 [P2][FIXED]：A工程持锁期间恢复空闲历史B会话返回409，实际前台允许切换但无法完成。
+- R2-08 [P2][FIXED]：终态simulation-runs临时503后停止重试；focus再刷新也跳过产物查询。Node复现两次检查均runQueries=1,timers=0。
+- R2-09 [P2][FIXED]：原生结构化报告熔断failed的前台回复被写为succeeded/SSE all_complete；同thread历史成功还会令本轮零工具结果的熔断被标partial。两种场景均已隔离复现。
+
+所有验证使用turbo-agent、临时数据与受控替身/Node，不读取真实.env或var资产，不调用真实LLM与商业求解器。没有把固定工况/训练域策略重新报为程序缺陷，没有用无关全仓测试替代上述场景。
+
+## 2026-11-13：REVIEW 原生图、工程工具与运行生命周期复核
+
+### 编排与配置
+- 普通文本不触发结构化结果时，前台和嵌套专家连续六次回复后仍继续调用；记录到的递归上限均为9999。使用替身模型人工终止探测，没有真实LLM开销。
+- StructuredTool省略设计参数后实际传入 top_k=1、batch_size=200、timesteps=200，屏蔽请求级默认值。
+- “对显式22D初值优化，再生成优化后几何”的替身模型场景中，几何阶段收到初始向量和旧版本引用，确认两个独立覆盖缺陷。
+- 配置切换期间旧workflow连接可能被排队任务继续使用；SQLite实际已有5000ms忙等待，不属于缺少忙等待。
+
+### 工程部件
+- 涡轮目标效率85%、相同流量和膨胀比时，效率90%的目标值为0.0034602076，比85%的0更差，且硬约束判为不可行。
+- 压气机默认可视化路径有旧流场时不执行solve；旧工况和本次新背压未比较。源背压182495.6367675 Pa与搜索值182496 Pa精确比较失败；整数源压力可以命中。
+- 燃烧室输出目录位于仓库外时，validate_case_outputs抛ValidationError；组件构造未使用Settings.asset_dir。
+- ViT首次缓存未命中清空FM模型，随后命中不再清空。原报告“每次加载”不成立。
+- 现有CFD复用测试失败的根因是测试只改runtime.config，而请求metadata中的Settings仍为dry_run=True；需修正注入位置并保留求解适配器调用断言。
+
+### 平台、Web与Viewer
+- 完成任务仍持续触发simulation-runs查询及产物完整性检查；单会话历史查询全量解码其他会话。
+- 通用run/wait超时仅终止父进程；取消与输出回收需覆盖继承管道的子进程。
+- 半发布缺少completion marker时遗留publication lock；单文件发布复制异常留下running记录。CLI写维护未获取RuntimeOwner。
+- 后台任务构造修改queued/stopping状态；取消running任务缺少内存token时硬索引失败；取消与终态提交有竞态。
+- 属性转义漏引号、Viewer沙箱canvas直接读取失败、历史label丢失、名称函数覆盖及错误就绪提示均有源码证据。
+
+### 修复后验证
+- 上述确认的问题已按批准范围修复；具体实现和分组测试结果见同日 DevLog.md。平台、原生图、工程部件、Web/Viewer定向回归均已通过，未进行全仓重复测试或商业求解器验收。
+- 集成检查额外发现并修正特性线默认None字段屏蔽及提前注入默认转速的问题：显式Run与自动方案版本来源均保留源CCL的55000rpm。
+- 截图使用vtk下一帧捕获接口，避免不保留WebGL缓冲区导致的空白PNG；终态轮询中途切换会话会立即重刷新会话。真实浏览器视觉效果未在本轮验收。
+
+### 不作为本轮程序缺陷处理
+- 当前不存在报告所称rel_err零马赫数除零、builtins.print替换或/api/sessions/load生产调用链；特性线已经使用-batch。
+- 固定燃烧室工况、训练域截断、独立默认热值按用户确认保留，需明确与物理站位的差异。
+- 未复现“64%完全不可达”统计；不批量退役旧架构。未读取真实.env/运行资产，未启动商业求解器。
+
 # 缺陷记录
 
 ## 2026-11-12：修复验收——TST-01～05 测试可靠性问题已修复

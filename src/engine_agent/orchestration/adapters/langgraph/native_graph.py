@@ -18,11 +18,20 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import InjectedToolCallId, StructuredTool
 from langchain.tools import ToolRuntime
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, create_model
+
+from .native_context import (
+    NativeContextBudget,
+    REPORT_REMINDER,
+    compact_fact,
+    compact_tasks,
+    compact_workspaces,
+)
 
 from engine_agent.core.immutable import thaw
 from engine_agent.tooling.adapters.agent_execution import current_tool_execution
@@ -114,39 +123,77 @@ def sequential_calls(state, runtime):
         }
 
 
-@after_model(can_jump_to=["model"])
+def _report_fallback(state, *, handoff):
+    reminders = 0
+    for message in reversed(state["messages"]):
+        if isinstance(message, HumanMessage):
+            if message.additional_kwargs.get(REPORT_REMINDER):
+                reminders += 1
+            else:
+                break
+        elif isinstance(message, ToolMessage):
+            break
+    if reminders < 2:
+        return None
+    summary = "模型未能按约定报告结果，已停止重试；已完成的工程结果仍保留。"
+    request_id = get_config().get("configurable", {}).get("engineering_request_id")
+    successful = request_id is not None and any(
+        fact.get("request_id") == request_id and fact.get("status") in {"success", "partial"}
+        for fact in _facts(state["messages"])
+    )
+    result = (
+        HandoffResult(status="failed", summary=summary, missing=["缺少结构化交接报告"])
+        if handoff
+        else TurnResult(
+            status="partial" if successful else "failed",
+            summary=summary,
+            issues=["缺少结构化最终报告"],
+        )
+    )
+    return {"structured_response": result, "jump_to": "end"}
+
+
+@after_model(can_jump_to=["model", "end"])
 def require_handoff_result(state, runtime):
     """思考模式不能强制 tool_choice，使用官方节点补齐结构化交接。"""
     if not state.get("structured_response") and not getattr(
         state["messages"][-1], "tool_calls", []
     ):
+        fallback = _report_fallback(state, handoff=True)
+        if fallback is not None:
+            return fallback
         return {
             "messages": [
                 HumanMessage(
+                    additional_kwargs={REPORT_REMINDER: True},
                     content=(
                         "请调用 HandoffResult 工具报告本次委派结果，填写 status、summary 和 missing。"
                         "已有工程结果仍然有效，不要重新执行已经完成的工程工具。"
-                    )
+                    ),
                 )
             ],
             "jump_to": "model",
         }
 
 
-@after_model(can_jump_to=["model"])
+@after_model(can_jump_to=["model", "end"])
 def require_turn_result(state, runtime):
     if not state.get("structured_response") and not getattr(
         state["messages"][-1], "tool_calls", []
     ):
+        fallback = _report_fallback(state, handoff=False)
+        if fallback is not None:
+            return fallback
         return {
             "messages": [
                 HumanMessage(
+                    additional_kwargs={REPORT_REMINDER: True},
                     content=(
                         "请调用 TurnResult 报告本次请求最终状态、完整答复 summary 和未解决的 issues。"
                         "全部完成为 completed，部分完成为 partial，全部失败为 failed。"
                         "成功重试已经解决的错误不算未解决问题；不要重跑已完成工具。"
                         "仍需用户回答时先调用 ask_user。"
-                    )
+                    ),
                 )
             ],
             "jump_to": "model",
@@ -229,7 +276,15 @@ class NativeAgentWorkflow:
         path = Path(checkpoint_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(str(path), check_same_thread=False)
-        self.checkpointer = SqliteSaver(self.connection)
+        self.checkpointer = SqliteSaver(
+            self.connection,
+            serde=JsonPlusSerializer(
+                allowed_msgpack_modules=[
+                    (HandoffResult.__module__, HandoffResult.__name__),
+                    (TurnResult.__module__, TurnResult.__name__),
+                ]
+            ),
+        )
         self.checkpointer.setup()
         self.model_factory = model_factory
         self._active = {}
@@ -259,7 +314,10 @@ class NativeAgentWorkflow:
 
         return ConfiguredChatModelFactory(self.settings).create_agent_model(planning_mode=mode)
 
-    def converse(self, state, *, history, submit_task, list_tasks, reply_to_task):
+    def _context_budget(self):
+        return NativeContextBudget(getattr(self.settings, "context_window_tokens", 200_000))
+
+    def converse(self, state, *, history, submit_task, list_tasks, reply_to_task) -> TurnResult:
         """前台总师只交流和提交任务；工程图由后台服务独立运行。"""
         tools = [
             StructuredTool(
@@ -289,22 +347,28 @@ class NativeAgentWorkflow:
                 "对象不明确则先询问，普通聊天不能当成求解确认。任务完成和待回答通知会自动展示。"
                 "每次只调用一个工具；最后调用 TurnResult 给出本轮对话答复。使用用户语言。"
                 "当前工作区与工程结果："
-                + _json(state.get("component_workspaces", {}))
+                + _json(compact_workspaces(state.get("component_workspaces", {})))
                 + "；当前部件："
                 + state.get("workspace_component_id", "performance")
                 + "；后台任务："
-                + _json(list_tasks())
+                + _json(compact_tasks(list_tasks()))
             ),
             response_format=ToolStrategy(TurnResult),
-            middleware=[sequential_calls, require_turn_result],
+            middleware=[self._context_budget(), sequential_calls, require_turn_result],
         )
         messages = [
             (HumanMessage if item["role"] == "user" else AIMessage)(content=str(item["content"]))
             for item in history
             if item.get("content") and item.get("role") in {"user", "assistant"}
         ]
-        result = agent.invoke({"messages": messages})
-        return result["structured_response"].summary
+        result = agent.invoke(
+            {"messages": messages},
+            config={
+                "recursion_limit": 128,
+                "configurable": {"engineering_request_id": uuid4().hex},
+            },
+        )
+        return result["structured_response"]
 
     def _build(self, execution, request, completed_facts=None):
         catalog = build_agent_catalog(execution.registry)
@@ -334,7 +398,14 @@ class NativeAgentWorkflow:
         def engineering_tool(spec, identity):
             # 原生委派可只携带精确来源；正式 registry 仍使用原 schema 严格校验。
             bound_fields = {
-                "blade_design_tool": {"IsEff2", "MassOut", "PressRatio"},
+                "blade_design_tool": {
+                    "IsEff2",
+                    "MassOut",
+                    "PressRatio",
+                    "top_k",
+                    "batch_size",
+                    "timesteps",
+                },
                 "blade_performance_evaluation_tool": {"params_22d"},
                 "blade_optimization_tool": {"params_22d"},
                 "compressor_geometry_tool": {"params_22d"},
@@ -343,7 +414,7 @@ class NativeAgentWorkflow:
                 "structural_simulation_tool": {"csv_path"},
                 "turbine_performance_evaluation_tool": {"params_66d"},
                 "turbine_optimization_tool": {"params_66d"},
-                "turbine_geometry_tool": {"params_66d"},
+                "turbine_geometry_tool": {"params_66d", "scheme_index"},
             }.get(spec.name, set())
             if spec.name in {
                 "turbine_design_tool",
@@ -433,6 +504,27 @@ class NativeAgentWorkflow:
                     payload, input_refs = bind_overall_inputs(
                         spec.component, spec.name, payload, input_refs, upstream
                     )
+                    has_selected_source = any(
+                        key in input_refs
+                        for key in (
+                            spec.component,
+                            "source_design_ref",
+                            "design_ref",
+                            "design_task_id",
+                            "artifact_id",
+                            "source_run_id",
+                            "run_id",
+                        )
+                    )
+                    has_new_design = any(
+                        fact.get("component") == spec.component
+                        and fact.get("status") in {"success", "partial"}
+                        and (
+                            (fact.get("data") or {}).get("active_design_ref")
+                            or (fact.get("data") or {}).get("design_ref")
+                        )
+                        for fact in completed_facts or []
+                    )
                     if (
                         spec.name
                         not in {
@@ -472,9 +564,11 @@ class NativeAgentWorkflow:
                                 )
                         if source:
                             input_refs = {**input_refs, spec.component: source}
-                    # 原始完整参数沿各层交接保留；执行时直接使用原始值，模型不抄写。
+                    # 原始参数仅初始化未指定来源的输入；后续新方案按引用读取。
                     if (
                         locked is not None
+                        and not has_selected_source
+                        and not has_new_design
                         and spec.component == "compressor"
                         and "params_22d" in spec.input_model.model_fields
                     ):
@@ -601,9 +695,9 @@ class NativeAgentWorkflow:
                     goal=goal,
                     constraints=constraints or [],
                     input_refs={
+                        **request.get("input_refs", {}),
                         **get_config()["configurable"].get("engineering_input_refs", {}),
                         **(input_refs or {}),
-                        **request.get("input_refs", {}),
                     },
                     expected_output=expected_output,
                     allow_solver=allow_solver,
@@ -621,8 +715,8 @@ class NativeAgentWorkflow:
                                         "original_request": request.get("user_input"),
                                         "handoff": handoff.model_dump(),
                                         "original_params_22d": locked,
-                                        "completed_context": request.get(
-                                            "component_workspaces", {}
+                                        "completed_context": compact_workspaces(
+                                            request.get("component_workspaces", {})
                                         ),
                                         "active_design_ref": request.get("component_workspaces", {})
                                         .get(
@@ -634,18 +728,22 @@ class NativeAgentWorkflow:
                                             {},
                                         )
                                         .get("active_design_ref"),
-                                        "authoritative_tool_facts": upstream,
+                                        "authoritative_tool_facts": [
+                                            compact_fact(fact) for fact in upstream
+                                        ],
                                     }
                                 )
                             )
                         ]
                     },
                     config={
+                        "recursion_limit": 128,
                         "configurable": {
+                            "engineering_request_id": request["request_id"],
                             "solver_allowed": allowed,
                             "engineering_facts": upstream,
                             "engineering_input_refs": handoff.input_refs,
-                        }
+                        },
                     },
                 )
                 result = child.get("structured_response")
@@ -670,11 +768,11 @@ class NativeAgentWorkflow:
         common = (
             "你是 EngineAgent 工程系统。依据实际工具反馈逐步决策，每次只调用一个工具。"
             "不得同时发起多个工具调用。不得伪造工程数值、产物或成功；工具失败应返回事实。"
-            "完整参数是已有设计，不再调用设计或优化；新几何先由几何专家生成，再由可视化读取引用。"
+            "完整参数是已有设计；除用户明确要求外，不再调用设计或优化。新几何先由几何专家生成，再由可视化读取引用。"
             "用户已给出明确现有几何路径时按工具输入合同直接展示；仅需要受管理导入时先委派几何专家。"
             "二维叶型、子午面和参数名中的span不代表CFD后处理。已有结果云图仅使用B2B工具；缺结果应报告缺失，不能补求解。"
             "用户的禁止求解和所有约束必须原样传递。跨部件边界数值使用工具返回的 input_refs，不能自行重新计算。"
-            "authoritative_tool_facts为程序原样传入的上游结果，优先使用其中的精确目标、边界和方案身份。"
+            "authoritative_tool_facts是上游结果摘要，保留精确目标、边界及方案身份；完整参数由程序按引用读取。"
             "总体方案派生部件时，必须在input_refs原样传递选中候选的overall_run_id与candidate_id；程序会绑定目标及边界。"
             "引用来源时省略要继承的目标、参数及工况字段，不要重新抄写；只有用户明确要求覆盖时才填写覆盖值。"
             "未提供的必要参数应返回needs_input，由总师统一追问；需要其他专业则返回needs_support。"
@@ -738,13 +836,19 @@ class NativeAgentWorkflow:
                 + workspace_context,
                 response_format=ToolStrategy(TurnResult if identity == "chief" else HandoffResult),
                 name=identity.replace(".", "_"),
-                middleware=[sequential_calls]
+                middleware=[self._context_budget(), sequential_calls]
                 + ([require_turn_result] if identity == "chief" else [require_handoff_result]),
             )
 
         def chief(state):
             execution.context.check_cancelled()
-            result = agents["chief"].invoke({"messages": state["messages"]})
+            result = agents["chief"].invoke(
+                {"messages": state["messages"]},
+                config={
+                    "recursion_limit": 128,
+                    "configurable": {"engineering_request_id": request["request_id"]},
+                },
+            )
             outcome = result["structured_response"].model_dump()
             facts = _merge_facts(
                 [
@@ -779,7 +883,7 @@ class NativeAgentWorkflow:
         thread_id = execution.context.metadata.get("graph_thread_id", session_id)
         config = {
             "configurable": {"thread_id": thread_id},
-            "recursion_limit": max(recursion_limit, 128),
+            "recursion_limit": min(recursion_limit, 128),
         }
         # 先从原生 checkpoint 读取中断上下文；业务库的旧队列不参与恢复。
         saved = self.checkpointer.get_tuple(config)
@@ -850,6 +954,7 @@ class NativeAgentWorkflow:
                 "answer": "",
                 "outcome": {},
             }
+        config["configurable"]["engineering_request_id"] = request["request_id"]
         with self._lock:
             self._active[thread_id] = execution.context.cancellation_token
         interrupts = []

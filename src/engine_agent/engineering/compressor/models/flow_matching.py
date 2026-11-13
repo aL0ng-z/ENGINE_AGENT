@@ -102,6 +102,7 @@ class ConditionalFlowMatching(nn.Module):
         n_samples: int = 1,
         guidance_scale: float | None = None,
         steps: int | None = None,
+        generator: torch.Generator | None = None,
     ) -> torch.Tensor:
         guidance = self.guidance_scale if guidance_scale is None else guidance_scale
         step_count = self.sampling_steps if steps is None else steps
@@ -118,7 +119,7 @@ class ConditionalFlowMatching(nn.Module):
         condition_count = len(conditions)
         conditions = conditions.repeat_interleave(n_samples, dim=0)
         total = condition_count * n_samples
-        value = torch.randn(total, self.geom_dim, device=device)
+        value = torch.randn(total, self.geom_dim, device=device, generator=generator)
         dt = 1.0 / step_count
         for step in range(step_count):
             time = torch.full((total,), step * dt, device=device)
@@ -134,8 +135,9 @@ class ConditionalFlowMatching(nn.Module):
         n_samples: int = 1,
         guidance_scale: float | None = None,
         steps: int | None = None,
+        generator: torch.Generator | None = None,
     ) -> np.ndarray:
-        samples = self.sample_tensor(condition, n_samples, guidance_scale, steps)
+        samples = self.sample_tensor(condition, n_samples, guidance_scale, steps, generator)
         if samples.shape[0] != 1:
             raise ValueError("sample accepts one condition")
         return samples[0].cpu().numpy()

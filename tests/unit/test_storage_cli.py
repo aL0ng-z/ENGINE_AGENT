@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,8 +10,9 @@ from engine_agent.platform.settings import Settings
 
 
 class _FakeMaintenance:
-    def __init__(self) -> None:
+    def __init__(self, tmp_path) -> None:
         self.calls = []
+        self.runtime_paths = SimpleNamespace(data_dir=tmp_path)
 
     def inspect(self):
         self.calls.append(("inspect", None))
@@ -44,9 +46,9 @@ class _FakeMaintenance:
     ],
 )
 def test_storage_cli_dispatches_and_emits_json(
-    monkeypatch, capsys, arguments, expected_call, dry_run
+    monkeypatch, capsys, arguments, expected_call, dry_run, tmp_path
 ):
-    maintenance = _FakeMaintenance()
+    maintenance = _FakeMaintenance(tmp_path)
     monkeypatch.setattr(cli, "_storage_maintenance", lambda: maintenance)
     monkeypatch.setattr(cli, "_harden_console", lambda: None)
 
@@ -80,8 +82,8 @@ def test_storage_cli_returns_stable_json_failure(monkeypatch, capsys):
     }
 
 
-def test_storage_cli_dispatches_visualization_recovery(monkeypatch, capsys):
-    maintenance = _FakeMaintenance()
+def test_storage_cli_dispatches_visualization_recovery(monkeypatch, capsys, tmp_path):
+    maintenance = _FakeMaintenance(tmp_path)
     monkeypatch.setattr(cli, "_storage_maintenance", lambda: maintenance)
     monkeypatch.setattr(cli, "_harden_console", lambda: None)
     arguments = [

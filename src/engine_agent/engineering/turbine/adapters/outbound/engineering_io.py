@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from engine_agent.platform.process import CommandRunner
+from engine_agent.platform.process import CommandRunner, CommandSpec
 from engine_agent.platform.settings import Settings
 from engine_agent.engineering.turbine.structural import service as structural_service
 from engine_agent.engineering.turbomachinery_postprocess import render_b2b_contours
@@ -64,6 +65,7 @@ class NativeTurbineEngineeringIO:
         *,
         on_start: Callable[[], None],
         on_complete: Callable[[], None],
+        context=None,
     ) -> Mapping[str, Any]:
         geom_candidates = sorted(source_root.glob("geometry/**/*.geomTurbo"))
         result_file = self.resolve_cfd_result(source_root)
@@ -89,7 +91,30 @@ class NativeTurbineEngineeringIO:
         if rotation_speed_rpm is not None:
             argv.extend(("--rpm", str(rotation_speed_rpm)))
         on_start()
-        structural_service.main(argv)
+        def run_command(command, work_dir, *, env=None):
+            settings = context.metadata.get("settings", self.settings) if context else self.settings
+            environment = {"OMP_NUM_THREADS": "30", "MKL_NUM_THREADS": "30", **(env or {})}
+            if context:
+                context.check_cancelled()
+            running = CommandRunner().start(CommandSpec(command, cwd=work_dir,
+                env=environment, timeout=settings.command_timeout_seconds, capture_output=False,
+                check=True))
+            started = time.monotonic()
+            try:
+                while running.running and time.monotonic() - started < settings.command_timeout_seconds:
+                    if context:
+                        context.check_cancelled()
+                    time.sleep(0.1)
+                return running.wait()
+            except BaseException:
+                if running.running:
+                    running.cancel()
+                raise
+
+        if context is None:
+            structural_service.main(argv)
+        else:
+            structural_service.main(argv, run_command=run_command)
         on_complete()
         summary = json.loads((structural_dir / "summary.json").read_text(encoding="utf-8"))
         published_dir = bundle_dir / "structural-published"

@@ -509,7 +509,7 @@ def calculate_performance(
         energy_balance_source = "sensible_heat_rate"
     if not heat_flux_resolved:
         _append_unique(reasons, "sensible_heat_flux_unavailable")
-    elif efficiency is None or not math.isfinite(efficiency) or not 0 <= efficiency <= 1.2:
+    elif efficiency is None or not math.isfinite(efficiency) or not 0 <= efficiency <= 1.0:
         efficiency = None
         _append_unique(reasons, "combustion_efficiency_out_of_range")
 

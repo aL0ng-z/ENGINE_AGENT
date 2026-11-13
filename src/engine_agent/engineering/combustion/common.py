@@ -69,15 +69,17 @@ class ProjectPaths:
     journal_template: Path
     design_outputs: Path
     simulation_outputs: Path
+    output_root: Path | None = None
 
     @classmethod
-    def from_root(cls, root: Path | str) -> "ProjectPaths":
+    def from_root(cls, root: Path | str, *, asset_dir=None, data_dir=None) -> "ProjectPaths":
         root_path = Path(root).resolve()
-        assets = root_path / "var" / "assets" / "combustion"
+        assets = (Path(asset_dir).resolve() if asset_dir is not None else root_path / "var" / "assets") / "combustion"
         geometry_assets = assets / "geometry"
         simulation_assets = assets / "fluent"
         design_point = simulation_assets / "design_point"
-        runs = root_path / "var" / "runs" / "combustion"
+        output_root = Path(data_dir).resolve() if data_dir is not None else root_path
+        runs = (output_root / "runs" if data_dir is not None else root_path / "var" / "runs") / "combustion"
         return cls(
             root=root_path,
             assets=assets,
@@ -87,6 +89,7 @@ class ProjectPaths:
             journal_template=simulation_assets / "run.jou.template",
             design_outputs=runs / "design",
             simulation_outputs=runs / "simulation",
+            output_root=output_root,
         )
 
 
@@ -456,8 +459,8 @@ def validate_case_outputs(cases: Sequence[CaseSpec], paths: ProjectPaths) -> Non
         raise ValidationError("未选择任何工况")
     _validate_unique_cases(cases, "选中工况")
     output_root = paths.simulation_outputs.resolve(strict=False)
-    if not output_root.is_relative_to(paths.root):
-        raise ValidationError(f"仿真输出根目录逃逸 Code 目录：{output_root}")
+    if not output_root.is_relative_to((paths.output_root or paths.root).resolve()):
+        raise ValidationError(f"仿真输出根目录逃逸受管运行目录：{output_root}")
     if output_root.exists() and not output_root.is_dir():
         raise ValidationError(f"仿真输出根路径不是目录：{output_root}")
     errors: list[str] = []

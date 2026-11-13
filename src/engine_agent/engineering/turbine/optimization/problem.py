@@ -188,11 +188,7 @@ class TurbineDesignProblem:
             target_name="target_expansion_ratio",
         )
         efficiency_error = (
-            _relative_error(
-                efficiency,
-                self.target_efficiency,
-                target_name="target_efficiency",
-            )
+            np.maximum((self.target_efficiency - efficiency) / self.target_efficiency, 0.0)
             if self.target_efficiency is not None
             else None
         )
@@ -201,9 +197,7 @@ class TurbineDesignProblem:
             error_square_sum = error_square_sum + efficiency_error**2
         penalty = self.penalty_weight * error_square_sum
         objective = (
-            error_square_sum
-            if self.target_efficiency is not None
-            else -efficiency + penalty
+            -efficiency + penalty
             if self.constraint_mode == "soft"
             else -efficiency
         )
@@ -295,11 +289,7 @@ class TurbineDesignProblem:
         )
         efficiency = float(performance["efficiency"])
         efficiency_error = (
-            _relative_error(
-                efficiency,
-                self.target_efficiency,
-                target_name="target_efficiency",
-            )
+            max((self.target_efficiency - efficiency) / self.target_efficiency, 0.0)
             if self.target_efficiency is not None
             else None
         )
@@ -308,9 +298,7 @@ class TurbineDesignProblem:
             error_square_sum += efficiency_error**2
         penalty = self.penalty_weight * error_square_sum
         objective = (
-            error_square_sum
-            if self.target_efficiency is not None
-            else -efficiency + penalty
+            -efficiency + penalty
             if self.constraint_mode == "soft"
             else -efficiency
         )
@@ -341,11 +329,7 @@ class TurbineDesignProblem:
             target_name="target_expansion_ratio",
         )
         efficiency_error = (
-            _relative_error(
-                float(performance["efficiency"]),
-                self.target_efficiency,
-                target_name="target_efficiency",
-            )
+            max((self.target_efficiency - float(performance["efficiency"])) / self.target_efficiency, 0.0)
             if self.target_efficiency is not None
             else None
         )

@@ -204,19 +204,33 @@ class RuntimeArtifactStore:
                 design_version=1,
                 kind=category,
             )
-        work_target = run_context.work_path(self.runtime_paths, target_name)
-        self._copy_file(source_path, work_target)
-        records = self.run_manager.publish_from_work(
-            run_context,
-            work_target,
-            session_id=session,
-            turn_id=turn,
-            execution_id=execution,
-            kind=category,
-            name=target_name,
-            retention=retention,
-            include_key_files=False,
-        )
+        try:
+            work_target = run_context.work_path(self.runtime_paths, target_name)
+            self._copy_file(source_path, work_target)
+            records = self.run_manager.publish_from_work(
+                run_context,
+                work_target,
+                session_id=session,
+                turn_id=turn,
+                execution_id=execution,
+                kind=category,
+                name=target_name,
+                retention=retention,
+                include_key_files=False,
+            )
+        except Exception as exc:
+            from datetime import datetime, timezone
+
+            recoverable = self.run_manager.completion_marker_path(run_context.run_id).is_file()
+            self.run_manager.repository.update_run(
+                run_context.run_id,
+                status="interrupted" if recoverable else "failed",
+                error=str(exc),
+                finished_at=datetime.now(timezone.utc).isoformat(),
+            )
+            if not recoverable:
+                self.run_manager.clear_publication_lock(run_context.run_id)
+            raise
         return records[0].download_url
 
 

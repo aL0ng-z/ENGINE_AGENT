@@ -28,9 +28,6 @@ from engine_agent.web.services.chat_turn import (
 
 def handle_chat(*, interactive=False):
     services = get_web_services()
-    workflow = services.runtime_config.workflow
-    if not workflow:
-        return present_chat_turn_response(unconfigured())
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return present_chat_turn_response(invalid_request("请求体必须是 JSON 对象"))
@@ -80,11 +77,14 @@ def handle_chat(*, interactive=False):
         planning_mode=planning_mode,
         full_access_mode=raw_full_access_mode,
     )
-    if interactive:
-        response = services.background_tasks.converse(command, workflow)
-    else:
-        use_case = build_chat_turn_use_case(services)
-        response = use_case.execute(command, workflow=workflow)
+    with services.runtime_config.use_workflow() as workflow:
+        if not workflow:
+            return present_chat_turn_response(unconfigured())
+        if interactive:
+            response = services.background_tasks.converse(command, workflow)
+        else:
+            use_case = build_chat_turn_use_case(services)
+            response = use_case.execute(command, workflow=workflow)
     return present_chat_turn_response(response)
 
 

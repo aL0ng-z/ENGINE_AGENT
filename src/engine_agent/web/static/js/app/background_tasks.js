@@ -2,6 +2,12 @@
 const backgroundTaskCards = new Map();
 let backgroundTaskSession = null;
 let backgroundTaskPollBusy = false;
+let backgroundTaskRefreshRequested = false;
+let backgroundTaskPollTimer = null;
+let backgroundTaskRequestVersion = 0;
+let backgroundArtifactDirty = false;
+let backgroundArtifactRetries = 0;
+let backgroundTaskRefreshError = null;
 let backgroundTaskOpenedAt = Date.now();
 let backgroundSimulationSignature = '';
 const backgroundTaskNotifications = [];
@@ -117,9 +123,36 @@ function flushBackgroundTaskPresentation() {
     }
 }
 
-async function pollBackgroundTasks() {
-    if (backgroundTaskPollBusy || !sessionId) return;
+function showBackgroundTaskRefreshError(message) {
+    if (!backgroundTaskRefreshError) {
+        backgroundTaskRefreshError = document.createElement('p');
+        backgroundTaskRefreshError.className = 'background-task-error';
+        backgroundTaskRefreshError.setAttribute('role', 'status');
+        document.getElementById('backgroundTasks').appendChild(backgroundTaskRefreshError);
+    }
+    backgroundTaskRefreshError.textContent = message;
+    backgroundTaskRefreshError.hidden = !message;
+    if (message) document.getElementById('backgroundTasks').hidden = false;
+}
+
+async function pollBackgroundTasks({restart = true} = {}) {
+    if (!sessionId) return;
+    if (restart) {
+        backgroundTaskRequestVersion++;
+        backgroundArtifactRetries = 0;
+    }
+    if (backgroundTaskPollBusy) {
+        backgroundTaskRefreshRequested = true;
+        return;
+    }
+    window.clearTimeout(backgroundTaskPollTimer);
+    backgroundTaskPollTimer = null;
+    let needsRefresh = backgroundTaskSession === sessionId && [...backgroundTaskCards.values()]
+        .some(card => ['queued', 'running', 'stopping'].includes(card.status));
+    let retryDelay = null;
     const ownerSession = sessionId;
+    const requestVersion = backgroundTaskRequestVersion;
+    const current = () => ownerSession === sessionId && requestVersion === backgroundTaskRequestVersion;
     if (backgroundTaskSession !== ownerSession) {
         backgroundTaskSession = ownerSession;
         backgroundTaskOpenedAt = Date.now();
@@ -128,15 +161,20 @@ async function pollBackgroundTasks() {
         backgroundChatImages.clear();
         backgroundWorkspaceNeedsRender = false;
         backgroundSimulationSignature = '';
+        backgroundArtifactDirty = false;
+        backgroundArtifactRetries = 0;
+        showBackgroundTaskRefreshError('');
         document.getElementById('backgroundTaskList').replaceChildren();
         document.getElementById('backgroundTasks').hidden = true;
     }
     backgroundTaskPollBusy = true;
     try {
         const response = await fetch(`/api/tasks?session_id=${encodeURIComponent(ownerSession)}`);
-        if (!response.ok) return;
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
-        if (sessionId !== ownerSession) return;
+        if (!current()) return;
+        needsRefresh = data.tasks.some(task => ['queued', 'running', 'stopping'].includes(task.status));
+        let changed = false;
         document.getElementById('backgroundTasks').hidden = !data.tasks.length;
         for (const task of data.tasks.slice().reverse()) {
             let elements = backgroundTaskCards.get(task.task_id);
@@ -159,6 +197,7 @@ async function pollBackgroundTasks() {
             elements.input.hidden = elements.reply.hidden = !waiting;
             elements.cancel.hidden = !['queued', 'running', 'waiting', 'stopping'].includes(task.status);
             if (elements.revision !== task.updated_at) {
+                changed = true;
                 const text = (task.messages || []).map(item =>
                     `${item.role === 'user' ? '任务答复' : '任务反馈'}：\n${item.content}`
                 ).join('\n\n') || task.message || '任务已提交，可以继续在主窗口对话。';
@@ -177,23 +216,44 @@ async function pollBackgroundTasks() {
             while (backgroundTaskNotifications.length) addMessage('assistant', backgroundTaskNotifications.shift());
             flushBackgroundTaskPresentation();
         }
-        if (data.tasks.length && typeof fetchPersistedSimulationRuns === 'function') {
+        backgroundArtifactDirty = backgroundArtifactDirty || changed;
+        if (data.tasks.length && (needsRefresh || backgroundArtifactDirty) && typeof fetchPersistedSimulationRuns === 'function') {
             const runs = await fetchPersistedSimulationRuns(ownerSession);
-            if (sessionId !== ownerSession) return;
+            if (!current()) return;
             const signature = JSON.stringify(runs);
             if (signature !== backgroundSimulationSignature) {
                 backgroundSimulationSignature = signature;
                 restoreSimulationRuns(runs);
             }
+            backgroundArtifactDirty = false;
+            backgroundArtifactRetries = 0;
+            showBackgroundTaskRefreshError('');
         }
     } catch (error) {
-        console.warn('[后台任务] 暂时无法刷新，将自动重试', error);
+        if (!current()) return;
+        backgroundArtifactDirty = true;
+        if (needsRefresh) {
+            retryDelay = 2000;
+        } else if (backgroundArtifactRetries < 3) {
+            retryDelay = [2000, 4000, 8000][backgroundArtifactRetries++];
+        } else {
+            showBackgroundTaskRefreshError('任务结果刷新失败；切回此窗口或再次操作任务可重试。');
+        }
+        console.warn('[后台任务] 刷新失败', error);
     } finally {
         backgroundTaskPollBusy = false;
+        if (!current() || backgroundTaskRefreshRequested) {
+            backgroundTaskRefreshRequested = false;
+            backgroundTaskPollTimer = window.setTimeout(() => pollBackgroundTasks({restart: false}), 0);
+        } else if (retryDelay !== null) {
+            backgroundTaskPollTimer = window.setTimeout(() => pollBackgroundTasks({restart: false}), retryDelay);
+        } else if (needsRefresh) {
+            backgroundTaskPollTimer = window.setTimeout(() => pollBackgroundTasks({restart: false}), 2000);
+        }
     }
 }
 
 window.addEventListener('load', () => {
     pollBackgroundTasks();
-    window.setInterval(pollBackgroundTasks, 2000);
 });
+window.addEventListener('focus', pollBackgroundTasks);

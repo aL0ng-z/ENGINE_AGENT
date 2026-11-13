@@ -125,6 +125,7 @@ def _write_structural_input_manifest(
     density: float,
     youngs_modulus: float,
     poisson_ratio: float,
+    material_mode: str,
 ) -> None:
     geometry = _file_descriptor(geometry_path)
     _write_json_atomic(
@@ -141,6 +142,7 @@ def _write_structural_input_manifest(
             },
             "geometry": geometry,
             "conditions": {
+                "material_mode": material_mode,
                 "rotation_speed_rpm": rotation_speed * 60 / (2 * math.pi),
                 "rotation_speed_rad_s": rotation_speed,
                 "density_kg_m3": density,
@@ -304,6 +306,25 @@ def _assemble_structural_results(
     return published_plots, published_stress
 
 
+def resolve_structural_conditions(settings, *, rotation_speed=None, density=None,
+                                  youngs_modulus=None, poisson_ratio=None):
+    """解析实际载荷和材料模式，供计算与已发布结果复用共同使用。"""
+    rpm = float(settings.compressor_rotation_speed_rpm if rotation_speed is None else rotation_speed)
+    if not math.isfinite(rpm) or rpm <= 0:
+        raise ValueError("rotation_speed must be a positive finite rpm value")
+    return {
+        "rotation_speed_rpm": rpm,
+        "rotation_speed_rad_s": rpm * 2 * math.pi / 60,
+        "material_mode": (
+            "override" if any(value is not None for value in (density, youngs_modulus, poisson_ratio))
+            else "template"
+        ),
+        "density_kg_m3": float(StructuralPaths.DEFAULT_DENSITY if density is None else density),
+        "youngs_modulus_pa": float(StructuralPaths.DEFAULT_YOUNGS_MODULUS if youngs_modulus is None else youngs_modulus),
+        "poisson_ratio": float(StructuralPaths.DEFAULT_POISSON_RATIO if poisson_ratio is None else poisson_ratio),
+    }
+
+
 def run_structural_strength_analysis(
     geomturbo_path: str,
     scheme_index: int,
@@ -319,27 +340,17 @@ def run_structural_strength_analysis(
 
     harden_console_streams()
     runtime = current_compressor_runtime()
-    material_override_requested = any(
-        value is not None for value in (density, youngs_modulus, poisson_ratio)
-    )
+    conditions = resolve_structural_conditions(runtime.settings, rotation_speed=rotation_speed,
+        density=density, youngs_modulus=youngs_modulus, poisson_ratio=poisson_ratio)
+    material_override_requested = conditions["material_mode"] == "override"
     use_versioned_paths = task_id is not None and version is not None
     version_str = f" v{version}" if use_versioned_paths else ""
-    rotation_speed_rpm = (
-        float(StructuralPaths.DEFAULT_ROTATION_SPEED_RPM)
-        if rotation_speed is None
-        else float(rotation_speed)
-    )
-    if not math.isfinite(rotation_speed_rpm) or rotation_speed_rpm <= 0:
-        raise ValueError("rotation_speed must be a positive finite rpm value")
-    rotation_speed = rotation_speed_rpm * 2 * math.pi / 60
+    rotation_speed_rpm = conditions["rotation_speed_rpm"]
+    rotation_speed = conditions["rotation_speed_rad_s"]
     print(f"  [转速换算] {rotation_speed_rpm:g} rpm → {rotation_speed:.2f} rad/s")
-    density = density if density is not None else StructuralPaths.DEFAULT_DENSITY
-    youngs_modulus = (
-        youngs_modulus if youngs_modulus is not None else StructuralPaths.DEFAULT_YOUNGS_MODULUS
-    )
-    poisson_ratio = (
-        poisson_ratio if poisson_ratio is not None else StructuralPaths.DEFAULT_POISSON_RATIO
-    )
+    density = conditions["density_kg_m3"]
+    youngs_modulus = conditions["youngs_modulus_pa"]
+    poisson_ratio = conditions["poisson_ratio"]
 
     result: Dict[str, Any] = {
         "status": "success",
@@ -348,13 +359,7 @@ def run_structural_strength_analysis(
         "plt_files": [],
         "stress_result_file": "",
         "stress": {},
-        "conditions": {
-            "rotation_speed_rpm": rotation_speed_rpm,
-            "rotation_speed_rad_s": rotation_speed,
-            "density_kg_m3": density,
-            "youngs_modulus_pa": youngs_modulus,
-            "poisson_ratio": poisson_ratio,
-        },
+        "conditions": conditions,
         "task_id": task_id,
         "version": version,
     }
@@ -425,6 +430,7 @@ def run_structural_strength_analysis(
                 density=density,
                 youngs_modulus=youngs_modulus,
                 poisson_ratio=poisson_ratio,
+                material_mode=conditions["material_mode"],
             )
 
         print("\n[Step 1] 复制依赖文件...")

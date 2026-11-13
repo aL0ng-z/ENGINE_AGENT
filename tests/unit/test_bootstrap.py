@@ -670,7 +670,8 @@ def test_web_factory_import_does_not_build_a_container():
     assert not hasattr(factory, "app")
 
 
-def test_web_main_builds_exactly_one_container(monkeypatch):
+@pytest.mark.parametrize("host", ["127.0.0.1", "192.168.1.10"])
+def test_web_main_builds_exactly_one_container(monkeypatch, host):
     from engine_agent import cli
     from engine_agent.composition import container as container_module
     from engine_agent.web import factory as factory_module
@@ -685,6 +686,7 @@ def test_web_main_builds_exactly_one_container(monkeypatch):
     class FakeApp:
         def __init__(self) -> None:
             self.run_kwargs = None
+            self.config = {"TRUSTED_HOSTS": ["localhost", "127.0.0.1"]}
 
         def run(self, **kwargs) -> None:
             self.run_kwargs = kwargs
@@ -702,11 +704,12 @@ def test_web_main_builds_exactly_one_container(monkeypatch):
     )
     monkeypatch.setattr(factory_module, "create_app", lambda **kwargs: fake_app)
 
-    assert cli.web_main(["--host", "127.0.0.1", "--port", "5001"]) == 0
+    assert cli.web_main(["--host", host, "--port", "5001"]) == 0
 
     assert built == [True, "closed"]
     assert fake_app.run_kwargs is not None
-    assert fake_app.run_kwargs["host"] == "127.0.0.1"
+    assert fake_app.run_kwargs["host"] == host
+    assert host in fake_app.config["TRUSTED_HOSTS"]
     assert fake_app.run_kwargs["port"] == 5001
     assert fake_app.run_kwargs["debug"] is False
     assert fake_app.run_kwargs["use_reloader"] is False

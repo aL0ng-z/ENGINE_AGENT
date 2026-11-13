@@ -361,9 +361,8 @@ let isConfigured = false;
 // ==================== 国际化辅助函数 ====================
 
 function escapeHtml(value) {
-    const span = document.createElement('span');
-    span.textContent = value == null ? '' : String(value);
-    return span.innerHTML;
+    const entities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
+    return String(value == null ? '' : value).replace(/[&<>"']/g, char => entities[char]);
 }
 
 function renderMarkdownSafe(content) {
@@ -502,6 +501,7 @@ async function setEngineDesignHint(componentId) {
 
 function componentDisplayName(componentId = activeComponentId, language = null) {
     const lang = language || (typeof getCurrentLang === 'function' ? getCurrentLang() : 'zh');
+    if (componentId === 'chief') return lang === 'en' ? 'Chief' : '总师';
     const config = COMPONENT_CONFIG[componentId] || COMPONENT_CONFIG.compressor;
     return lang === 'en' ? config.labelEn : config.labelZh;
 }
@@ -535,7 +535,9 @@ function renderComponentWelcome(options = {}) {
                 </span>
             </button>`;
     }).join('');
-    const readyHint = isEn
+    const readyHint = !isConfigured
+        ? (isEn ? 'Configure the LLM connection to start.' : '请先配置 LLM 连接。')
+        : isEn
         ? 'The LLM is ready. Your message is routed to the appropriate component agent automatically.'
         : 'LLM 已就绪，系统会根据对话意图自动切换到对应部件智能体。';
     chatArea.innerHTML = `
@@ -547,7 +549,7 @@ function renderComponentWelcome(options = {}) {
                     <p>${escapeHtml(translated('welcome_desc'))}</p>
                     <div class="engine-design-path" aria-label="${escapeHtml(translated('welcome_flow_label'))}">${entries}</div>
                     <p class="engine-flow-note"><strong>${escapeHtml(translated('welcome_flow_label'))}</strong> ${escapeHtml(translated('welcome_flow_desc'))}</p>
-                    <p style="margin-top:16px;font-size:12px;" id="configHint"><strong style="color:#28a745;">✅ ${readyHint}</strong></p>
+                    <p style="margin-top:16px;font-size:12px;" id="configHint"><strong style="color:${isConfigured ? '#28a745' : '#856404'};">${isConfigured ? '✅ ' : ''}${readyHint}</strong></p>
                 </div>
             </div>
         </div>`;

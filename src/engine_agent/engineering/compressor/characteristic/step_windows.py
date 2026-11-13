@@ -759,7 +759,7 @@ def _source_outlet_pressure_matches(
         isinstance(value, Real)
         and not isinstance(value, bool)
         and math.isfinite(float(value))
-        and float(value) == float(pressure)
+        and round(float(value)) == pressure
     )
 
 

@@ -5,6 +5,7 @@ from threading import Event, Thread
 
 from langchain_core.messages import AIMessage
 
+from engine_agent.orchestration.adapters.langgraph.native_graph import TurnResult
 from engine_agent.web.factory import create_app
 from engine_agent.tooling.contracts import TaskResult, TaskStatus, ToolSpec
 from engine_agent.platform.design_identity import design_task_id_for_execution
@@ -99,9 +100,9 @@ def test_queued_context_refreshes_but_explicit_reference_stays_fixed(isolated_co
 
     class Workflow:
         def converse(self, state, *, submit_task, **kwargs):
-            return submit_task(state["user_input"], input_refs={"source_run_id": "EXPLICIT"})[
+            return TurnResult(status="completed", summary=(submit_task(state["user_input"], input_refs={"source_run_id": "EXPLICIT"})[
                 "task_id"
-            ]
+            ]))
 
         def run_turn(self, state, **kwargs):
             states.append(deepcopy(state))
@@ -148,7 +149,7 @@ def test_waiting_task_resume_merges_only_new_facts(isolated_container):
 
     class Workflow:
         def converse(self, state, *, submit_task, **kwargs):
-            return submit_task(state["user_input"])["task_id"]
+            return TurnResult(status="completed", summary=(submit_task(state["user_input"])["task_id"]))
 
         def run_turn(self, state, **kwargs):
             states.append(deepcopy(state))
@@ -201,7 +202,7 @@ def test_running_conversation_restore_and_delete_are_coordinated(isolated_contai
             if state["user_input"] == "first":
                 started.set()
                 assert finish.wait(10)
-            return state["user_input"] + " answer"
+            return TurnResult(status="completed", summary=(state["user_input"] + " answer"))
 
     app, services = application(isolated_container, Workflow())
     client = app.test_client()

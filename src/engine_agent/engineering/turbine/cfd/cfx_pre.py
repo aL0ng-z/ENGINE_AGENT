@@ -425,12 +425,12 @@ def render_cfx_reopen_session(
         },
     )
     rendered = rendered.replace(
-        f"> load filename={case}, mode=automatic",
-        f"> load filename={case}, mode=cfx",
+        f'> load filename="{case}", mode=automatic',
+        f'> load filename="{case}", mode=cfx',
     )
     rendered = rendered.replace(
-        f"> load filename={definition}, mode=automatic",
-        f"> load filename={definition}, mode=def",
+        f'> load filename="{definition}", mode=automatic',
+        f'> load filename="{definition}", mode=def',
     )
     return rendered
 
@@ -448,7 +448,11 @@ def _render_pre_template(template_path: Path, values: Mapping[str, str]) -> str:
             f"unexpected={sorted(declared - expected)}"
         )
     for name, value in values.items():
-        text = text.replace("{{" + name + "}}", value)
+        token = "{{" + name + "}}"
+        if name.endswith("_PATH"):
+            text = text.replace('"' + token + '"', token)
+            value = '"' + value + '"'
+        text = text.replace(token, value)
     if re.search(r"\{\{[A-Z0-9_]+\}\}", text):
         raise ValueError("CFX-Pre template contains unresolved tokens")
     text, version_count = re.subn(

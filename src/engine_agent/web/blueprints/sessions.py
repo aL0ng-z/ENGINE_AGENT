@@ -703,16 +703,18 @@ def get_session_simulation_runs(session_id):
 @blueprint.route("/api/sessions/<session_id>/restore", methods=["POST"])
 def restore_session(session_id):
     services = get_web_services()
-    acquired = services.state.begin_exclusive()
+    # 与本会话的回收站/归档操作协调，不占用全局工程或后台队列锁。
+    conversation_lock = None
     try:
         session_id = validate_session_id(session_id)
-        background_restore = bool(
-            services.container.session_repository.list_runs(
+        conversation_lock = services.background_tasks.conversation_lock(session_id)
+        conversation_lock.acquire()
+        background_restore = any(
+            task["status"] in {"queued", "running", "waiting", "stopping"}
+            for task in services.container.session_repository.list_runs(
                 session_id=session_id, kind="agent_task"
             )
         )
-        if not acquired and not background_restore:
-            return system_busy_response()
         session_metadata = services.container.session_repository.get_session_metadata(session_id)
         if session_metadata is None:
             return jsonify({"status": "error", "message": "会话不存在"}), 404
@@ -737,6 +739,8 @@ def restore_session(session_id):
                 "component_id": memory_state.get("component_id", "compressor"),
                 "component_state": memory_state.get("component_state", {}),
                 "waiting_for_user": False,
+                "workflow_status": memory_state.get("workflow_status"),
+                "issues": memory_state.get("issues", []),
             }
         )
         restored_state = dict(restored_state)
@@ -785,7 +789,6 @@ def restore_session(session_id):
                 ),
                 400,
             )
-        services.state.get_or_create_state(session_id)["state"] = restored_state
         selected_workspace, _component_workspaces = select_component_workspace(
             restored_state, requested_component_id
         )
@@ -865,8 +868,8 @@ def restore_session(session_id):
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 500
 
     finally:
-        if acquired:
-            services.state.end_exclusive()
+        if conversation_lock is not None:
+            conversation_lock.release()
 
 
 @blueprint.route("/api/sessions/<session_id>/archive", methods=["POST"])
@@ -1018,12 +1021,13 @@ def manual_save_session():
         if "full_access_mode" in data and not isinstance(data["full_access_mode"], bool):
             return jsonify({"status": "error", "message": "full_access_mode 必须是布尔值"}), 400
         memory = services.container.session_registry.get(session_id)
-        if "full_access_mode" in data:
-            memory.current_state["full_access_mode"] = data["full_access_mode"]
-            cached = services.state.get_or_create_state(session_id).get("state")
-            if isinstance(cached, dict):
-                cached["full_access_mode"] = data["full_access_mode"]
-        services.container.session_registry.save(session_id)
+        with memory._lock:
+            if "full_access_mode" in data:
+                memory.current_state["full_access_mode"] = data["full_access_mode"]
+                cached = services.state.get_or_create_state(session_id).get("state")
+                if isinstance(cached, dict):
+                    cached["full_access_mode"] = data["full_access_mode"]
+            services.container.session_registry.save(session_id)
         return jsonify(
             {
                 "status": "success",

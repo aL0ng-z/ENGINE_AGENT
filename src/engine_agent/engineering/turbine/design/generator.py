@@ -184,10 +184,11 @@ class GenerativeDesigner:
         )
         torch = import_torch()
         device = next(self._model.parameters()).device
-        if random_seed is not None:
-            torch.manual_seed(int(random_seed))
-            if device.type == "cuda":
-                torch.cuda.manual_seed_all(int(random_seed))
+        generator = torch.Generator(device=device)
+        if random_seed is None:
+            generator.seed()
+        else:
+            generator.manual_seed(int(random_seed))
         generated = (
             self._model.sample_tensor(
                 normalized_target,
@@ -195,6 +196,7 @@ class GenerativeDesigner:
                 guidance_scale=guidance_scale,
                 steps=sampling_steps,
                 progress_callback=progress_callback,
+                generator=generator,
             )[0]
             .detach()
             .cpu()

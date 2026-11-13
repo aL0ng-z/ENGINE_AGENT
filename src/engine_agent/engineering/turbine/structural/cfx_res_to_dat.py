@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
+from engine_agent.platform.process import CommandRunner, CommandSpec
 import sys
 import tempfile
 from pathlib import Path
@@ -88,12 +88,13 @@ def export_boundary(
     boundary: str,
     variable: str = "Temperature",
     temperature_unit: str = "celsius",
+    *,
+    run_command=None,
 ) -> dict:
     output_file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="cfx_export_", dir=output_file.parent) as directory:
         cgns_file = Path(directory) / "boundary.cgns"
-        subprocess.run(
-            [
+        command = [
                 str(cfx5export),
                 "-cgns",
                 "-corrected",
@@ -109,11 +110,13 @@ def export_boundary(
                 "-boundaries-as-nodes",
                 "-one-file-for-transient-cases",
                 str(res_file),
-            ],
-            check=True,
-            cwd=output_file.parent,
-            env=_isolated_cfx_environment(cfx5export),
-        )
+            ]
+        environment = _isolated_cfx_environment(cfx5export)
+        if run_command is not None:
+            run_command(command, output_file.parent, env=environment)
+        else:
+            CommandRunner().run(CommandSpec(command, cwd=output_file.parent,
+                env=environment, check=True, timeout=3600, capture_output=False))
         values = read_cgns_boundary(
             cgns_file, zone, boundary, variable, temperature_unit
         )

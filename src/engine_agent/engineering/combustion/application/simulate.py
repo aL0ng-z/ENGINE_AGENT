@@ -44,6 +44,8 @@ def _simulation_paths(runtime: CombustionRuntime, bundle_dir: Path) -> ProjectPa
         journal_template=runtime.paths.journal_template,
         design_outputs=bundle_dir / "design",
         simulation_outputs=bundle_dir / "simulation",
+        output_root=bundle_dir,
+
     )
 
 

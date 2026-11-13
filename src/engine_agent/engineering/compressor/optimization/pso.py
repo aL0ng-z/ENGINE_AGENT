@@ -40,10 +40,10 @@ def run_pso(
 
     if seed is None:
         seed = int(time.time()) % 10000
-    np.random.seed(seed)
+    rng = np.random.default_rng(seed)
     sampler = qmc.LatinHypercube(d=NUM_PARAMS, seed=seed)
     positions = np.array([init_params.copy()] + list(sampler.random(n=pop_size - 1)))
-    velocities = np.random.randn(particle_count, NUM_PARAMS) * 0.15
+    velocities = rng.standard_normal((particle_count, NUM_PARAMS)) * 0.15
 
     if reward_fn is not None:
         if batch_evaluator is None:
@@ -85,8 +85,8 @@ def run_pso(
         inertia = inertia_start - (inertia_start - inertia_end) * generation / max(max_gen - 1, 1)
 
         for index in range(particle_count):
-            r1 = np.random.rand(NUM_PARAMS)
-            r2 = np.random.rand(NUM_PARAMS)
+            r1 = rng.random(NUM_PARAMS)
+            r2 = rng.random(NUM_PARAMS)
             velocities[index] = chi * (
                 inertia * velocities[index]
                 + c1 * r1 * (personal_best_positions[index] - positions[index])

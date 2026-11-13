@@ -209,6 +209,23 @@ def apply_cfx_solver_settings(
     )
 
 
+def read_cfx_turbulence_model(content: str) -> str | None:
+    """返回所有域一致的实际湍流模型；旧文件缺失或混合模型不能推断相同。"""
+    lines = content.splitlines(keepends=True)
+    try:
+        spans = _block_spans(lines, "TURBULENCE MODEL")
+    except CfxSolverSettingsError:
+        return None
+    models = []
+    for start, end in spans:
+        options = [match.group(1).strip() for line in lines[start + 1:end]
+                   if (match := re.match(r"\s*Option\s*=\s*([^\r\n]+)", line, re.IGNORECASE))]
+        if len(options) != 1:
+            return None
+        models.extend(options)
+    return models[0] if models and len({model.casefold() for model in models}) == 1 else None
+
+
 __all__ = [
     "CfxSolverSettingsError",
     "apply_cfx_solver_settings",

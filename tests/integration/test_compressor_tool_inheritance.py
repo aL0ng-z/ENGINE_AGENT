@@ -374,7 +374,8 @@ def test_overall_cfd_boundary_settings_are_scoped_to_one_invocation(stack, monke
     assert runtime.settings is original
 
 
-def test_characteristic_inherits_exact_published_ccl_not_seed_or_new_settings(stack):
+@pytest.mark.parametrize("explicit_source", [True, False])
+def test_characteristic_inherits_exact_published_ccl_not_seed_or_new_settings(stack, explicit_source):
     from engine_agent.engineering.compressor.cfd.centrifugal import read_centrifugal_ccl_config
 
     container, context = stack
@@ -388,6 +389,7 @@ def test_characteristic_inherits_exact_published_ccl_not_seed_or_new_settings(st
             cfx_inlet_total_temperature_k=390,
         ),
     )
+    context = replace(context, metadata={**context.metadata, "settings": runtime.settings})
     template = """FLOW: Flow Analysis 1
   DOMAIN: impeller
   END
@@ -432,10 +434,16 @@ BCRotSpeed = 55000 [rev min^-1]
     )
     source_root = container.runtime_paths.data_dir / records[0].relative_path
     original = (source_root / "case.ccl").read_bytes()
+    payload = (
+        {"source_run_id": first.run_id}
+        if explicit_source
+        else {"task_id": task_id, "scheme_index": 2, "version": 4,
+              "design_speed_rpm": None, "design_angular_velocity": None}
+    )
     result = container.invoke_registered_tool(
         "compressor",
         "characteristic_line_tool",
-        {"source_run_id": first.run_id},
+        payload,
         context=context,
     )
     assert result.status is TaskStatus.SUCCESS

@@ -68,6 +68,9 @@ def create_app(
     if config:
         application.config.update(config)
     cors_origins = _configured_cors_origins(container)
+    from engine_agent.platform.http_security import install_http_security
+
+    install_http_security(application, host=container.settings.web_host, allowed_origins=cors_origins)
     if cors_origins:
         CORS(application, resources={r"/api/*": {"origins": cors_origins}})
     application.extensions[APPLICATION_CONTAINER_EXTENSION] = container

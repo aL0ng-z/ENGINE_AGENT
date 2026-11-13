@@ -1017,16 +1017,30 @@
 
         try {
             // 导出 iframe 内当前 WebGL 画布，能够保留用户正在查看的交互视角。
-            const canvas = iframe.contentDocument?.querySelector('canvas');
-            if (canvas && canvas.width > 0 && canvas.height > 0) {
-                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-                if (blob && blob.size > 0) {
-                    downloadBlob(blob);
-                    return;
-                }
+            const blob = await new Promise(resolve => {
+                const requestId = window.crypto.randomUUID();
+                let timer;
+                const finish = value => {
+                    window.removeEventListener('message', receive);
+                    window.clearTimeout(timer);
+                    resolve(value);
+                };
+                const receive = event => {
+                    if (event.source !== iframe.contentWindow
+                        || event.data?.type !== 'engine-agent-screenshot-result'
+                        || event.data.requestId !== requestId) return;
+                    const value = event.data.blob;
+                    finish(value instanceof Blob && value.type === 'image/png' && value.size > 0 ? value : null);
+                };
+                window.addEventListener('message', receive);
+                timer = window.setTimeout(() => finish(null), 3000);
+                iframe.contentWindow.postMessage({type: 'engine-agent-screenshot', requestId}, '*');
+            });
+            if (blob) {
+                downloadBlob(blob);
+                return;
             }
 
-            // 浏览器画布不可用时，回退到受限的服务端高分辨率重渲染。
             const sceneUrl = new URL(iframe.src, window.location.href);
             const payload = {
                 dataset_id: DATASET_ID,

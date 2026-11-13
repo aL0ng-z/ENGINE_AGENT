@@ -47,7 +47,7 @@ def legacy_cfd_inputs(root: Path, scheme_index: int, version: int) -> dict[str, 
     }
 
 
-def published_cfd_inputs(context, task_id: str, scheme_index: int, version: int):
+def published_cfd_inputs(context, task_id: str, scheme_index: int, version: int, *, source_run_id=None):
     """返回正式结果引用；None 表示未绑定受管仓库，空字典表示无成功来源。"""
 
     metadata = getattr(context, "metadata", {})
@@ -63,6 +63,7 @@ def published_cfd_inputs(context, task_id: str, scheme_index: int, version: int)
         if run.get("status") in {"succeeded", "recovered"}
         and run.get("scheme_index") == scheme_index
         and run.get("design_version") == version
+        and (source_run_id is None or run.get("run_id") == source_run_id)
     ]
     runs.sort(
         key=lambda run: (
