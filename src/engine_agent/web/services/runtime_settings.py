@@ -14,19 +14,28 @@ from dotenv.parser import parse_stream
 from engine_agent.platform.settings import Settings
 
 EDITABLE_FIELDS = {
+    "overall_design_candidate_count": int,
+    "overall_design_top_k": int,
+    "overall_design_batch_size": int,
+    "overall_design_sampling_steps": int,
+    "overall_design_seed": int,
+    "turbine_design_candidate_count": int,
+    "turbine_design_batch_size": int,
+    "turbine_design_sampling_steps": int,
+    "turbine_design_seed": int,
+    "fluent_solve_cores": int,
+    "fluent_iterations": int,
+    "fluent_solve_timeout_seconds": float,
     "cfx_solve_partitions": int,
     "cfx_min_iterations": int,
     "cfx_max_iterations": int,
     "cfx_turbulence_model": str,
-    "cfx_inlet_total_pressure_atm": float,
-    "cfx_inlet_total_temperature_k": float,
-    "cfx_outlet_pressure_atm": float,
-    "compressor_rotation_speed_rpm": float,
     "design_top_k": int,
     "design_batch_size": int,
     "design_timesteps": int,
 }
 READ_ONLY_FIELDS = (
+    "fluent_probe_timeout_seconds",
     "context_window_tokens",
     "cfx_solve_timeout_seconds",
     "cfx_convergence_rms_limit",

@@ -79,7 +79,11 @@ def test_read_and_save_without_llm_preserves_secrets_comments_and_session(settin
         {"cfx_solve_partitions": "16"},
         {"cfx_max_iterations": 2.5},
         {"cfx_min_iterations": 31},
-        {"cfx_inlet_total_pressure_atm": float("nan")},
+        {"cfx_inlet_total_pressure_atm": 1.2},
+        {"fluent_solve_timeout_seconds": float("nan")},
+        {"fluent_solve_cores": 0},
+        {"overall_design_sampling_steps": 10001},
+        {"turbine_design_seed": -1},
         {"cfx_turbulence_model": "SST\nEND"},
         {"cfx_turbulence_model": ""},
         {"design_batch_size": 9},
@@ -163,7 +167,6 @@ def test_saved_settings_reach_both_cfd_inputs_and_explicit_values_win(settings_c
                 "cfx_solve_partitions": 12,
                 "cfx_min_iterations": 15,
                 "cfx_max_iterations": 80,
-                "cfx_outlet_pressure_atm": 1.9,
             }
         },
     )
@@ -187,7 +190,7 @@ def test_saved_settings_reach_both_cfd_inputs_and_explicit_values_win(settings_c
         captured[0]["partition"],
         captured[0]["max_iterations"],
         captured[0]["outlet_pressure"],
-    ) == (12, 80, 1.9)
+    ) == (12, 80, settings.cfx_outlet_pressure_atm)
     assert (
         captured[1]["partition"],
         captured[1]["max_iterations"],
@@ -273,3 +276,77 @@ def test_overall_boundaries_merge_with_saved_snapshot(settings_client, monkeypat
         spec, services.container.component_runtime("compressor")
     ).invoke({}, context)
     assert result.data == {"cores": 8, "iterations": 100, "inlet": 1.0}
+
+
+def test_new_defaults_persist_and_reach_tool_boundaries(settings_client, monkeypatch):
+    from engine_agent.engineering.performance.application import overall_design
+    from engine_agent.engineering.performance.adapters.inbound.tool_specs import OverallDesignInput
+    from engine_agent.engineering.turbine.application import design
+    from engine_agent.engineering.turbine.adapters.inbound.tool_specs import TurbineDesignInput
+    from engine_agent.engineering.combustion.application import simulate
+    from engine_agent.engineering.combustion.adapters.inbound.tool_specs import CombustionSimulationInput
+
+    client, services, path = settings_client
+    changes = {
+        "overall_design_candidate_count": 7, "overall_design_top_k": 3,
+        "overall_design_batch_size": 36, "overall_design_sampling_steps": 48,
+        "overall_design_seed": 123, "turbine_design_candidate_count": 4,
+        "turbine_design_batch_size": 32, "turbine_design_sampling_steps": 64,
+        "turbine_design_seed": 99, "fluent_solve_cores": 8,
+        "fluent_iterations": 60, "fluent_solve_timeout_seconds": 1800.5,
+    }
+    result = client.patch("/api/config/runtime", json={"values": changes})
+    assert result.status_code == 200
+    restarted = Settings.from_env(dotenv_values(path), project_root=path.parent)
+    for name, value in changes.items():
+        assert getattr(restarted, name) == value
+    context = services.container.execution_context(
+        session_id="settings", execution_id="new-defaults",
+        metadata={"settings": services.runtime_config.settings},
+    )
+    class ReachedRunBoundary(Exception):
+        pass
+
+    # 在创建工程运行前截取已解析的输入，不加载模型、不启动求解器。
+    import inspect
+    captured = []
+    def begin(*args, **kwargs):
+        captured.append(inspect.currentframe().f_back.f_locals["payload"])
+        raise ReachedRunBoundary
+
+    cases = [
+        (overall_design, "performance", OverallDesignInput, "_design_handler",
+         {"candidate_count": 7, "batch_size": 36, "sampling_steps": 48, "top_k": 3, "seed": 123}),
+        (design, "turbine", TurbineDesignInput, "_design_handler",
+         {"candidate_count": 4, "batch_size": 32, "sampling_steps": 64, "seed": 99}),
+        (simulate, "combustion", CombustionSimulationInput, "_simulation_handler",
+         {"cores": 8, "iterations": 60}),
+    ]
+    for module, component, model, handler, expected in cases:
+        monkeypatch.setattr(module, "begin_component_run", begin)
+        required = {"geometry_id": "scheme_01"} if component == "combustion" else {}
+        for overrides in ({}, {key: 2 for key in expected}):
+            with pytest.raises(ReachedRunBoundary):
+                getattr(module, handler)(model(**required, **overrides), context,
+                                         services.container.component_runtime(component))
+            for key, value in (overrides or expected).items():
+                assert getattr(captured[-1], key) == value
+
+
+def test_overall_stage_uses_configured_defaults_and_preserves_overrides(tmp_path):
+    from engine_agent.engineering.performance.application.stage_executor import PerformanceStageInputResolver
+    from engine_agent.application.workflows.context import ExecutionScopeSnapshot, StageContextSnapshot
+    from engine_agent.core.workflow.model import Action, ComponentId, StageSpec
+
+    settings = replace(Settings.from_env({}, project_root=tmp_path),
+                       overall_design_candidate_count=8, overall_design_top_k=3,
+                       overall_design_batch_size=40, overall_design_sampling_steps=50,
+                       overall_design_seed=100)
+    resolver = PerformanceStageInputResolver(settings)
+    context = StageContextSnapshot(ExecutionScopeSnapshot("s", "t", "e"))
+    stage = StageSpec("performance.design", ComponentId.PERFORMANCE, Action.DESIGN, "test",
+                      parameters={"generation_sequence": 2, "batch_size": 99})
+    payload = resolver.resolve(stage, context)
+    assert {key: payload[key] for key in (
+        "candidate_count", "top_k", "batch_size", "sampling_steps", "seed"
+    )} == {"candidate_count": 8, "top_k": 3, "batch_size": 99, "sampling_steps": 50, "seed": 101}

@@ -54,6 +54,14 @@ def _simulation_handler(
     context: ExecutionContext,
     runtime: CombustionRuntime,
 ) -> TaskResult:
+    settings = context.metadata.get("settings") or runtime.settings
+    defaults = {
+        "cores": settings.fluent_solve_cores,
+        "iterations": settings.fluent_iterations,
+    }
+    payload = payload.model_copy(update={
+        key: value for key, value in defaults.items() if key not in payload.model_fields_set
+    })
     run = begin_component_run(
         context,
         component_id=COMPONENT_ID,
@@ -107,8 +115,8 @@ def _simulation_handler(
             root=runtime.paths.root,
             popen_factory=processes.launch,
             check_cancelled=processes.check_cancelled,
-            timeout_seconds=runtime.settings.fluent_solve_timeout_seconds,
-            probe_timeout_seconds=runtime.settings.fluent_probe_timeout_seconds,
+            timeout_seconds=settings.fluent_solve_timeout_seconds,
+            probe_timeout_seconds=settings.fluent_probe_timeout_seconds,
         )
 
         summary_path = output_dir / "postprocess" / "summary.json"

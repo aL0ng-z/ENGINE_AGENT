@@ -28,6 +28,7 @@ from engine_agent.engineering.turbine.application.stage_executor import (
 from engine_agent.application.workflows.execute_plan import ExecutePlan
 from engine_agent.tooling.adapters.component_executor import RegistryComponentExecutor
 from engine_agent.core.workflow.model import Action
+from engine_agent.tooling.adapters.agent_execution import current_execution_settings
 
 _COMPONENT_EXECUTION = {
     "performance": (PerformanceStageExecutor, PerformanceStageInputResolver),
@@ -44,6 +45,11 @@ _TOOLS = {
 def build_component_use_case(component, tools, *, registry=None, observers=(), projector=None):
     executor_type, resolver_type = _COMPONENT_EXECUTION[component]
     executor = executor_type(tools)
+    resolver = (
+        resolver_type(current_execution_settings())
+        if component == "performance"
+        else resolver_type()
+    )
     if registry is not None:
         catalog = ComponentCatalog.from_registry(registry.components)
         catalog.bind_executor(ComponentId(component), executor)
@@ -51,7 +57,7 @@ def build_component_use_case(component, tools, *, registry=None, observers=(), p
     return ExecuteComponentPlan(
         executor=executor,
         policy=LegacyExecutionPolicy(),
-        resolvers={"default": resolver_type()},
+        resolvers={"default": resolver},
         observers=observers,
         projector=projector,
     )

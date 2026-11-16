@@ -22,6 +22,7 @@ from engine_agent.core.workflow.model import (
     StageOutcome,
     StageStatus,
 )
+from engine_agent.platform.settings import Settings
 from engine_agent.core.workflow.status_policy import task_result_to_stage_outcome
 
 _TOOL_BY_ACTION = {
@@ -47,19 +48,22 @@ def _generation(stage: StageSpec, context: StageExecutionContext) -> tuple[int, 
 
 
 class PerformanceStageInputResolver:
+    def __init__(self, settings: Settings | None = None):
+        self.settings = settings if settings is not None else Settings.from_env({})
+
     def resolve(self, stage: StageSpec, context: StageExecutionContext) -> Mapping[str, Any]:
         payload = thaw(stage.parameters)
         if stage.action is Action.DESIGN:
             sequence, _include = _generation(stage, context)
             payload.pop("generation_sequence", None)
             payload.pop("request_include_parameters", None)
-            count = int(payload.get("candidate_count") or 10)
+            count = int(payload.get("candidate_count") or self.settings.overall_design_candidate_count)
             payload = {
                 "candidate_count": count,
-                "top_k": min(count, 20),
-                "batch_size": 200,
-                "sampling_steps": 200,
-                "seed": 20260829 + sequence,
+                "top_k": min(count, self.settings.overall_design_top_k),
+                "batch_size": self.settings.overall_design_batch_size,
+                "sampling_steps": self.settings.overall_design_sampling_steps,
+                "seed": self.settings.overall_design_seed + sequence - 1,
                 **payload,
             }
         return payload

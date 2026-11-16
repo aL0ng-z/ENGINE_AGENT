@@ -174,6 +174,17 @@ def _design_handler(
     context: ExecutionContext,
     runtime: PerformanceRuntime,
 ) -> TaskResult:
+    settings = context.metadata.get("settings") or runtime.settings
+    defaults = {
+        "candidate_count": settings.overall_design_candidate_count,
+        "top_k": settings.overall_design_top_k,
+        "batch_size": settings.overall_design_batch_size,
+        "sampling_steps": settings.overall_design_sampling_steps,
+        "seed": settings.overall_design_seed,
+    }
+    payload = payload.model_copy(update={
+        key: value for key, value in defaults.items() if key not in payload.model_fields_set
+    })
     run = begin_component_run(
         context,
         component_id=COMPONENT_ID,
@@ -225,6 +236,9 @@ def _design_handler(
         valid = [item for item in ranked if item["rank"] is not None]
         for candidate in valid:
             candidate["target_bridge"] = derive_component_targets(candidate)
+            candidate["target_bridge"]["combustion_fixed_cfd"].update(
+                cores=settings.fluent_solve_cores, iterations=settings.fluent_iterations
+            )
             candidate["input_refs"] = {
                 "overall_run_id": run.run_id,
                 "candidate_id": candidate["candidate_id"],

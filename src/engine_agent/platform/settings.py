@@ -195,6 +195,17 @@ class Settings:
     viewer_host: str
     viewer_port: int
     viewer_debug: bool
+    overall_design_candidate_count: int
+    overall_design_top_k: int
+    overall_design_batch_size: int
+    overall_design_sampling_steps: int
+    overall_design_seed: int
+    turbine_design_candidate_count: int
+    turbine_design_batch_size: int
+    turbine_design_sampling_steps: int
+    turbine_design_seed: int
+    fluent_solve_cores: int
+    fluent_iterations: int
     design_top_k: int
     design_batch_size: int
     design_timesteps: int
@@ -338,6 +349,50 @@ class Settings:
                 maximum=65535,
             ),
             viewer_debug=_read_bool("ENGINE_AGENT_VIZ_DEBUG", False, environ=source),
+            overall_design_candidate_count=_read_int(
+                "ENGINE_AGENT_OVERALL_DESIGN_CANDIDATE_COUNT", 10, environ=source,
+                minimum=1, maximum=100,
+            ),
+            overall_design_top_k=_read_int(
+                "ENGINE_AGENT_OVERALL_DESIGN_TOP_K", 5, environ=source,
+                minimum=1, maximum=20,
+            ),
+            overall_design_batch_size=_read_int(
+                "ENGINE_AGENT_OVERALL_DESIGN_BATCH_SIZE", 200, environ=source,
+                minimum=1, maximum=10000,
+            ),
+            overall_design_sampling_steps=_read_int(
+                "ENGINE_AGENT_OVERALL_DESIGN_SAMPLING_STEPS", 200, environ=source,
+                minimum=1, maximum=10000,
+            ),
+            overall_design_seed=_read_int(
+                "ENGINE_AGENT_OVERALL_DESIGN_SEED", 20260830, environ=source,
+                minimum=0,
+            ),
+            turbine_design_candidate_count=_read_int(
+                "ENGINE_AGENT_TURBINE_DESIGN_CANDIDATE_COUNT", 10, environ=source,
+                minimum=1, maximum=100,
+            ),
+            turbine_design_batch_size=_read_int(
+                "ENGINE_AGENT_TURBINE_DESIGN_BATCH_SIZE", 200, environ=source,
+                minimum=1, maximum=10000,
+            ),
+            turbine_design_sampling_steps=_read_int(
+                "ENGINE_AGENT_TURBINE_DESIGN_SAMPLING_STEPS", 200, environ=source,
+                minimum=1, maximum=10000,
+            ),
+            turbine_design_seed=_read_int(
+                "ENGINE_AGENT_TURBINE_DESIGN_SEED", 42, environ=source,
+                minimum=0,
+            ),
+            fluent_solve_cores=_read_int(
+                "ENGINE_AGENT_FLUENT_SOLVE_CORES", 24, environ=source,
+                minimum=1, maximum=256,
+            ),
+            fluent_iterations=_read_int(
+                "ENGINE_AGENT_FLUENT_ITERATIONS", 10, environ=source,
+                minimum=1, maximum=10000,
+            ),
             design_top_k=_read_int(
                 "ENGINE_AGENT_DESIGN_TOP_K",
                 1,
@@ -595,6 +650,17 @@ class Settings:
                 "ENGINE_AGENT_VIZ_HOST": self.viewer_host,
                 "ENGINE_AGENT_VIZ_PORT": str(self.viewer_port),
                 "ENGINE_AGENT_VIZ_DEBUG": str(self.viewer_debug).lower(),
+                "ENGINE_AGENT_OVERALL_DESIGN_CANDIDATE_COUNT": str(self.overall_design_candidate_count),
+                "ENGINE_AGENT_OVERALL_DESIGN_TOP_K": str(self.overall_design_top_k),
+                "ENGINE_AGENT_OVERALL_DESIGN_BATCH_SIZE": str(self.overall_design_batch_size),
+                "ENGINE_AGENT_OVERALL_DESIGN_SAMPLING_STEPS": str(self.overall_design_sampling_steps),
+                "ENGINE_AGENT_OVERALL_DESIGN_SEED": str(self.overall_design_seed),
+                "ENGINE_AGENT_TURBINE_DESIGN_CANDIDATE_COUNT": str(self.turbine_design_candidate_count),
+                "ENGINE_AGENT_TURBINE_DESIGN_BATCH_SIZE": str(self.turbine_design_batch_size),
+                "ENGINE_AGENT_TURBINE_DESIGN_SAMPLING_STEPS": str(self.turbine_design_sampling_steps),
+                "ENGINE_AGENT_TURBINE_DESIGN_SEED": str(self.turbine_design_seed),
+                "ENGINE_AGENT_FLUENT_SOLVE_CORES": str(self.fluent_solve_cores),
+                "ENGINE_AGENT_FLUENT_ITERATIONS": str(self.fluent_iterations),
                 "ENGINE_AGENT_DESIGN_TOP_K": str(self.design_top_k),
                 "ENGINE_AGENT_DESIGN_BATCH_SIZE": str(self.design_batch_size),
                 "ENGINE_AGENT_DESIGN_TIMESTEPS": str(self.design_timesteps),

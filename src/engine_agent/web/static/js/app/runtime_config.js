@@ -4,8 +4,12 @@
     const text = {
         common: ['CFX 通用默认值', 'CFX defaults'],
         commonHint: ['压气机与涡轮共用；任务明确指定的参数优先。', 'Shared by compressor and turbine. Explicit task parameters take priority.'],
-        compressor: ['压气机 CFD 与边界条件', 'Compressor CFD and boundaries'],
-        design: ['压气机设计与结构', 'Compressor design and structure'],
+        compressor: ['压气机 CFD 模型', 'Compressor CFD model'],
+        fluent: ['Fluent 默认配置', 'Fluent defaults'],
+        overall: ['总体生成参数', 'Overall generation'],
+        turbine: ['涡轮生成参数', 'Turbine generation'],
+        design: ['压气机生成参数', 'Compressor generation'],
+        scopeHint: ['这里只设置求解器与生成算法的默认参数。设计目标和边界条件随具体方案、工况及任务确定；任务明确指定的参数优先。', 'Set solver and generation defaults here. Design targets and boundary conditions belong to each design and operating point; explicit task parameters take priority.'],
         readonly: ['其他生效配置（只读）', 'Other active settings (read only)'],
         hint: ['保存到 .env，并用于后续任务；当前工程任务串行执行，对话、任务运行或排队时请稍后保存。', 'Save to .env for subsequent tasks. Engineering tasks run serially; wait until conversations and tasks are idle.'],
         save: ['保存并生效', 'Save and apply'],
@@ -27,18 +31,33 @@
         ]],
         ['compressor', [
             ['cfx_turbulence_model', '湍流模型', 'Turbulence model'],
-            ['cfx_inlet_total_pressure_atm', '入口总压 (atm)', 'Inlet total pressure (atm)', 0, null, 'any'],
-            ['cfx_inlet_total_temperature_k', '入口总温 (K)', 'Inlet total temperature (K)', 0, null, 'any'],
-            ['cfx_outlet_pressure_atm', '出口静压 (atm)', 'Outlet static pressure (atm)', 0, null, 'any'],
-            ['compressor_rotation_speed_rpm', '转速 (rpm)', 'Rotation speed (rpm)', 0, null, 'any'],
+        ]],
+        ['fluent', [
+            ['fluent_solve_cores', '单任务并行核数', 'Cores per task', 1, 256],
+            ['fluent_iterations', '默认迭代次数', 'Default iterations', 1, 10000],
+            ['fluent_solve_timeout_seconds', '求解超时 (s)', 'Solve timeout (s)', 0.001, null, 'any'],
+        ]],
+        ['overall', [
+            ['overall_design_candidate_count', '默认候选方案数', 'Default candidate count', 1, 100],
+            ['overall_design_top_k', '排序保留数量（不超过候选数）', 'Ranking top K (capped by candidate count)', 1, 20],
+            ['overall_design_batch_size', '生成批量', 'Generation batch size', 1, 10000],
+            ['overall_design_sampling_steps', '采样步数', 'Sampling steps', 1, 10000],
+            ['overall_design_seed', '起始随机种子（再次生成时递增）', 'Initial seed (increments on regeneration)', 0],
         ]],
         ['design', [
             ['design_top_k', '默认方案数', 'Default candidate count', 1, 20],
             ['design_batch_size', '生成批量', 'Generation batch size', 10, 500],
             ['design_timesteps', '采样步数', 'Sampling steps', 10, 500],
         ]],
+        ['turbine', [
+            ['turbine_design_candidate_count', '默认候选方案数', 'Default candidate count', 1, 100],
+            ['turbine_design_batch_size', '生成批量', 'Generation batch size', 1, 10000],
+            ['turbine_design_sampling_steps', '采样步数', 'Sampling steps', 1, 10000],
+            ['turbine_design_seed', '随机种子', 'Random seed', 0],
+        ]],
     ];
     const readOnly = [
+        ['fluent_probe_timeout_seconds', 'Fluent 探测超时 (s)', 'Fluent probe timeout (s)'],
         ['context_window_tokens', 'LLM 上下文窗口 (tokens)', 'LLM context window (tokens)'],
         ['cfx_solve_timeout_seconds', 'CFX 求解超时 (s)', 'CFX solve timeout (s)'],
         ['cfx_convergence_rms_limit', 'RMS 收敛阈值', 'RMS convergence threshold'],
@@ -57,6 +76,7 @@
     const label = key => text[key][languageIndex()];
     const inputs = new Map();
     panel.innerHTML = `
+        <p class="runtime-config-hint" data-runtime-text="scopeHint"></p>
         <form id="runtimeConfigForm">
             <fieldset id="runtimeConfigFields" disabled></fieldset>
             <p class="runtime-config-hint" data-runtime-text="hint"></p>

@@ -22,11 +22,11 @@ from engine_agent.orchestration.planning.solver_request import (
 )
 
 
-def whole_engine_execution_options(text: str) -> dict[str, Any]:
+def whole_engine_execution_options(text: str, *, overall_candidate_count_default: int = 10) -> dict[str, Any]:
     """Extract bounded execution controls for the canonical whole-engine run."""
 
     requested_overall_count = requested_overall_candidate_count(text)
-    overall_candidate_count = requested_overall_count or 10
+    overall_candidate_count = requested_overall_count or overall_candidate_count_default
     requests_multi_component_design = bool(
         re.search(
             r"(?:压气机|压缩机|燃烧室|燃烧器|涡轮|透平).{0,24}多方案|"

@@ -63,7 +63,8 @@ def preflight_handler(payload, context, runtime):
             t_f=payload.fuel_temperature_k,
             t_a=payload.air_temperature_k,
             fuel_lhv=payload.fuel_lower_heating_value_j_kg,
-            iterations=payload.iterations,
+            iterations=(payload.iterations if "iterations" in payload.model_fields_set else
+                        (context.metadata.get("settings") or runtime.settings).fluent_iterations),
             out="preflight",
         )
         render_journal(load_template(paths.journal_template), case, paths)

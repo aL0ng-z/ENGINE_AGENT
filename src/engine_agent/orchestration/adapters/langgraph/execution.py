@@ -331,7 +331,7 @@ def run_cross_compressor_action(
 
     target = compressor_cross_target(text, component_state)
     if action == "design":
-        count = requested_turbine_candidate_count(text) or 1
+        count = requested_turbine_candidate_count(text) or current_execution_settings().design_top_k
         task_id = design_task_id_for_execution(str(state.get("execution_id") or ""), 1)
         return (
             invoke(
@@ -340,8 +340,8 @@ def run_cross_compressor_action(
                 {
                     **target,
                     "top_k": min(max(int(count), 1), 20),
-                    "batch_size": 200,
-                    "timesteps": 200,
+                    "batch_size": current_execution_settings().design_batch_size,
+                    "timesteps": current_execution_settings().design_timesteps,
                     "design_task_id": task_id,
                     "random_seed": 42,
                 },
@@ -719,10 +719,10 @@ def require_design(
             "turbine_design_tool",
             {
                 **target,
-                "candidate_count": 10,
-                "batch_size": 200,
-                "sampling_steps": 200,
-                "seed": 42,
+                "candidate_count": current_execution_settings().turbine_design_candidate_count,
+                "batch_size": current_execution_settings().turbine_design_batch_size,
+                "sampling_steps": current_execution_settings().turbine_design_sampling_steps,
+                "seed": current_execution_settings().turbine_design_seed,
             },
             state,
         )
@@ -942,8 +942,8 @@ def combustion_simulation_conditions(
         for key in _COMBUSTION_FIXED_CONDITION_DEFAULTS:
             if confirmed.get(key) is not None:
                 conditions[key] = float(confirmed[key])
-    default_iterations = int(conditions.get("iterations") or 10)
-    default_cores = int(conditions.get("cores") or 24)
+    default_iterations = int(conditions.get("iterations") or current_execution_settings().fluent_iterations)
+    default_cores = int(conditions.get("cores") or current_execution_settings().fluent_solve_cores)
     confirmed_controls = component_state.get("confirmed_simulation_controls")
     controls = confirmed_controls if isinstance(confirmed_controls, Mapping) else {}
     conditions["iterations"] = int(
@@ -1512,7 +1512,10 @@ def _performance_tool_request(
             "no_new_run": True,
         }
     try:
-        parameters = overall_design_parameters(text, target, component_state, language)
+        parameters = overall_design_parameters(
+            text, target, component_state, language,
+            candidate_count_default=current_execution_settings().overall_design_candidate_count,
+        )
     except ValueError as exc:
         return {"error": str(exc), "validation_error": True}
     result = execute_component_action(
@@ -1763,16 +1766,16 @@ def _turbine_tool_request(
                 postprocess_result["_visualization_all_schemes"] = presentations
         return postprocess_result
     if action == "design":
-        candidate_count = requested_turbine_candidate_count(text) or 10
+        candidate_count = requested_turbine_candidate_count(text) or current_execution_settings().turbine_design_candidate_count
         return invoke(
             component,
             "turbine_design_tool",
             {
                 **target,
                 "candidate_count": candidate_count,
-                "batch_size": 200,
-                "sampling_steps": 200,
-                "seed": 42,
+                "batch_size": current_execution_settings().turbine_design_batch_size,
+                "sampling_steps": current_execution_settings().turbine_design_sampling_steps,
+                "seed": current_execution_settings().turbine_design_seed,
             },
             state,
         )
@@ -2138,7 +2141,9 @@ def _whole_engine_program(
     send_task_result: Callable[..., None],
     emit_task_plan: Callable[..., None],
 ) -> dict[str, Any]:
-    options = whole_engine_execution_options(request_text)
+    options = whole_engine_execution_options(
+        request_text, overall_candidate_count_default=current_execution_settings().overall_design_candidate_count
+    )
     requested_cores = options["requested_cores"]
     requested_iterations = options["requested_iterations"]
     structural_enabled = bool(options["structural_enabled"])
@@ -2195,8 +2200,8 @@ def _whole_engine_program(
                 "maximum_iterations": requested_iterations or solver_defaults.cfx_max_iterations,
             },
             "combustion": {
-                "cores": requested_cores or 24,
-                "iterations": requested_iterations or 50,
+                "cores": requested_cores or solver_defaults.fluent_solve_cores,
+                "iterations": requested_iterations or solver_defaults.fluent_iterations,
             },
             "conditional_optimization": {
                 "enabled": optimization_enabled,
@@ -2229,10 +2234,10 @@ def _whole_engine_program(
         payload={
             **target,
             "candidate_count": options["overall_candidate_count"],
-            "top_k": min(int(options["overall_candidate_count"]), 20),
-            "batch_size": 200,
-            "sampling_steps": 200,
-            "seed": 20260830,
+            "top_k": min(int(options["overall_candidate_count"]), solver_defaults.overall_design_top_k),
+            "batch_size": solver_defaults.overall_design_batch_size,
+            "sampling_steps": solver_defaults.overall_design_sampling_steps,
+            "seed": solver_defaults.overall_design_seed,
         },
     )
     best = overall.get("best_design")
@@ -2307,8 +2312,8 @@ def _whole_engine_program(
         payload={
             **compressor_target,
             "top_k": options["component_candidate_count"],
-            "batch_size": 200,
-            "timesteps": 200,
+            "batch_size": solver_defaults.design_batch_size,
+            "timesteps": solver_defaults.design_timesteps,
             "design_task_id": compressor_design_task_id,
             "random_seed": 42,
         },
@@ -2833,9 +2838,9 @@ def _whole_engine_program(
             payload={
                 "geometry_id": geometry_id,
                 **dict(bridge["combustion_fixed_cfd"]),
-                "cores": requested_cores or int(bridge["combustion_fixed_cfd"].get("cores") or 24),
+                "cores": requested_cores or int(bridge["combustion_fixed_cfd"].get("cores") or solver_defaults.fluent_solve_cores),
                 "iterations": requested_iterations
-                or int(bridge["combustion_fixed_cfd"].get("iterations") or 10),
+                or int(bridge["combustion_fixed_cfd"].get("iterations") or solver_defaults.fluent_iterations),
             },
         )
     else:
@@ -2876,9 +2881,9 @@ def _whole_engine_program(
         payload={
             **turbine_target,
             "candidate_count": options["component_candidate_count"],
-            "batch_size": 200,
-            "sampling_steps": 200,
-            "seed": 42,
+            "batch_size": solver_defaults.turbine_design_batch_size,
+            "sampling_steps": solver_defaults.turbine_design_sampling_steps,
+            "seed": solver_defaults.turbine_design_seed,
         },
     )
     turbine_params = turbine_design.get("params_66d")

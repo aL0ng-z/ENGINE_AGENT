@@ -191,10 +191,10 @@ def recover_overall_target_from_candidates(
     return current
 
 
-def overall_design_parameters(text, target, component_state, language):
+def overall_design_parameters(text, target, component_state, language, *, candidate_count_default=10):
     """编译总体设计输入；保持候选数、校验及生成序列语义。"""
     requested = requested_overall_candidate_count(text)
-    count = 10 if requested is None else requested
+    count = candidate_count_default if requested is None else requested
     error = overall_validation_error(target, count, language)
     if error:
         raise ValueError(error)
