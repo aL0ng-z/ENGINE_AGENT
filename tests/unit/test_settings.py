@@ -122,8 +122,8 @@ def test_settings_use_project_local_0_2_layout_by_default(tmp_path):
     assert settings.releases_dir == (tmp_path / "var" / "releases").resolve()
     assert settings.allow_legacy_paths is False
     assert settings.design_top_k == 1
-    assert settings.design_batch_size == 200
-    assert settings.design_timesteps == 200
+    assert settings.design_batch_size == 50
+    assert settings.design_timesteps == 100
     assert settings.cfd_max_concurrency == 2
     assert settings.cfx_solve_partitions == 20
     assert settings.cfx_min_iterations == 30

@@ -33,6 +33,13 @@ from .native_context import (
     compact_tasks,
     compact_workspaces,
 )
+from .native_parameters import (
+    PARAMETER_POLICY,
+    USER_PARAMETER_FIELDS,
+    apply_user_parameters,
+    parameter_sources_field,
+    user_parameter_instructions,
+)
 
 from engine_agent.core.immutable import thaw
 from engine_agent.tooling.adapters.agent_execution import current_tool_execution
@@ -379,6 +386,7 @@ class NativeAgentWorkflow:
                 "对象不明确则先询问，普通聊天不能当成求解确认。任务完成和待回答通知会自动展示。"
                 "每次只调用一个工具；最后调用 TurnResult 给出本轮对话答复。使用用户语言。"
                 + _OVERALL_INHERITANCE
+                + PARAMETER_POLICY
                 + _REPORT_FORMAT
                 + "当前工作区与工程结果："
                 + _json(compact_workspaces(state.get("component_workspaces", {})))
@@ -500,16 +508,25 @@ class NativeAgentWorkflow:
                     "target_efficiency",
                     "outlet_pressure",
                 }
+            parameter_fields = set(USER_PARAMETER_FIELDS.get(spec.name, ()))
             optional_fields = {}
             for name, field in spec.input_model.model_fields.items():
-                if name in bound_fields:
+                if name in bound_fields or name in parameter_fields:
                     optional_field = deepcopy(field)
                     optional_field.default = None
+                    if name in parameter_fields:
+                        optional_field.description = (
+                            (field.description or "")
+                            + " 仅用户明确指定时填写，并在user_parameter_sources引用用户原话；"
+                            "省略时由程序采用当前配置默认值。"
+                        )
                     optional_fields[name] = (field.annotation | None, optional_field)
             fields = {
                 name: optional_fields.get(name, (field.annotation, deepcopy(field)))
                 for name, field in spec.input_model.model_fields.items()
             }
+            if parameter_fields:
+                fields["user_parameter_sources"] = parameter_sources_field()
             agent_input = (
                 create_model(
                     spec.input_model.__name__ + "FromSource",
@@ -522,6 +539,7 @@ class NativeAgentWorkflow:
 
             def invoke(tool_call_id: Annotated[str, InjectedToolCallId], **payload):
                 execution.context.check_cancelled()
+                parameter_sources = payload.pop("user_parameter_sources", {})
                 payload = {
                     key: value
                     for key, value in payload.items()
@@ -532,6 +550,8 @@ class NativeAgentWorkflow:
                 )
 
                 try:
+                    payload = apply_user_parameters(spec.name, payload, parameter_sources, request)
+                    explicit_parameters = parameter_fields.intersection(payload)
                     configurable = get_config()["configurable"]
                     input_refs = configurable.get("engineering_input_refs", {})
                     upstream = []
@@ -546,6 +566,12 @@ class NativeAgentWorkflow:
                     payload, input_refs = bind_overall_inputs(
                         spec.component, spec.name, payload, input_refs, upstream
                     )
+                    # 总体目标及工况仍继承；候选附带的旧运行默认值不覆盖当前配置。
+                    payload = {
+                        key: value
+                        for key, value in payload.items()
+                        if key not in parameter_fields or key in explicit_parameters
+                    }
                     has_selected_source = any(
                         key in input_refs
                         for key in (
@@ -755,6 +781,9 @@ class NativeAgentWorkflow:
                                 content=_json(
                                     {
                                         "original_request": request.get("user_input"),
+                                        "user_parameter_instructions": user_parameter_instructions(
+                                            request
+                                        ),
                                         "handoff": handoff.model_dump(),
                                         "original_params_22d": locked,
                                         "completed_context": compact_workspaces(
@@ -830,6 +859,7 @@ class NativeAgentWorkflow:
             "无对应工具的能力如总体优化、燃烧室代理评估尚未实现，必须如实说明。燃烧室design仅从库中选型。"
             "所有几何与结果引用、run_id、方案版本必须来自用户或工具。使用用户语言回答。"
             + _OVERALL_INHERITANCE
+            + PARAMETER_POLICY
             + _REPORT_FORMAT
         )
         for identity, definition in catalog.items():
@@ -856,6 +886,7 @@ class NativeAgentWorkflow:
                     + _json(
                         {
                             "workspace_component_id": component,
+                            "user_parameter_instructions": user_parameter_instructions(request),
                             "explicit_input_refs": request.get("input_refs", {}),
                             "active_design_ref": workspace.get("active_design_ref"),
                             "selected_scheme_indices": workspace.get("selected_scheme_indices", []),
@@ -951,6 +982,11 @@ class NativeAgentWorkflow:
         if pending:
             request = deepcopy(snapshot.values.get("request") or request)
             request.setdefault("request_id", uuid4().hex)
+            if any(item.value.get("kind") == "question" for item in snapshot.interrupts):
+                request["user_parameter_instructions"] = [
+                    *user_parameter_instructions(request),
+                    initial_state.get("user_input", ""),
+                ]
             recovered = self._checkpoint_facts(config, snapshot, request["request_id"])
             completed_facts.extend(recovered)
             request["planning_mode"] = initial_state.get(

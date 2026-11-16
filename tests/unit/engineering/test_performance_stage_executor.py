@@ -59,6 +59,7 @@ def _registry(captured: dict[str, Any]) -> ToolRegistry:
 
     def handler(payload: Any, context: Any) -> TaskResult:
         captured["payload"] = payload.model_dump()
+        captured["explicit_fields"] = payload.model_fields_set
         captured["context"] = context
         return TaskResult(
             TaskStatus.SUCCESS,
@@ -128,10 +129,10 @@ def test_design_payload_matches_legacy_tool_request_shape():
     assert payload == {
         **target,
         "candidate_count": 5,
-        "top_k": 5,
-        "batch_size": 200,
-        "sampling_steps": 200,
-        "seed": 20260831,  # 20260829 + 2
+        "top_k": 1,
+        "batch_size": 50,
+        "sampling_steps": 100,
+        "seed": 20260830,  # 替身schema默认；执行器不再指定种子。
         "device": None,
     }
     # 无损 StageOutcome。
@@ -140,7 +141,8 @@ def test_design_payload_matches_legacy_tool_request_shape():
     assert outcome.action is Action.DESIGN
     data = dict(outcome.data)
     assert data["generation_sequence"] == 2
-    assert data["generation_seed"] == 20260831
+    assert "seed" not in captured["explicit_fields"]
+    assert "generation_seed" not in data
     assert data["selected_scheme_index"] == 1
     assert data["active_design"]["rank"] == 1
     assert data["design_params"] == {"Compressor_pr": 4.6}
@@ -171,7 +173,7 @@ def test_component_executor_protocol_entry_resolves_stage_parameters():
     )
     outcome = _execute(request, stage=stage)
     assert isinstance(outcome, StageOutcome)
-    assert captured["payload"]["seed"] == 20260830
+    assert "seed" not in captured["explicit_fields"]
     assert outcome.stage_id == "overall.design"
 
 

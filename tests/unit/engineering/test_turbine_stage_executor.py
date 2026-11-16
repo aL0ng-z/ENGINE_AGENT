@@ -150,9 +150,6 @@ def test_design_payload_matches_legacy_shape():
         "expansion_ratio": 2.073,
         "isentropic_efficiency": 0.8743,
         "candidate_count": 10,
-        "batch_size": 200,
-        "sampling_steps": 200,
-        "seed": 42,
     }
 
 

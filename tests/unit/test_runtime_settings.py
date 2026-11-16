@@ -51,8 +51,15 @@ def test_read_and_save_without_llm_preserves_secrets_comments_and_session(settin
     assert response.json["read_only"]["context_window_tokens"] == 200000
     assert "secret" not in response.text and "private-test-key" not in response.text
     assert set(response.json) == {"values", "read_only"}
+    for prefix, count, steps in (
+        ("overall_design", "candidate_count", "sampling_steps"),
+        ("design", "top_k", "timesteps"),
+        ("turbine_design", "candidate_count", "sampling_steps"),
+    ):
+        assert [response.json["values"][f"{prefix}_{name}"] for name in (count, "batch_size", steps)] == [1, 50, 100]
+    assert not {"overall_design_seed", "turbine_design_seed", "overall_design_top_k", "cfx_turbulence_model"} & response.json["values"].keys()
 
-    changes = {"cfx_solve_partitions": 16, "cfx_max_iterations": 100, "cfx_turbulence_model": "SST"}
+    changes = {"cfx_solve_partitions": 16, "cfx_max_iterations": 100}
     saved = client.patch("/api/config/runtime", json={"values": changes})
     assert saved.status_code == 200 and saved.json["success"] is True
     assert services.runtime_config.workflow is workflow
@@ -61,11 +68,11 @@ def test_read_and_save_without_llm_preserves_secrets_comments_and_session(settin
     content = path.read_bytes().decode("utf-8")
     assert "OPENAI_API_KEY='file-secret' # keep\r\n" in content
     assert "ENGINE_AGENT_CFX_SOLVE_PARTITIONS='16'  # MPI cores\r\n" in content
-    assert "ENGINE_AGENT_CFX_TURBULENCE_MODEL='SST' # model\r\n" in content
+    assert 'ENGINE_AGENT_CFX_TURBULENCE_MODEL="k epsilon" # model\r\n' in content
     assert "UNRELATED_SETTING=unchanged\r\n" in content
     restarted = Settings.from_env(dotenv_values(path), project_root=path.parent)
     assert restarted.cfx_solve_partitions == 16 and restarted.cfx_max_iterations == 100
-    assert restarted.cfx_turbulence_model == "SST"
+    assert restarted.cfx_turbulence_model == "k epsilon"
     assert client.get("/api/config/runtime").json["values"] == saved.json["values"]
 
 
@@ -84,6 +91,10 @@ def test_read_and_save_without_llm_preserves_secrets_comments_and_session(settin
         {"fluent_solve_cores": 0},
         {"overall_design_sampling_steps": 10001},
         {"turbine_design_seed": -1},
+        {"turbine_design_seed": 42},
+        {"overall_design_seed": 123},
+        {"overall_design_top_k": 5},
+        {"cfx_turbulence_model": "SST"},
         {"cfx_turbulence_model": "SST\nEND"},
         {"cfx_turbulence_model": ""},
         {"design_batch_size": 9},
@@ -288,11 +299,11 @@ def test_new_defaults_persist_and_reach_tool_boundaries(settings_client, monkeyp
 
     client, services, path = settings_client
     changes = {
-        "overall_design_candidate_count": 7, "overall_design_top_k": 3,
+        "overall_design_candidate_count": 7,
         "overall_design_batch_size": 36, "overall_design_sampling_steps": 48,
-        "overall_design_seed": 123, "turbine_design_candidate_count": 4,
+        "turbine_design_candidate_count": 4,
         "turbine_design_batch_size": 32, "turbine_design_sampling_steps": 64,
-        "turbine_design_seed": 99, "fluent_solve_cores": 8,
+        "fluent_solve_cores": 8,
         "fluent_iterations": 60, "fluent_solve_timeout_seconds": 1800.5,
     }
     result = client.patch("/api/config/runtime", json={"values": changes})
@@ -316,21 +327,28 @@ def test_new_defaults_persist_and_reach_tool_boundaries(settings_client, monkeyp
 
     cases = [
         (overall_design, "performance", OverallDesignInput, "_design_handler",
-         {"candidate_count": 7, "batch_size": 36, "sampling_steps": 48, "top_k": 3, "seed": 123}),
+         {"candidate_count": 7, "batch_size": 36, "sampling_steps": 48, "top_k": 1}),
         (design, "turbine", TurbineDesignInput, "_design_handler",
-         {"candidate_count": 4, "batch_size": 32, "sampling_steps": 64, "seed": 99}),
+         {"candidate_count": 4, "batch_size": 32, "sampling_steps": 64}),
         (simulate, "combustion", CombustionSimulationInput, "_simulation_handler",
          {"cores": 8, "iterations": 60}),
     ]
     for module, component, model, handler, expected in cases:
         monkeypatch.setattr(module, "begin_component_run", begin)
         required = {"geometry_id": "scheme_01"} if component == "combustion" else {}
-        for overrides in ({}, {key: 2 for key in expected}):
+        overrides_list = [{}, {key: 2 for key in expected}]
+        if component != "combustion":
+            seeds = iter((123, 456))
+            monkeypatch.setattr(module.secrets, "randbits", lambda bits: next(seeds))
+            overrides_list = [{}, {}, {**overrides_list[1], "seed": 0}]
+        for index, overrides in enumerate(overrides_list):
             with pytest.raises(ReachedRunBoundary):
                 getattr(module, handler)(model(**required, **overrides), context,
                                          services.container.component_runtime(component))
             for key, value in (overrides or expected).items():
                 assert getattr(captured[-1], key) == value
+            if component != "combustion" and not overrides:
+                assert captured[-1].seed == (123, 456)[index]
 
 
 def test_overall_stage_uses_configured_defaults_and_preserves_overrides(tmp_path):
@@ -340,13 +358,13 @@ def test_overall_stage_uses_configured_defaults_and_preserves_overrides(tmp_path
 
     settings = replace(Settings.from_env({}, project_root=tmp_path),
                        overall_design_candidate_count=8, overall_design_top_k=3,
-                       overall_design_batch_size=40, overall_design_sampling_steps=50,
-                       overall_design_seed=100)
+                       overall_design_batch_size=40, overall_design_sampling_steps=50)
     resolver = PerformanceStageInputResolver(settings)
     context = StageContextSnapshot(ExecutionScopeSnapshot("s", "t", "e"))
     stage = StageSpec("performance.design", ComponentId.PERFORMANCE, Action.DESIGN, "test",
                       parameters={"generation_sequence": 2, "batch_size": 99})
     payload = resolver.resolve(stage, context)
     assert {key: payload[key] for key in (
-        "candidate_count", "top_k", "batch_size", "sampling_steps", "seed"
-    )} == {"candidate_count": 8, "top_k": 3, "batch_size": 99, "sampling_steps": 50, "seed": 101}
+        "candidate_count", "top_k", "batch_size", "sampling_steps"
+    )} == {"candidate_count": 8, "top_k": 3, "batch_size": 99, "sampling_steps": 50}
+    assert "seed" not in payload

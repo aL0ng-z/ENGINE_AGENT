@@ -4,7 +4,6 @@
     const text = {
         common: ['CFX 通用默认值', 'CFX defaults'],
         commonHint: ['压气机与涡轮共用；任务明确指定的参数优先。', 'Shared by compressor and turbine. Explicit task parameters take priority.'],
-        compressor: ['压气机 CFD 模型', 'Compressor CFD model'],
         fluent: ['Fluent 默认配置', 'Fluent defaults'],
         overall: ['总体生成参数', 'Overall generation'],
         turbine: ['涡轮生成参数', 'Turbine generation'],
@@ -29,20 +28,15 @@
             ['cfx_min_iterations', '默认最小迭代次数', 'Default minimum iterations', 1, 1000000],
             ['cfx_max_iterations', '默认最大迭代次数', 'Default maximum iterations', 1, 1000000],
         ]],
-        ['compressor', [
-            ['cfx_turbulence_model', '湍流模型', 'Turbulence model'],
-        ]],
         ['fluent', [
             ['fluent_solve_cores', '单任务并行核数', 'Cores per task', 1, 256],
             ['fluent_iterations', '默认迭代次数', 'Default iterations', 1, 10000],
             ['fluent_solve_timeout_seconds', '求解超时 (s)', 'Solve timeout (s)', 0.001, null, 'any'],
         ]],
         ['overall', [
-            ['overall_design_candidate_count', '默认候选方案数', 'Default candidate count', 1, 100],
-            ['overall_design_top_k', '排序保留数量（不超过候选数）', 'Ranking top K (capped by candidate count)', 1, 20],
+            ['overall_design_candidate_count', '默认方案数', 'Default candidate count', 1, 100],
             ['overall_design_batch_size', '生成批量', 'Generation batch size', 1, 10000],
             ['overall_design_sampling_steps', '采样步数', 'Sampling steps', 1, 10000],
-            ['overall_design_seed', '起始随机种子（再次生成时递增）', 'Initial seed (increments on regeneration)', 0],
         ]],
         ['design', [
             ['design_top_k', '默认方案数', 'Default candidate count', 1, 20],
@@ -50,10 +44,9 @@
             ['design_timesteps', '采样步数', 'Sampling steps', 10, 500],
         ]],
         ['turbine', [
-            ['turbine_design_candidate_count', '默认候选方案数', 'Default candidate count', 1, 100],
+            ['turbine_design_candidate_count', '默认方案数', 'Default candidate count', 1, 100],
             ['turbine_design_batch_size', '生成批量', 'Generation batch size', 1, 10000],
             ['turbine_design_sampling_steps', '采样步数', 'Sampling steps', 1, 10000],
-            ['turbine_design_seed', '随机种子', 'Random seed', 0],
         ]],
     ];
     const readOnly = [

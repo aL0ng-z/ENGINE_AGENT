@@ -181,8 +181,13 @@ def test_native_design_defaults_reach_request_settings(tmp_path, monkeypatch, ex
     from engine_agent.engineering.compressor.design import tool
 
     payload = {"IsEff2": 0.75, "MassOut": 0.88, "PressRatio": 4.67}
+    user_input = "design"
     if explicit:
         payload.update(top_k=2, batch_size=50, timesteps=60)
+        user_input = "design with top_k=2, batch_size=50, timesteps=60"
+        payload["user_parameter_sources"] = {
+            "top_k": "top_k=2", "batch_size": "batch_size=50", "timesteps": "timesteps=60",
+        }
     workflow, registry, _ = setup_graph(
         tmp_path,
         {
@@ -213,7 +218,7 @@ def test_native_design_defaults_reach_request_settings(tmp_path, monkeypatch, ex
                 },
             ),
         ):
-            workflow.run_turn(state("design"))
+            workflow.run_turn(state(user_input))
         assert observed == [expected]
     finally:
         workflow.close()

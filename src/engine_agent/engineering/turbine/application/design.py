@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -71,11 +72,12 @@ def _design_handler(
         "candidate_count": settings.turbine_design_candidate_count,
         "batch_size": settings.turbine_design_batch_size,
         "sampling_steps": settings.turbine_design_sampling_steps,
-        "seed": settings.turbine_design_seed,
     }
     payload = payload.model_copy(update={
         key: value for key, value in defaults.items() if key not in payload.model_fields_set
     })
+    if "seed" not in payload.model_fields_set:
+        payload = payload.model_copy(update={"seed": secrets.randbits(32)})
     run = begin_component_run(context, component_id=COMPONENT_ID, kind="design")
     try:
         context.report(

@@ -722,7 +722,6 @@ def require_design(
                 "candidate_count": current_execution_settings().turbine_design_candidate_count,
                 "batch_size": current_execution_settings().turbine_design_batch_size,
                 "sampling_steps": current_execution_settings().turbine_design_sampling_steps,
-                "seed": current_execution_settings().turbine_design_seed,
             },
             state,
         )
@@ -1775,7 +1774,6 @@ def _turbine_tool_request(
                 "candidate_count": candidate_count,
                 "batch_size": current_execution_settings().turbine_design_batch_size,
                 "sampling_steps": current_execution_settings().turbine_design_sampling_steps,
-                "seed": current_execution_settings().turbine_design_seed,
             },
             state,
         )
@@ -2237,7 +2235,6 @@ def _whole_engine_program(
             "top_k": min(int(options["overall_candidate_count"]), solver_defaults.overall_design_top_k),
             "batch_size": solver_defaults.overall_design_batch_size,
             "sampling_steps": solver_defaults.overall_design_sampling_steps,
-            "seed": solver_defaults.overall_design_seed,
         },
     )
     best = overall.get("best_design")
@@ -2883,7 +2880,6 @@ def _whole_engine_program(
             "candidate_count": options["component_candidate_count"],
             "batch_size": solver_defaults.turbine_design_batch_size,
             "sampling_steps": solver_defaults.turbine_design_sampling_steps,
-            "seed": solver_defaults.turbine_design_seed,
         },
     )
     turbine_params = turbine_design.get("params_66d")

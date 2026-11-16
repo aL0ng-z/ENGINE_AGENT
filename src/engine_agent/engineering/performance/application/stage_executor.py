@@ -54,7 +54,6 @@ class PerformanceStageInputResolver:
     def resolve(self, stage: StageSpec, context: StageExecutionContext) -> Mapping[str, Any]:
         payload = thaw(stage.parameters)
         if stage.action is Action.DESIGN:
-            sequence, _include = _generation(stage, context)
             payload.pop("generation_sequence", None)
             payload.pop("request_include_parameters", None)
             count = int(payload.get("candidate_count") or self.settings.overall_design_candidate_count)
@@ -63,7 +62,6 @@ class PerformanceStageInputResolver:
                 "top_k": min(count, self.settings.overall_design_top_k),
                 "batch_size": self.settings.overall_design_batch_size,
                 "sampling_steps": self.settings.overall_design_sampling_steps,
-                "seed": self.settings.overall_design_seed + sequence - 1,
                 **payload,
             }
         return payload

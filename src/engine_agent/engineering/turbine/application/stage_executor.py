@@ -63,8 +63,6 @@ class TurbineStageExecutor:
 class TurbineStageInputResolver:
     def resolve(self, stage: StageSpec, context: StageExecutionContext) -> Mapping[str, Any]:
         payload = thaw(stage.parameters)
-        if stage.action is Action.DESIGN:
-            payload = {"batch_size": 200, "sampling_steps": 200, "seed": 42, **payload}
         return payload
 
 

@@ -8,6 +8,7 @@ component_runtime 发布产物。
 from __future__ import annotations
 
 import csv
+import secrets
 import json
 import math
 from pathlib import Path
@@ -181,11 +182,12 @@ def _design_handler(
         "top_k": settings.overall_design_top_k,
         "batch_size": settings.overall_design_batch_size,
         "sampling_steps": settings.overall_design_sampling_steps,
-        "seed": settings.overall_design_seed,
     }
     payload = payload.model_copy(update={
         key: value for key, value in defaults.items() if key not in payload.model_fields_set
     })
+    if "seed" not in payload.model_fields_set:
+        payload = payload.model_copy(update={"seed": secrets.randbits(32)})
     run = begin_component_run(
         context,
         component_id=COMPONENT_ID,
