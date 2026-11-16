@@ -29,7 +29,7 @@ EngineAgent 是一个由 LangGraph 编排的航空发动机多部件设计与仿
 
 ### 离心压气机
 
-压气机提供 14 个正式工具入口，生产链使用离心压气机：
+压气机提供 15 个正式工具入口，生产链使用离心压气机：
 
 - 唯一设计契约为 `centrifugal-22d-v1`，叶根和叶顶各 11 个参数；
 - 设计、版本、优化和工程任务统一使用 `params_22d`；
@@ -70,6 +70,8 @@ EngineAgent 是一个由 LangGraph 编排的航空发动机多部件设计与仿
 - 仿真停止和状态查询。
 
 燃烧室不包含结构强度模块。
+
+压气机 CFD/结构与燃烧室 Fluent 提供只读环境预检：检查程序、模板、方案引用及有效边界，不创建工程 Run 或启动外部程序。结果区分静态缺项与未验证项；即使静态条件齐备，许可证和实际运行仍未验证。查询已有任务状态不能替代环境预检。
 
 ## 统一运行约束
 
@@ -121,7 +123,7 @@ ENGINE_AGENT_CFX_MAX_ITERATIONS=100
 系统以模块化单体组织：`composition` 装配应用依赖，`application` 管理对话和计划执行，`orchestration` 组织智能体、规划与展示，`engineering` 实现总体、压气机、燃烧室和涡轮的工程能力，`tooling`/`platform` 连接工具、配置、进程和存储。
 
 - 应用装配入口：`composition/container.py`；Flask 工厂：`web/factory.py`。
-- 生产工作流：`orchestration/adapters/langgraph/native_graph.py`；角色、专家与 36 个工具的许可映射：`orchestration/agent_catalog.py`。
+- 生产工作流：`orchestration/adapters/langgraph/native_graph.py`；角色、专家与 38 个工具的许可映射：`orchestration/agent_catalog.py`。
 - 模型使用官方 `ChatDeepSeek`；`planning_mode=fast/deep` 分别关闭/开启原生思考，均由 LLM 决策。图恢复由独立的 `state/agent_graph.sqlite3` 与官方 `SqliteSaver` 管理。
 - 会话、SQLite 和多轮上下文的实际实现：`agents/session/`。
 - 系统图、模块职责、执行流程、四角色与六类专家、完整工具清单及能力限制统一见 [项目架构](docs/ARCHITECTURE.md)。旧规则规划与计划执行模块保留为兼容库，不再决定 Web 新请求的生产路由。

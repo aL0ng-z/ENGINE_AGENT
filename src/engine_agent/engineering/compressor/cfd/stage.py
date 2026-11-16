@@ -250,6 +250,10 @@ def execute_cfd_tasks(
             )
             if step_result.get("status") != "success":
                 result.update(status="error", message=step_result.get("message", "网格前处理失败"))
+                result["results"][task] = step_result
+                for key in ("failed_stage", "mesh_generated", "definition_generated"):
+                    if key in step_result:
+                        result[key] = step_result[key]
                 return result
             def_path = step_result.get("def_path")
             result["config"] = dict(step_result.get("config") or {})

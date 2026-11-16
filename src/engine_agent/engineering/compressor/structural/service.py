@@ -103,7 +103,7 @@ def structural_status_check_tool(
     version: int = None,
 ) -> dict:
     """
-    检查指定方案的结构强度分析文件状态
+    检查已有结构强度分析文件状态；不代表环境预检，环境检查请用compressor_preflight_tool。
 
     **功能说明**：
     - 检测方案的各阶段文件是否存在

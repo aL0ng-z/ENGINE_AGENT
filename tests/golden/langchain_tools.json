@@ -1,6 +1,6 @@
 {
   "contract": "engine-agent-0.1-langchain-tools",
-  "count": 14,
+  "count": 15,
   "tools": [
     {
       "input_schema": {
@@ -123,6 +123,139 @@
     },
     {
       "input_schema": {
+        "$defs": {
+          "OptimizationConfig": {
+            "additionalProperties": false,
+            "properties": {
+              "IsEff2_penalty_weight": {
+                "default": 0.01,
+                "minimum": 0,
+                "title": "Iseff2 Penalty Weight",
+                "type": "number"
+              },
+              "IsEff2_target": {
+                "default": "maximize",
+                "enum": [
+                  "maximize",
+                  "minimize",
+                  "equal"
+                ],
+                "title": "Iseff2 Target",
+                "type": "string"
+              },
+              "IsEff2_tolerance": {
+                "default": 0.02,
+                "exclusiveMinimum": 0,
+                "title": "Iseff2 Tolerance",
+                "type": "number"
+              },
+              "IsEff2_value": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Iseff2 Value"
+              },
+              "MassOut_penalty_weight": {
+                "default": 0.01,
+                "minimum": 0,
+                "title": "Massout Penalty Weight",
+                "type": "number"
+              },
+              "MassOut_target": {
+                "default": "equal",
+                "enum": [
+                  "maximize",
+                  "minimize",
+                  "equal"
+                ],
+                "title": "Massout Target",
+                "type": "string"
+              },
+              "MassOut_tolerance": {
+                "default": 0.02,
+                "exclusiveMinimum": 0,
+                "title": "Massout Tolerance",
+                "type": "number"
+              },
+              "MassOut_value": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Massout Value"
+              },
+              "PressRatio_penalty_weight": {
+                "default": 0.01,
+                "minimum": 0,
+                "title": "Pressratio Penalty Weight",
+                "type": "number"
+              },
+              "PressRatio_target": {
+                "default": "equal",
+                "enum": [
+                  "maximize",
+                  "minimize",
+                  "equal"
+                ],
+                "title": "Pressratio Target",
+                "type": "string"
+              },
+              "PressRatio_tolerance": {
+                "default": 0.02,
+                "exclusiveMinimum": 0,
+                "title": "Pressratio Tolerance",
+                "type": "number"
+              },
+              "PressRatio_value": {
+                "anyOf": [
+                  {
+                    "exclusiveMinimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Pressratio Value"
+              },
+              "constraint_mode": {
+                "default": "soft",
+                "enum": [
+                  "soft",
+                  "hard"
+                ],
+                "title": "Constraint Mode",
+                "type": "string"
+              },
+              "primary_objective": {
+                "default": "IsEff2",
+                "enum": [
+                  "IsEff2",
+                  "MassOut",
+                  "PressRatio"
+                ],
+                "title": "Primary Objective",
+                "type": "string"
+              }
+            },
+            "title": "OptimizationConfig",
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
           "algorithm": {
@@ -205,15 +338,13 @@
           "optimization_config": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/$defs/OptimizationConfig"
               },
               {
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Optimization Config"
+            "default": null
           },
           "params_22d": {
             "items": {
@@ -814,6 +945,167 @@
         "type": "object"
       },
       "name": "compressor_b2b_tool"
+    },
+    {
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "analyses": {
+            "items": {
+              "enum": [
+                "cfd",
+                "structural"
+              ],
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Analyses",
+            "type": "array"
+          },
+          "density": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Density"
+          },
+          "geometry_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Geometry Reference"
+          },
+          "max_iterations": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Iterations"
+          },
+          "outlet_pressure": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "出口静压，atm",
+            "title": "Outlet Pressure"
+          },
+          "partition": {
+            "anyOf": [
+              {
+                "maximum": 256,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Partition"
+          },
+          "poisson_ratio": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 0.5,
+                "exclusiveMinimum": -1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Poisson Ratio"
+          },
+          "rotation_speed": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "转速，rpm",
+            "title": "Rotation Speed"
+          },
+          "scheme_index": {
+            "default": 1,
+            "minimum": 1,
+            "title": "Scheme Index",
+            "type": "integer"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          },
+          "youngs_modulus": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Youngs Modulus"
+          }
+        },
+        "title": "CompressorPreflightInput",
+        "type": "object"
+      },
+      "name": "compressor_preflight_tool"
     }
   ]
 }

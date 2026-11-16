@@ -28,8 +28,20 @@ _REFERENCE_FIELDS = frozenset(
     {"input_refs", "active_design_ref", "design_ref", "source_design_ref"}
 )
 _CANDIDATE_EXACT_FIELDS = frozenset({"target", "targets", "performance", "predicted_performance"})
-_CANDIDATE_DERIVED_FIELDS = frozenset({"target_bridge", "component_interfaces"})
+_CANDIDATE_DERIVED_FIELDS = frozenset({"component_interfaces"})
+_BRIDGE_FIELDS = frozenset({
+    "bridge_version", "compressor", "turbine", "combustion",
+    "component_simulation_boundaries", "component_simulation_controls",
+    "component_simulation_boundary_sources",
+})
 REPORT_REMINDER = "engine_agent_report_reminder"
+
+
+def compact_target_bridge(value):
+    """保留正式目标和求解边界，去掉易与其混淆的原始站位及重复派生数据。"""
+    if not isinstance(value, dict):
+        return value
+    return {key: deepcopy(item) for key, item in value.items() if key in _BRIDGE_FIELDS}
 
 
 def compact_data(value):
@@ -41,6 +53,10 @@ def compact_data(value):
                 continue
             if key in _REFERENCE_FIELDS:
                 result[key] = deepcopy(item)
+            elif key == "target_bridge":
+                result[key] = compact_target_bridge(item)
+            elif key == "best_design" and isinstance(item, dict):
+                result[key] = compact_candidate(item)
             elif key in _CANDIDATE_FIELDS and isinstance(item, (list, tuple)):
                 # 候选索引是模型比较、选型的依据；保留全部候选的指标与身份，
                 # 仅移除其参数向量，不按普通大数组折叠为条数。
@@ -65,7 +81,9 @@ def compact_candidate(candidate):
     """候选保留选型指标及精确引用；派生边界由工程层按引用读取。"""
     return {
         key: (
-            deepcopy(value)
+            compact_target_bridge(value)
+            if key == "target_bridge"
+            else deepcopy(value)
             if key in _CANDIDATE_EXACT_FIELDS or key in _REFERENCE_FIELDS
             else compact_data(value)
         )

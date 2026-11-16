@@ -36,13 +36,22 @@ def bind_overall_inputs(component, tool_name, payload, input_refs, facts):
     }:
         for key, value in targets.items():
             values.setdefault(key, value)
+    elif tool_name == "blade_optimization_tool":
+        config = values.get("optimization_config")
+        if hasattr(config, "model_dump"):
+            config = config.model_dump(exclude_unset=True)
+        config = dict(config or {})
+        for metric in ("MassOut", "PressRatio"):
+            if metric in targets:
+                config.setdefault(f"{metric}_value", targets[metric])
+        values["optimization_config"] = config
     elif tool_name in {"turbine_simulation_tool", "turbine_characteristic_line_tool"}:
         for key, value in {**targets, **boundaries, **controls}.items():
             values.setdefault(key, value)
-    elif tool_name == "combustion_simulation_tool":
+    elif tool_name in {"combustion_simulation_tool", "combustion_preflight_tool"}:
         for key, value in {**boundaries, **controls}.items():
             values.setdefault(key, value)
-    elif tool_name == "cfd_simulation_tool":
+    elif tool_name in {"cfd_simulation_tool", "compressor_preflight_tool"}:
         for source, key in (("cores", "partition"), ("maximum_iterations", "max_iterations")):
             if source in controls:
                 values.setdefault(key, controls[source])
@@ -51,7 +60,7 @@ def bind_overall_inputs(component, tool_name, payload, input_refs, facts):
             ("PressRatio", "target_pressure_ratio"),
             ("IsEff2", "target_efficiency"),
         ):
-            if source in targets:
+            if source in targets and tool_name == "cfd_simulation_tool":
                 values.setdefault(key, targets[source])
         if "outlet_static_pressure_pa" in boundaries:
             values.setdefault("outlet_pressure", boundaries["outlet_static_pressure_pa"] / 101325.0)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 from pathlib import Path
+import json
 import shutil
 
 from engine_agent.engineering.component_runtime import (
@@ -37,6 +38,30 @@ from engine_agent.tooling.contracts import (
 )
 from engine_agent.engineering.geometry_references import resolve_geometry_reference
 from .source_inputs import parameter_source_metadata
+
+
+def _quality_summary(path: Path) -> dict[str, Any] | None:
+    """从同次几何的报告提取可交接事实，不推断未执行的三维/网格检查。"""
+    if not path.is_file():
+        return None
+    report = json.loads(path.read_text(encoding="utf-8-sig"))
+    sections = report["sections"]
+    checks = [check for section in sections for check in section["checks"]]
+    return {
+        "scope": "profile_2d",
+        "status": report["status"],
+        "section_count": len(sections),
+        "passed_checks": sum(check["passed"] is True for check in checks),
+        "total_checks": len(checks),
+        "failed_rules": sorted({check["rule_key"] for check in checks if not check["passed"]}),
+    }
+
+
+def _published_quality(summary, records):
+    reference = artifact_url_for_name(records, "quality_2d.json")
+    if summary is not None:
+        summary = {**summary, "report_artifact_id": reference.rsplit("/", 1)[-1] if reference else None}
+    return summary, reference
 
 
 def _geometry_handler(
@@ -77,13 +102,28 @@ def _geometry_handler(
                 settings=_pipeline_settings(runtime, run.bundle_dir.parent),
                 run_id=run.bundle_dir.name,
             )
+            quality = _quality_summary(run.bundle_dir / "geometry" / "quality_2d.json")
             if len(result.downstream_case_ids) != 1:
-                raise RuntimeError("涡轮参数化几何未通过质量门控")
+                records = publish_component_run(
+                    run, result_name="turbine_geometry", domain_status="error", include_all_files=True
+                )
+                quality, quality_reference = _published_quality(quality, records)
+                return TaskResult(
+                    TaskStatus.ERROR,
+                    message="涡轮参数化几何未通过质量门控",
+                    data={
+                        "component_id": COMPONENT_ID, "run_id": run.run_id,
+                        "quality_summary": quality, "artifacts": artifact_payload(records),
+                        "solver_started": False,
+                    },
+                    artifacts={"quality_report": quality_reference} if quality_reference else {},
+                )
             geomturbo = _find_geomturbo(run.bundle_dir)
             records = publish_component_run(
                 run, result_name="turbine_geometry", include_all_files=True
             )
             reference = artifact_url_for_name(records, Path(geomturbo).name)
+            quality, quality_reference = _published_quality(quality, records)
             return TaskResult(
                 TaskStatus.SUCCESS,
                 message="涡轮几何已生成，尚未绘图或求解",
@@ -93,15 +133,24 @@ def _geometry_handler(
                     "params_66d": payload.params_66d,
                     "target": payload.target(),
                     "geometry_reference": reference,
+                    "quality_summary": quality,
                     "selected_scheme_index": payload.scheme_index,
                     "artifacts": artifact_payload(records),
                     "solver_started": False,
                 },
-                artifacts={"geometry": reference} if reference else {},
+                artifacts={
+                    key: value for key, value in {
+                        "geometry": reference, "quality_report": quality_reference
+                    }.items() if value
+                },
             )
         geomturbo = resolve_geometry_reference(
             payload.geometry_reference, context, component=COMPONENT_ID
         )
+        quality_path = geomturbo.parent / "quality_2d.json"
+        quality = _quality_summary(quality_path)
+        if quality is not None:
+            shutil.copy2(quality_path, run.bundle_dir / "quality_2d.json")
         if not payload.geometry_reference.startswith("/api/artifacts/"):
             shutil.copy2(geomturbo, run.bundle_dir / geomturbo.name)
         diagnostic_summary = render_turbine_diagnostics(
@@ -122,6 +171,7 @@ def _geometry_handler(
         diagnostic_image_url = artifact_url_for_name(records, "turbine_2d_sections_meridional.png")
         image_url = artifact_url_for_name(records, "turbine_geometry.png")
         json_url = artifact_url_for_name(records, "turbine_geometry.json")
+        quality, quality_reference = _published_quality(quality, records)
         context.report(
             type="visualization",
             stage="visualization_image",
@@ -188,11 +238,14 @@ def _geometry_handler(
                     },
                 ],
                 "geometry_summary": summary,
+                "quality_summary": quality,
                 "artifacts": artifact_payload(records),
             },
             artifacts={
                 key: value
-                for key, value in {"image": image_url, "scene": json_url}.items()
+                for key, value in {
+                    "image": image_url, "scene": json_url, "quality_report": quality_reference
+                }.items()
                 if value
             },
         )

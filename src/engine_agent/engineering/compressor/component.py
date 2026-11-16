@@ -143,6 +143,7 @@ _FEATURE_BUILDERS = (
     ("cfd.tool", "build_tool_specs"),
     ("characteristic.tool", "build_tool_spec"),
     ("structural.tool", "build_tool_specs"),
+    ("preflight", "build_tool_spec"),
 )
 
 

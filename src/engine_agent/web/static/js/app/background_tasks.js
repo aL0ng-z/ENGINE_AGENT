@@ -14,6 +14,11 @@ const backgroundTaskNotifications = [];
 const backgroundChatImages = new Map();
 let backgroundWorkspaceNeedsRender = false;
 
+function hasActiveBackgroundTasks() {
+    return backgroundTaskSession === sessionId && [...backgroundTaskCards.values()]
+        .some(card => ['queued', 'running', 'waiting', 'stopping'].includes(card.status));
+}
+
 function backgroundTaskLabel(status) {
     const en = typeof getCurrentLang === 'function' && getCurrentLang() === 'en';
     const labels = {
@@ -31,6 +36,8 @@ function createBackgroundTaskCard(task, ownerSession) {
     card.className = 'background-task';
     card.dataset.taskId = task.task_id;
     const summary = document.createElement('summary');
+    const goal = document.createElement('p');
+    goal.className = 'background-task-goal';
     const progress = document.createElement('p');
     progress.className = 'background-task-progress';
     const result = document.createElement('div');
@@ -74,9 +81,9 @@ function createBackgroundTaskCard(task, ownerSession) {
     reply.addEventListener('click', () => action('reply'));
     cancel.addEventListener('click', () => action('cancel'));
     actions.append(input, reply, cancel, error);
-    card.append(summary, progress, result, actions);
+    card.append(summary, progress, actions, result, goal);
     document.getElementById('backgroundTaskList').appendChild(card);
-    return {card, summary, progress, result, input, reply, cancel, revision: null, status: null};
+    return {card, summary, goal, progress, result, input, reply, cancel, revision: null, status: null};
 }
 
 function applyBackgroundTaskResult(task) {
@@ -182,7 +189,10 @@ async function pollBackgroundTasks({restart = true} = {}) {
                 elements = createBackgroundTaskCard(task, ownerSession);
                 backgroundTaskCards.set(task.task_id, elements);
             }
-            elements.summary.textContent = `${backgroundTaskLabel(task.status)} · ${task.goal}`;
+            const goal = String(task.goal || '');
+            const title = Array.from(goal.replace(/\s+/g, ' ').trim());
+            elements.summary.textContent = `${backgroundTaskLabel(task.status)} · ${title.length > 80 ? title.slice(0, 79).join('') + '…' : title.join('')}`;
+            elements.goal.textContent = goal;
             elements.progress.textContent = [task.task_id, task.agent_event?.active_agent, task.event?.message].filter(Boolean).join(' · ');
             if (!isProcessing && task.agent_event?.sequence
                 && elements.agentSequence !== task.agent_event.sequence

@@ -3,6 +3,7 @@
 from copy import deepcopy
 from threading import Event, Thread
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from engine_agent.orchestration.adapters.langgraph.native_graph import TurnResult
@@ -195,7 +196,8 @@ def test_waiting_task_resume_merges_only_new_facts(isolated_container):
 
 
 def test_running_conversation_restore_and_delete_are_coordinated(isolated_container):
-    started, finish = Event(), Event()
+    started, finish, restored = Event(), Event(), Event()
+    responses = {}
 
     class Workflow:
         def converse(self, state, **kwargs):
@@ -207,20 +209,37 @@ def test_running_conversation_restore_and_delete_are_coordinated(isolated_contai
     app, services = application(isolated_container, Workflow())
     client = app.test_client()
     thread = Thread(
-        target=lambda: app.test_client().post(
-            "/api/conversation", json={"session_id": "s", "message": "first"}
+        target=lambda: responses.update(
+            conversation=app.test_client().post(
+                "/api/conversation", json={"session_id": "s", "message": "first"}
+            )
         )
     )
+
+    def restore():
+        responses["restore"] = app.test_client().post("/api/sessions/s/restore")
+        restored.set()
+
+    restore_thread = Thread(target=restore)
     try:
         thread.start()
         assert started.wait(10)
         original = isolated_container.session_registry.get("s")
         assert isolated_container.session_registry.context.is_active("s")
-        assert client.post("/api/sessions/s/restore").status_code == 200
+        restore_thread.start()
+        assert restored.wait(3), "恢复不能等待模型调用结束"
+        assert not finish.is_set() and thread.is_alive()
+        assert isolated_container.session_registry.context.is_active("s")
+        assert responses["restore"].status_code == 200
+        history = responses["restore"].json["conversation_history"]
+        assert any(item.get("content") == "first" for item in history)
+        assert not any(item.get("content") == "first answer" for item in history)
         assert isolated_container.session_registry.get("s") is original
+        assert client.post("/api/sessions/s/archive").status_code == 409
         assert client.delete("/api/sessions/s", json={"confirm": "s"}).status_code == 409
         finish.set()
         thread.join(10)
+        assert responses["conversation"].status_code == 200
         client.post("/api/conversation", json={"session_id": "s", "message": "second"})
         stored = isolated_container.session_repository.load("s")
         assert any(x.get("content") == "first answer" for x in stored["conversation_history"])
@@ -234,6 +253,117 @@ def test_running_conversation_restore_and_delete_are_coordinated(isolated_contai
     finally:
         finish.set()
         thread.join(10)
+        if restore_thread.ident is not None:
+            restore_thread.join(10)
+        services.background_tasks.close()
+
+
+@pytest.mark.parametrize("operation", ["archive", "trash"])
+def test_restore_coordinates_lifecycle_writes_without_blocking_other_sessions(
+    isolated_container, monkeypatch, operation
+):
+    from engine_agent.web.blueprints import sessions as routes
+
+    app, services = application(isolated_container, object())
+    registry = isolated_container.session_registry
+    for session_id in ("s", "other"):
+        registry.get(session_id).add_user_message(session_id)
+        registry.save(session_id)
+    reading, finish = Event(), Event()
+    responses = {}
+    original_gallery = routes._artifact_gallery
+
+    def gallery(services, session_id, component_id):
+        if session_id == "s":
+            reading.set()
+            assert finish.wait(10)
+        return original_gallery(services, session_id, component_id)
+
+    monkeypatch.setattr(routes, "_artifact_gallery", gallery)
+    reader = Thread(target=lambda: responses.update(
+        restore=app.test_client().post("/api/sessions/s/restore")
+    ))
+    other_done = Event()
+
+    def restore_other():
+        responses["other"] = app.test_client().post("/api/sessions/other/restore")
+        other_done.set()
+
+    other_reader = Thread(target=restore_other)
+    client = app.test_client()
+
+    def mutate():
+        if operation == "archive":
+            return client.post("/api/sessions/s/archive")
+        return client.delete("/api/sessions/s", json={"confirm": "s"})
+
+    try:
+        reader.start()
+        assert reading.wait(3)
+        original_memory = registry.get("s")
+        assert mutate().status_code == 409
+        assert registry.get("s") is original_memory
+        assert isolated_container.session_repository.get_session_status("s") == "active"
+        other_reader.start()
+        assert other_done.wait(3), "不同会话的恢复不应共用生命周期锁"
+        assert responses["other"].status_code == 200
+        assert reader.is_alive() and not finish.is_set()
+        finish.set()
+        reader.join(10)
+        assert responses["restore"].status_code == 200
+        assert mutate().status_code == 200
+        if operation == "trash":
+            assert client.post("/api/sessions/s/restore").status_code == 409
+    finally:
+        finish.set()
+        reader.join(10)
+        if other_reader.ident is not None:
+            other_reader.join(10)
+        services.background_tasks.close()
+
+
+@pytest.mark.parametrize("operation", ["untrash", "purge"])
+def test_trash_actions_respect_lifecycle_lock(isolated_container, operation):
+    app, services = application(isolated_container, object())
+    client = app.test_client()
+    registry = isolated_container.session_registry
+    for session_id in ("s", "other"):
+        registry.get(session_id)
+        registry.save(session_id)
+        assert client.delete(f"/api/sessions/{session_id}", json={"confirm": session_id}).status_code == 200
+    locked, finish = Event(), Event()
+
+    def hold_read():
+        with services.background_tasks.session_lifecycle_lock("s"):
+            locked.set()
+            assert finish.wait(10)
+
+    reader = Thread(target=hold_read)
+
+    def mutate():
+        if operation == "untrash":
+            return client.post("/api/sessions/s/untrash")
+        return client.delete("/api/sessions/trashed", json={"confirm": "purge_all_trashed_sessions"})
+
+    try:
+        reader.start()
+        assert locked.wait(3)
+        response = mutate()
+        assert response.status_code == (409 if operation == "untrash" else 207)
+        assert isolated_container.session_repository.get_session_status("s") == "trashed"
+        if operation == "purge":
+            assert response.json["purged_session_ids"] == ["other"]
+            assert [item["session_id"] for item in response.json["failures"]] == ["s"]
+        finish.set()
+        reader.join(10)
+        assert mutate().status_code == 200
+        if operation == "purge":
+            assert client.post("/api/sessions/s/restore").status_code == 404
+        else:
+            assert client.post("/api/sessions/s/restore").status_code == 200
+    finally:
+        finish.set()
+        reader.join(10)
         services.background_tasks.close()
 
 

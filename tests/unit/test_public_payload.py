@@ -69,6 +69,15 @@ def test_public_text_preserves_slashes_inside_unicode_labels():
     assert sanitize_public_text(text) == text
 
 
+@pytest.mark.parametrize("text", [
+    "10000 m / 0.8 / RP3 / 413 N / 0.88 kg/s",
+    "two_target_relative_error_sum / SFC",
+    "100000 Pa / 90000 Pa；入口 / 出口；1/5 扇区",
+])
+def test_public_text_preserves_engineering_slash_separators(text):
+    assert sanitize_public_text(text) == text
+
+
 def test_public_payload_recurses_through_keys_values_and_location_fields():
     artifact = "/api/artifacts/a_fedcba9876543210"
     payload = {

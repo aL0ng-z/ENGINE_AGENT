@@ -123,7 +123,10 @@ def build_tool_specs(
             capability="simulation",
             input_model=OverallWeakCouplingInput,
             handler=lambda payload, context: weak_coupling_handler(payload, context, runtime),
-            description=("使用总体最优设计点以及压气机、涡轮特性执行 0D 弱耦合计算。"),
+            description=(
+                "对已有总体候选，按指定高度altitude_m、马赫数mach、转速shaft_speed_rpm"
+                "执行0D非设计点弱耦合计算；使用已有压气机、涡轮特性，不启动商业求解器。"
+            ),
         ),
         ToolSpec(
             name="overall_pipeline_summary_tool",

@@ -26,7 +26,8 @@ const posts = [], messages = [];
 const chatImages = [], galleryItems = [];
 let renders = 0;
 const timers = new Map(); let timerId = 0, runQueries = 0;
-let tasks = [{task_id: 'task_A', turn_id: 'turn_A', goal: '优化', status: 'running', updated_at: '2026-01-01', event: {message: '迭代1'}}];
+const longGoal = '总体方案与部件边界提取\n' + '压气机优化及建模；'.repeat(30);
+let tasks = [{task_id: 'task_A', turn_id: 'turn_A', goal: longGoal, status: 'running', updated_at: '2026-01-01', event: {message: '迭代1'}}];
 let resolveFetch;
 let defer = false;
 const context = vm.createContext({
@@ -63,11 +64,17 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     const list = nodes.get('backgroundTaskList');
     assert.equal(list.children.length, 1);
     const card = list.children[0];
-    const [input, reply] = card.children[3].children;
+    const [input, reply] = card.children[2].children;
+    assert.equal(card.children[0].textContent.split(' · ')[1].length, 80);
+    assert.ok(card.children[0].textContent.endsWith('…'));
+    assert.equal(card.children[4].textContent, longGoal);
+    assert.equal(context.hasActiveBackgroundTasks(), true);
+    card.open = true;
     input.value = '任务草稿';
     tasks = [{...tasks[0], event: {message: '迭代2'}}];
     await context.pollBackgroundTasks();
     assert.equal(input.value, '任务草稿');
+    assert.equal(card.open, true);
     assert.equal(context.userInput.value, '我的主对话草稿');
     assert.equal(context.sendButton.disabled, false);
     assert.equal(context.progressEventSource.id, 'main-stream');
@@ -80,6 +87,7 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     context.isProcessing = false;
     await context.pollBackgroundTasks();
     assert.equal(messages.length, 1);
+    assert.equal(context.hasActiveBackgroundTasks(), true);
     input.value = '确认';
     await reply.listeners.click();
     assert.equal(posts[0].url, '/api/tasks/task_A/reply');
@@ -97,6 +105,7 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     const before = renders;
     await context.pollBackgroundTasks();
     assert.equal(renders, before);
+    assert.equal(context.hasActiveBackgroundTasks(), false);
     assert.equal(chatImages.length, 0);
     assert.equal(galleryItems.length, 1);
     assert.equal(galleryItems[0].component, 'compressor');
@@ -227,3 +236,74 @@ async function fire(expectedDelay) {
     result = subprocess.run([node_executable, "-e", script, str(source)], capture_output=True, text=True, encoding="utf-8", timeout=10)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "artifact-refresh-verified" in result.stdout
+
+
+def test_component_switch_preserves_background_progress_but_session_switch_clears_it(node_executable):
+    scripts = Path(__file__).parents[2] / "src/engine_agent/web/static/js/app"
+    script = r"""
+const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert/strict');
+class Element {
+    constructor() {this.children=[];this.dataset={};this.style={};this.classList={remove(){}};}
+    append(...items) {this.children.push(...items);}
+    appendChild(item) {this.append(item);}
+    replaceChildren() {this.children=[];}
+    setAttribute() {}
+    addEventListener() {}
+}
+const nodes = new Map(['backgroundTasks','backgroundTaskList','collaborationTimeline',
+    'currentTaskDisplay','componentSelector'].map(id=>[id,new Element()]));
+let task = {task_id:'task_A',status:'running',goal:'工程任务',updated_at:'v1',
+    agent_event:{sequence:1,active_agent:'compressor.geometry'}};
+const context = vm.createContext({
+    sessionId:'owner',isProcessing:false,activeComponentId:'performance',workspaceSelectionPinned:false,
+    COMPONENT_CONFIG:{performance:{},compressor:{},turbine:{},combustion:{}},
+    activeProgressTurnId:'turn_main',liveComponentWorkspaceCache:new Map(),console,Date,
+    sessionStorage:{setItem(){}},persistActiveSession(){},updateComponentWorkspace(){},
+    renderLiveComponentWorkspace(){return true;},rememberLiveComponentWorkspace(){},
+    resetVisualizationState(){},renderMarkdownSafe:x=>x,addMessage(){},
+    tryRestoreSession:async(_sid,options)=>{assert.equal(options.preserveLiveProgress,true);return true;},
+    handleNativeAgentStatus(){nodes.get('collaborationTimeline').innerHTML='正在生成几何';},
+    document:{getElementById:id=>nodes.get(id),createElement:()=>new Element()},
+    window:{addEventListener(){},setTimeout(){return 1;},clearTimeout(){}},
+    fetch:async()=>({ok:true,json:async()=>({tasks:[task]})})
+});
+vm.runInContext(fs.readFileSync(path.join(process.argv[1],'background_tasks.js'),'utf8'),context);
+const core=fs.readFileSync(path.join(process.argv[1],'core.js'),'utf8');
+const start=core.indexOf('async function changeActiveComponent(');
+const end=core.indexOf("document.addEventListener('DOMContentLoaded'",start);
+assert.ok(start>=0 && end>start);
+vm.runInContext(core.slice(start,end),context);
+const sessions=fs.readFileSync(path.join(process.argv[1],'sessions.js'),'utf8');
+const resetStart=sessions.indexOf('let sessionViewEpoch =');
+const resetEnd=sessions.indexOf('async function persistedSessionExists(',resetStart);
+assert.ok(resetStart>=0 && resetEnd>resetStart);
+vm.runInContext(sessions.slice(resetStart,resetEnd),context);
+(async()=>{
+    // 同一事件序号不会再次补绘，必须在切部件时保留原进度。
+    for (const [index,status] of ['running','waiting','queued','stopping'].entries()) {
+        task={...task,status,updated_at:status};
+        await context.pollBackgroundTasks();
+        const before=nodes.get('collaborationTimeline').innerHTML;
+        const next=index%2?'turbine':'compressor';
+        await context.changeActiveComponent(next);
+        await context.pollBackgroundTasks();
+        assert.equal(nodes.get('collaborationTimeline').innerHTML,before);
+        assert.equal(nodes.get('currentTaskDisplay').style.display,undefined);
+        assert.equal(context.syncRoutedComponent('combustion'),false);
+        assert.equal(context.activeComponentId,next);
+    }
+    context.sessionId='another';
+    assert.equal(context.hasActiveBackgroundTasks(),false);
+    context.resetSessionBoundView();
+    assert.ok(nodes.get('collaborationTimeline').innerHTML.includes('等待任务开始'));
+    assert.equal(nodes.get('currentTaskDisplay').style.display,'none');
+    assert.equal(context.activeProgressTurnId,null);
+    console.log('component-switch-verified');
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run(
+        [node_executable, "-e", script, str(scripts)],
+        capture_output=True, text=True, encoding="utf-8", timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "component-switch-verified" in result.stdout

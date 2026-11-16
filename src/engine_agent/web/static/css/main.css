@@ -2483,6 +2483,8 @@ body {
 .background-tasks-hint { color: var(--text-muted); margin-left: 8px; }
 .background-task { margin-top: 8px; border: 1px solid var(--border-color); border-radius: 8px; padding: 9px 12px; overflow-wrap: anywhere; }
 .background-task summary { cursor: pointer; font-weight: 600; }
+.background-task summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.background-task-goal { white-space: pre-wrap; color: var(--text-muted); }
 .background-task-progress { color: var(--text-muted); margin: 7px 0; }
 .background-task-result { line-height: 1.6; }
 .background-task-result img { max-width: 100%; }

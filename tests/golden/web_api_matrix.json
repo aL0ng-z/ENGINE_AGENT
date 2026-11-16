@@ -5,13 +5,13 @@
         "component_id": "string",
         "error": "null",
         "full_access_mode": "boolean",
+        "issues": "array",
         "message": "string",
         "planning_mode": "string",
         "requires_user_input": "boolean",
         "turn_id": "string",
         "type": "string",
-        "workflow_status": "string",
-        "issues": "array"
+        "workflow_status": "string"
       },
       "id": "conversation_response",
       "method": "POST",

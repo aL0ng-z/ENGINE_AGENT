@@ -28,6 +28,7 @@ TOOL_NAMES = (
     "compressor_geometry_tool",
     "compressor_geometry_import_tool",
     "compressor_b2b_tool",
+    "compressor_preflight_tool",
 )
 
 TOOL_CAPABILITIES: Mapping[str, str] = MappingProxyType(
@@ -46,6 +47,7 @@ TOOL_CAPABILITIES: Mapping[str, str] = MappingProxyType(
         "compressor_geometry_tool": "geometry",
         "compressor_geometry_import_tool": "geometry",
         "compressor_b2b_tool": "visualization",
+        "compressor_preflight_tool": "simulation",
     }
 )
 COMPRESSOR_CAPABILITIES = frozenset(TOOL_CAPABILITIES.values())

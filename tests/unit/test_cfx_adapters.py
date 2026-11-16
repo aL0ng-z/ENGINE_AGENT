@@ -248,7 +248,7 @@ def test_compatibility_cfx_pre_file_contains_final_solver_settings(tmp_path):
     )
 
     rendered = output.read_text(encoding="utf-8")
-    assert f'gtmImport filename="{mesh.as_posix()}"' in rendered
+    assert f'gtmImport filename={mesh.as_posix()},' in rendered
     assert "Relative Pressure" not in rendered
     assert f'>writeCaseFile filename="{definition.as_posix()}"' in rendered
     assert "Maximum Number of Iterations" not in rendered

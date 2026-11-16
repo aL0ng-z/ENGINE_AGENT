@@ -28,6 +28,7 @@ TOOL_OWNERS = {
     ("compressor", "characteristic_line_tool"): "simulation",
     ("compressor", "structural_simulation_tool"): "simulation",
     ("compressor", "structural_status_check_tool"): "simulation",
+    ("compressor", "compressor_preflight_tool"): "simulation",
     ("turbine", "turbine_design_tool"): "design",
     ("turbine", "turbine_performance_evaluation_tool"): "evaluation",
     ("turbine", "turbine_optimization_tool"): "optimization",
@@ -46,6 +47,7 @@ TOOL_OWNERS = {
     ("combustion", "combustion_simulation_tool"): "simulation",
     ("combustion", "combustion_solve_stop_tool"): "simulation",
     ("combustion", "combustion_status_check_tool"): "simulation",
+    ("combustion", "combustion_preflight_tool"): "simulation",
     ("performance", "overall_design_tool"): "design",
     ("performance", "overall_visualization_tool"): "visualization",
     ("performance", "overall_weak_coupling_tool"): "simulation",
@@ -64,6 +66,8 @@ class AgentDefinition:
     @property
     def description(self):
         domain = "总体性能（performance，非压气机/燃烧室/涡轮部件）" if self.role == "chief" else ROLES[self.role]
+        if self.role == "chief" and self.specialty == "simulation":
+            return domain + "仿真：依据已有总体候选，在指定高度、马赫数和转速下进行0D非设计点弱耦合计算。"
         if self.specialty:
             return domain + SPECIALTIES[self.specialty]
         if self.role == "chief":

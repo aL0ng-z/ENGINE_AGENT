@@ -71,7 +71,7 @@ END
 >gtmAction, op=deleteComposite, {_COMPOSITES}
 >gtmAction, op=deleteAssembly, Assembly,Assembly 2,Assembly 3
 > update
->gtmImport filename="{cgns}", type=CGNS, units=mm, genOpt= -n, specOpt= -P -E -c -f -i0, nameStrategy= Assembly
+>gtmImport filename={cgns}, type=CGNS, units=mm, genOpt= -n, specOpt= -P -E -c -f -i0, nameStrategy= Assembly
 > update
 >writeCaseFile filename="{output}",operation=write def file
 > update

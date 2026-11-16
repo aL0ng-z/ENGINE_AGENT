@@ -64,6 +64,7 @@ def build_tool_specs(
     geometry_handler: Callable[..., Any],
     visualization_handler: Callable[..., Any],
     simulation_handler: Callable[..., Any],
+    preflight_handler: Callable[..., Any],
     stop_handler: Callable[..., Any],
     status_handler: Callable[..., Any],
 ) -> tuple[ToolSpec, ...]:
@@ -116,6 +117,14 @@ def build_tool_specs(
             "simulation",
             CombustionRunInput,
             lambda payload, context: status_handler(payload, context, runtime),
-            "查询指定燃烧室 Fluent 任务状态。",
+            "查询已有燃烧室 Fluent 任务状态；不代表环境预检，环境检查请用combustion_preflight_tool。",
+        ),
+        ToolSpec(
+            "combustion_preflight_tool",
+            COMPONENT_ID,
+            "simulation",
+            CombustionSimulationInput,
+            lambda payload, context: preflight_handler(payload, context, runtime),
+            "只读检查Fluent程序文件、固定Case/Data、Journal、库几何和1/5扇区输入；不创建Run、不启动程序；许可证与周期网格标未验证。",
         ),
     )

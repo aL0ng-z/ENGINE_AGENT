@@ -229,3 +229,77 @@ def test_combustion_geometry_exports_library_without_generation(
     assert result.data["source_mode"] == "geometry_library"
     assert result.data["geometry_reference"].startswith("/api/artifacts/")
     assert source.read_bytes() == b"existing library STEP"
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_turbine_quality_survives_publication_and_model_projection(
+    isolated_container, tmp_path, monkeypatch, passed
+):
+    from engine_agent.engineering.turbine.application import geometry
+    from engine_agent.engineering.turbine.design.parameter_space import load_parameter_space
+    from engine_agent.orchestration.adapters.langgraph.native_context import compact_fact
+    from engine_agent.core.immutable import thaw
+
+    context = context_for(isolated_container)
+
+    def generate(table, directory, **kwargs):
+        folder = directory / "geometry"
+        folder.mkdir(exist_ok=True)
+        (folder / "case.geomTurbo").write_text("generated", encoding="utf-8")
+        (folder / "quality_2d.json").write_text(json.dumps({
+            "status": "passed" if passed else "failed",
+            "sections": [{
+                "checks": [{"rule_key": f"rule_{check}", "passed": passed or check != 0}
+                           for check in range(7)]
+            } for _ in range(6)],
+        }), encoding="utf-8")
+        for i in range(10):
+            (folder / f"detail_{i}.json").write_text("{}", encoding="utf-8")
+        return SimpleNamespace(downstream_case_ids=("case",) if passed else ())
+
+    monkeypatch.setattr(geometry, "run_geometry_stage", generate)
+    space = load_parameter_space()
+    params = [(low + high) / 2 for low, high in zip(space.lower, space.upper)]
+    generated = isolated_container.registry.invoke(
+        "turbine", "turbine_geometry_tool", {"params_66d": params}, context
+    )
+    assert generated.status is (TaskStatus.SUCCESS if passed else TaskStatus.ERROR)
+    quality = generated.data["quality_summary"]
+    assert quality["scope"] == "profile_2d"
+    assert quality["section_count"] == 6 and quality["total_checks"] == 42
+    assert quality["passed_checks"] == (42 if passed else 36)
+    assert list(quality["failed_rules"]) == ([] if passed else ["rule_0"])
+    assert generated.artifacts["quality_report"] == "/api/artifacts/" + quality["report_artifact_id"]
+    projected = compact_fact({
+        "data": thaw(generated.data), "artifacts": thaw(generated.artifacts)
+    })
+    assert projected["data"]["artifacts"]["item_count"] > 8
+    assert projected["data"]["quality_summary"] == thaw(quality)
+    assert projected["artifacts"]["quality_report"] == generated.artifacts["quality_report"]
+    run = isolated_container.session_repository.get_run(generated.data["run_id"])
+    assert run["status"] == "succeeded"  # 诊断产物发布成功；工程结论独立保留。
+    assert run["metadata"]["domain_status"] == ("success" if passed else "error")
+    if not passed:
+        assert "geometry_reference" not in generated.data
+        return
+
+    reference = generated.data["geometry_reference"]
+    source = resolve_geometry_reference(reference, context, component="turbine")
+    original_report = (source.parent / "quality_2d.json").read_bytes()
+    monkeypatch.setattr(
+        geometry, "render_turbine_diagnostics", lambda source, png: (png.write_bytes(b"png"), {})[1]
+    )
+
+    def preview(source, png, scene):
+        png.write_bytes(b"png")
+        scene.write_text("{}")
+        return {}
+
+    monkeypatch.setattr(geometry, "render_turbine_preview", preview)
+    displayed = isolated_container.registry.invoke(
+        "turbine", "turbine_visualization_tool", {"geometry_reference": reference}, context
+    )
+    assert displayed.status is TaskStatus.SUCCESS
+    assert displayed.data["quality_summary"]["passed_checks"] == 42
+    assert displayed.artifacts["quality_report"].startswith("/api/artifacts/")
+    assert (source.parent / "quality_2d.json").read_bytes() == original_report

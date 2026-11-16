@@ -287,11 +287,13 @@ flowchart TD
 | 角色 / 工程组件 | 正式工具数 | 设计 | 几何 | 评估 | 优化 | 仿真 | 可视化 |
 |---|---:|---|---|---|---|---|---|
 | 总师 / `performance` | 4 | 复合工具 | 内部场景装配 | 内部设计点评估 | 无独立优化工具 | 0D 弱耦合 | 整机装配展示 |
-| 压气机 / `compressor` | 14 | 生成并评分 | CSV、参数生成和 geomTurbo 导入 | 独立工具 | 独立工具 | CFD / 结构 / 特性线复合管线 | 已有几何与已有 CFD B2B |
-| 燃烧室 / `combustion` | 6 | 库选型与导出、绘图复合 | 独立库 STEP 导出 | 无独立评估工具 | 无独立优化工具 | 固定设计点 case/data 上的 Fluent 管线 | 库内 STEP 展示 |
+| 压气机 / `compressor` | 15 | 生成并评分 | CSV、参数生成和 geomTurbo 导入 | 独立工具 | 独立工具 | 只读预检；CFD / 结构 / 特性线复合管线 | 已有几何与已有 CFD B2B |
+| 燃烧室 / `combustion` | 7 | 库选型与导出、绘图复合 | 独立库 STEP 导出 | 无独立评估工具 | 无独立优化工具 | 只读预检；固定设计点 case/data 上的 Fluent 管线 | 库内 STEP 展示 |
 | 涡轮 / `turbine` | 12 | 生成并评分 | 独立参数几何入口 | 独立工具 | 独立工具 | 可复用已有合格几何的 CFD / 结构 / 特性线管线 | 已有几何与已有 CFD B2B |
 
-共 36 个正式工具，包含状态、停止与报告工具；全部在 [`agent_catalog.py`](../src/engine_agent/orchestration/agent_catalog.py) 的 `TOOL_OWNERS` 显式映射。各领域清单的职责列对应 `<role>.<specialty>`；`performance` 工具归 `chief`。六类职责完整定义，但没有工具的专业不开放可执行委派，不能宣称已有 24 个能力完整的专家。
+共 38 个正式工具，包含只读预检、状态、停止与报告工具；全部在 [`agent_catalog.py`](../src/engine_agent/orchestration/agent_catalog.py) 的 `TOOL_OWNERS` 显式映射。各领域清单的职责列对应 `<role>.<specialty>`；`performance` 工具归 `chief`。六类职责完整定义，但没有工具的专业不开放可执行委派，不能宣称已有 24 个能力完整的专家。
+
+`compressor_preflight_tool` 与 `combustion_preflight_tool` 归属相应仿真专家，但不触发求解授权或创建工程 Run。返回 `static_ready`、逐项 `checks`、带来源的 `effective_inputs`，并始终明确 `license_status=unverified`、`solver_started=false`。工具成功表示检查动作执行成功，不表示缺项已解决或软件运行已验证；首次运行待生成的网格、DEF、结果 RES 不作为前置缺项，模板种子文件仍须存在。
 
 ### 7.2 总师所属总体性能领域
 
@@ -325,6 +327,7 @@ flowchart TD
 | `compressor_geometry_import_tool` | 明确 `geomturbo_path` → 受管理几何引用与兼容性信息 | 几何；检查项目支持的离心组件，复制发布并保留原文件 |
 | `blade_performance_evaluation_tool` | 批量 `params_22d` → 流量、压比、效率预测 | 评估；可直接复用 |
 | `blade_optimization_tool` | 初始参数、性能、目标与算法配置 → 优化方案及性能 | 优化；保留已有 GA/DE/PSO/ES/ISRES/LLM 等实现 |
+| `compressor_preflight_tool` | 检查类型、设计/几何引用及工况覆盖 → 静态检查项、有效输入与来源 | 仿真专家的只读预检；不检查许可证可用性，不生成几何或网格 |
 | `blade_visualization_tool` | `geometry_reference` → 二维截面/子午面图、全周图和场景 JSON | 可视化；只读取已有 geomTurbo，不重新生成几何 |
 | `compressor_b2b_tool` | `source_run_id/variable_keys/spans` → 已有 CFD 的 B2B 云图、来源 | 可视化；校验当前会话的已发布结果，仅启动后处理，不启动 CFD 求解 |
 | `cfd_simulation_tool` | CSV、方案/版本、工况、目标阶段 → 几何/网格/CFD/后处理及展示结果 | 仿真复合管线；调用可能补做几何并启动求解，不能直接授予可视化专家 |
@@ -343,7 +346,7 @@ flowchart TD
 
 已发布几何的后续访问检查会话与部件归属；没有通用任意文件读写工具。
 
-实现入口：[14 个工具及标签](../src/engine_agent/engineering/compressor/domain/identity.py)、[参数生成与导入](../src/engine_agent/engineering/compressor/geometry/managed_tools.py)、[CSV 几何入口](../src/engine_agent/engineering/compressor/geometry/tool.py)、[纯展示](../src/engine_agent/engineering/compressor/visualization/tool.py)、[B2B 正式工具](../src/engine_agent/engineering/compressor/visualization/postprocess_tool.py)、[几何来源校验](../src/engine_agent/engineering/geometry_references.py)。
+实现入口：[15 个工具及标签](../src/engine_agent/engineering/compressor/domain/identity.py)、[参数生成与导入](../src/engine_agent/engineering/compressor/geometry/managed_tools.py)、[CSV 几何入口](../src/engine_agent/engineering/compressor/geometry/tool.py)、[纯展示](../src/engine_agent/engineering/compressor/visualization/tool.py)、[B2B 正式工具](../src/engine_agent/engineering/compressor/visualization/postprocess_tool.py)、[几何来源校验](../src/engine_agent/engineering/geometry_references.py)。
 
 ### 7.4 燃烧室领域
 
@@ -355,6 +358,7 @@ flowchart TD
 | `combustion_geometry_tool` | 已有 geometry_id → 受管理 STEP Artifact | 几何；导出库中已有文件，不生成新参数化几何 |
 | `combustion_visualization_tool` | `scheme_01`…`scheme_10` 的 geometry_id → STEP 预览 PNG、场景 JSON 和摘要 | 已有库几何展示；不接受任意 geomTurbo，不启动求解 |
 | `combustion_simulation_tool` | geometry_id、方案、空气/燃料流量、温压、燃料参数、迭代与核数 → Fluent 结果、性能 JSON、场图和报告 | 使用配置的固定设计点 case/data；选择不同 geometry_id 不等于已经按该几何重新建网格 |
+| `combustion_preflight_tool` | Fluent输入、几何库编号与总体引用 → 固定Case/Data、模板、边界与控制检查 | 只读；周期网格质量和许可证明确为未验证 |
 | `combustion_solve_stop_tool`、`combustion_status_check_tool` | run_id → 停止结果、进程及持久化状态 | 仿真控制 |
 
 内部能力及缺口：
@@ -364,7 +368,7 @@ flowchart TD
 - 仿真后处理能提取性能，但没有独立代理评估或优化工具。
 - `resolve_postprocess_artifact` 是 component operation，只查找已有的温度/表面场图、残差和性能历史图并返回 Artifact 引用。它不生成新的后处理结果，缺图时不能假定已经具备“重新生成任意场图”的能力。
 
-实现入口：[6 个工具及输入](../src/engine_agent/engineering/combustion/adapters/inbound/tool_specs.py)、[库选型与导出](../src/engine_agent/engineering/combustion/design.py)、[独立几何导出](../src/engine_agent/engineering/combustion/application/geometry.py)、[设计复合流程](../src/engine_agent/engineering/combustion/application/design.py)、[库内 STEP 展示](../src/engine_agent/engineering/combustion/adapters/outbound/geometry_library.py)、[固定设计点 Fluent 输入](../src/engine_agent/engineering/combustion/fluent_runner.py)、[已有场图查询](../src/engine_agent/engineering/combustion/adapters/outbound/artifact_publisher.py)。
+实现入口：[7 个工具及输入](../src/engine_agent/engineering/combustion/adapters/inbound/tool_specs.py)、[库选型与导出](../src/engine_agent/engineering/combustion/design.py)、[独立几何导出](../src/engine_agent/engineering/combustion/application/geometry.py)、[设计复合流程](../src/engine_agent/engineering/combustion/application/design.py)、[库内 STEP 展示](../src/engine_agent/engineering/combustion/adapters/outbound/geometry_library.py)、[固定设计点 Fluent 输入](../src/engine_agent/engineering/combustion/fluent_runner.py)、[已有场图查询](../src/engine_agent/engineering/combustion/adapters/outbound/artifact_publisher.py)。
 
 ### 7.5 涡轮领域
 
@@ -476,6 +480,8 @@ flowchart TD
 `ExecutionContext` 为工具提供请求身份、配置、产物访问、进度、取消和组件辅助操作；它服务于程序执行。`StageContextSnapshot` 提供阶段之间的只读业务输入。
 
 新图使用原生消息 reducer 保存模型对话，交接中传递原始请求、业务工作区和方案/产物引用。协议字段保存在图消息中，业务历史仅展示公开回答和事实。旧 `context_builder.py`、`context_projection.py`、`context_compression.py` 仍供兼容调用；数值模型、进程句柄和 runtime 依赖不进入对话文本。
+
+候选的 `target_bridge` 在上下文压缩后保留部件目标、实际求解边界、控制值和来源；原始站位不替代求解边界。压气机优化配置采用严格平铺字段，显式配置优先，缺省流量/压比目标按总体候选引用绑定，无总体来源时保持初始方案基准。涡轮几何将二维截面检查以 `quality_summary` 和独立质量报告引用交接，不依赖完整产物列表展示，也不将二维通过扩展为三维或网格质量通过。
 
 ## 9. 工程文件、结果展示与进度
 

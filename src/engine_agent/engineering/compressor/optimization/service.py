@@ -17,6 +17,7 @@ from ..contracts import validate_blade_parameters
 from ..evaluation.service import predict_performance_batch_raw, resolve_evaluation_session
 from .llm import run_llm
 from .artifacts import plot_optimization_history
+from .config import OptimizationConfig
 from .objective import (
     DEFAULT_PENALTY_WEIGHT,
     DEFAULT_TOLERANCE,
@@ -126,6 +127,7 @@ def _parse_optimization_config(
     ]
     if legacy:
         raise ValueError("axial optimization metric fields are no longer supported")
+    config = OptimizationConfig.model_validate(config).model_dump()
     mode = str(config.get("constraint_mode", "soft")).lower()
     if mode not in {"soft", "hard"}:
         raise ValueError("constraint_mode must be soft or hard")

@@ -25,7 +25,7 @@ _PROTECTED_ARTIFACT = re.compile(r"\x00artifact-url-(\d+)\x00")
 # Whitespace remains part of a rooted path match: an absolute path such as
 # ``C:\Program Files\...`` must never leak a suffix just because it contains spaces.
 _ABSOLUTE_PATHS = (
-    re.compile(r"(?<![\w:/])/(?!/)" r"[^<>\r\n|,;()\[\]{}]{1,4096}"),
+    re.compile(r"(?<![\w:/])/(?![/\s])" r"[^<>\r\n|,;()\[\]{}]{1,4096}"),
     re.compile(
         r"(?<![A-Za-z0-9_])\\\\[^\\/\s]{1,255}[\\/][^\\/\s]{1,255}[\\/]"
         r"[^<>\x22|?*\r\n,;()\[\]{}]{0,4096}"

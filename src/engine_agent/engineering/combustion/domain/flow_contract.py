@@ -22,6 +22,7 @@ TOOL_NAMES = (
     "combustion_simulation_tool",
     "combustion_solve_stop_tool",
     "combustion_status_check_tool",
+    "combustion_preflight_tool",
 )
 
 

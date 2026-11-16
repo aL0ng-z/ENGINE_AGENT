@@ -807,12 +807,12 @@
           "error"
         ],
         "fields": {
+          "issues": "dynamic",
           "message": "dynamic",
           "progress": "integer",
           "stage": "string",
           "type": "string",
-          "workflow_status": "dynamic",
-          "issues": "dynamic"
+          "workflow_status": "dynamic"
         },
         "stages": [
           "all_complete",

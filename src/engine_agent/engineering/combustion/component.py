@@ -28,6 +28,7 @@ from engine_agent.engineering.combustion.adapters.outbound.geometry_library impo
 )
 from engine_agent.engineering.combustion.application.design import _design_handler
 from engine_agent.engineering.combustion.application.geometry import geometry_handler
+from engine_agent.engineering.combustion.application.preflight import bind_preflight_inputs, preflight_handler
 from engine_agent.engineering.combustion.application.simulate import (
     _simulation_handler,
     _simulation_paths,
@@ -78,6 +79,7 @@ def build_combustion_component(
         geometry_handler=geometry_handler,
         visualization_handler=_visualization_handler,
         simulation_handler=_simulation_handler,
+        preflight_handler=preflight_handler,
         stop_handler=_stop_handler,
         status_handler=_status_handler,
     )
@@ -102,7 +104,8 @@ def build_combustion_component(
         module,
         runtime,
         specs,
-        MappingProxyType({"resolve_postprocess_artifact": _resolve_postprocess_artifact}),
+        MappingProxyType({"resolve_postprocess_artifact": _resolve_postprocess_artifact,
+                          "bind_tool_inputs": bind_preflight_inputs}),
     )
 
 

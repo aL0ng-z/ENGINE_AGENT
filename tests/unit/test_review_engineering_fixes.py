@@ -150,14 +150,15 @@ def test_turbine_structure_inherits_cfd_rpm(isolated_container, monkeypatch, ove
     assert observed == [override or 57000]
 
 
-def test_cfx_scripts_quote_paths_with_spaces(tmp_path):
+def test_cfx_commands_keep_distinct_path_syntax_with_spaces(tmp_path):
     from engine_agent.engineering.compressor.cfd.centrifugal import render_cfx_pre_session
     from engine_agent.engineering.turbine.cfd.cfx_pre import _render_pre_template
     from engine_agent.engineering.turbine.postprocess.cfdpost_batch import render_table_session
 
     source, mesh, target = (tmp_path / name for name in ("old case.def", "mesh data.cgns", "new case.def"))
     session = render_cfx_pre_session(source, mesh, target)
-    assert f'filename="{mesh.as_posix()}"' in session
+    assert f'gtmImport filename={mesh.as_posix()},' in session
+    assert f'load filename="{source.as_posix()}"' in session
     template = tmp_path / "template.pre"
     template.write_text("CFX Pre Version = 24.2\n> load filename={{CASE_PATH}}\n", encoding="utf-8")
     assert f'filename="{source.as_posix()}"' in _render_pre_template(template, {"CASE_PATH": source.as_posix()})

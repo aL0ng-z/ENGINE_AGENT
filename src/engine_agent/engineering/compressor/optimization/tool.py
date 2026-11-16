@@ -16,12 +16,15 @@ from engine_agent.tooling.contracts import (
 
 from .service import blade_optimization
 from .publication import publish_optimization_versions
+from .config import OptimizationConfig
 
 AlgorithmName = Literal["ga", "de", "pso", "es", "isres", "llm"]
 AlgorithmSelection = Literal["ga", "de", "pso", "es", "isres", "llm", "all"]
 
 DESCRIPTION = """在正式 22 维离心参数边界内使用 GA、DE、PSO、ES、ISRES
-或 LLM 优化。性能字典和配置只接受 IsEff2、MassOut、PressRatio 原生字段。"""
+或 LLM 优化。initial_performance 仅描述起点性能，不能传递优化目标。
+optimization_config 使用 MassOut_value、PressRatio_value 等平铺字段；效率默认最大化，
+流量/压比默认保持目标值。总体候选引用可补齐缺省目标，显式配置优先，不接受 target_performance 嵌套键。"""
 
 
 class BladeOptimizationInput(BaseModel):
@@ -29,7 +32,7 @@ class BladeOptimizationInput(BaseModel):
 
     params_22d: list[float]
     initial_performance: dict[str, float] | None = None
-    optimization_config: dict[str, Any] | None = None
+    optimization_config: OptimizationConfig | None = None
     max_generations: int = Field(default=50, ge=1)
     population_size: int = Field(default=10, ge=2)
     algorithm: AlgorithmSelection = "ga"
@@ -48,7 +51,10 @@ def build_tool_spec(runtime: Any) -> ToolSpec:
             result = blade_optimization(
                 initial_design=values.params_22d,
                 initial_performance=values.initial_performance,
-                optimization_config=values.optimization_config,
+                optimization_config=(
+                    values.optimization_config.model_dump(exclude_unset=True)
+                    if values.optimization_config is not None else None
+                ),
                 max_generations=values.max_generations,
                 population_size=values.population_size,
                 algorithm=values.algorithm,

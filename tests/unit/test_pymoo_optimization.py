@@ -123,7 +123,6 @@ def test_optimization_config_defaults_and_overrides_are_compatible() -> None:
         initial,
         {
             "primary_objective": "IsEff2",
-            "target_type": "maximize",
             "constraint_mode": "hard",
             "MassOut_tolerance": 0.01,
             "PressRatio_penalty_weight": 0.2,

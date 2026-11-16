@@ -2318,6 +2318,7 @@ __all__ = [
 def _bind_source_design(runtime, spec, payload, context):
     """显式交接引用绑定到一次工具调用；新生成任务不继承旧方案。"""
     if spec.name not in {
+        "compressor_preflight_tool",
         "blade_performance_evaluation_tool",
         "blade_optimization_tool",
         "compressor_geometry_tool",

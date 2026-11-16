@@ -411,6 +411,10 @@ class NativeAgentWorkflow:
                 "compressor_geometry_tool": {"params_22d"},
                 "geometry_preprocessing_tool": {"design_csv_path"},
                 "cfd_simulation_tool": {"csv_path"},
+                "compressor_preflight_tool": {
+                    "task_id", "scheme_index", "version", "outlet_pressure",
+                    "partition", "max_iterations",
+                },
                 "structural_simulation_tool": {"csv_path"},
                 "turbine_performance_evaluation_tool": {"params_66d"},
                 "turbine_optimization_tool": {"params_66d"},
@@ -440,7 +444,7 @@ class NativeAgentWorkflow:
                     "temperature_rise_target_k",
                     "air_mass_flow_kg_s",
                 }
-            if spec.name == "combustion_simulation_tool":
+            if spec.name in {"combustion_simulation_tool", "combustion_preflight_tool"}:
                 bound_fields |= {
                     "air_mass_flow_kg_s",
                     "fuel_mass_flow_kg_s",
@@ -451,6 +455,8 @@ class NativeAgentWorkflow:
                     "iterations",
                     "cores",
                 }
+                if spec.name == "combustion_preflight_tool":
+                    bound_fields |= {"geometry_id", "scheme_index"}
             if spec.name == "cfd_simulation_tool":
                 bound_fields |= {
                     "target_mass_flow",
@@ -775,7 +781,16 @@ class NativeAgentWorkflow:
             "authoritative_tool_facts是上游结果摘要，保留精确目标、边界及方案身份；完整参数由程序按引用读取。"
             "总体方案派生部件时，必须在input_refs原样传递选中候选的overall_run_id与candidate_id；程序会绑定目标及边界。"
             "引用来源时省略要继承的目标、参数及工况字段，不要重新抄写；只有用户明确要求覆盖时才填写覆盖值。"
+            "报告求解边界时逐项读取target_bridge.component_simulation_boundaries的字段名和值，"
+            "出口静压outlet_static_pressure_pa不能替换成站位出口总压。"
             "未提供的必要参数应返回needs_input，由总师统一追问；需要其他专业则返回needs_support。"
+            "本专业没有工具不代表系统没有该能力；总体非设计点计算由chief.simulation的"
+            "overall_weak_coupling_tool完成。上级收到needs_support或missing后须按能力继续委派，"
+            "按用户要求的先后顺序完成；无法补齐则在最终issues列出，不能宣称已完成。"
+            "状态查询只说明已有运行或产物，不能代替软件、模板及许可证的环境预检。"
+            "CFD失败按failed_stage、mesh_generated、definition_generated解释，不能把导入失败说成未生成网格；"
+            "相同输入的同一失败应报告阻塞，不直接force_recalculate重复执行。"
+            "几何quality_summary仅证明scope对应的检查，不扩大到未检查的三维或网格质量。"
             "无对应工具的能力如总体优化、燃烧室代理评估尚未实现，必须如实说明。燃烧室design仅从库中选型。"
             "所有几何与结果引用、run_id、方案版本必须来自用户或工具。使用用户语言回答。"
         )

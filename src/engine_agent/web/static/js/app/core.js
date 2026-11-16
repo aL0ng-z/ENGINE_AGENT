@@ -1209,7 +1209,8 @@ async function changeActiveComponent(requestedComponentId) {
     }
     if (next === activeComponentId) return;
 
-    const preserveLiveProgress = isProcessing;
+    const preserveLiveProgress = isProcessing
+        || (typeof hasActiveBackgroundTasks === 'function' && hasActiveBackgroundTasks());
     if (preserveLiveProgress) workspaceSelectionPinned = true;
     activeComponentId = next;
     sessionStorage.setItem('engine_agent_active_component', activeComponentId);
@@ -1240,12 +1241,14 @@ async function changeActiveComponent(requestedComponentId) {
 function syncRoutedComponent(requestedComponentId) {
     const next = String(requestedComponentId || '').trim().toLowerCase();
     if (!Object.hasOwn(COMPONENT_CONFIG, next) || next === activeComponentId) return false;
-    if (isProcessing && workspaceSelectionPinned) return false;
+    const preserveLiveProgress = isProcessing
+        || (typeof hasActiveBackgroundTasks === 'function' && hasActiveBackgroundTasks());
+    if (preserveLiveProgress && workspaceSelectionPinned) return false;
     activeComponentId = next;
     sessionStorage.setItem('engine_agent_active_component', activeComponentId);
     persistActiveSession();
     if (typeof resetWorkspaceBoundView === 'function') {
-        resetWorkspaceBoundView({preserveLiveProgress: isProcessing});
+        resetWorkspaceBoundView({preserveLiveProgress});
     }
     updateComponentWorkspace({showDefault: true});
     renderLiveComponentWorkspace(activeComponentId);

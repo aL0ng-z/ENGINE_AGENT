@@ -37,6 +37,7 @@ class BackgroundTaskService:
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="engineering-task")
         self._lock = RLock()
         self._conversation_locks = {}
+        self._session_lifecycle_locks = {}
         self._tokens = {}
         self._futures = {}
 
@@ -50,6 +51,11 @@ class BackgroundTaskService:
     def conversation_lock(self, session_id):
         with self._lock:
             return self._conversation_locks.setdefault(session_id, RLock())
+
+    def session_lifecycle_lock(self, session_id):
+        """协调快照读取与会话文件迁移；不覆盖模型调用或工程执行。"""
+        with self._lock:
+            return self._session_lifecycle_locks.setdefault(session_id, RLock())
 
     def _require_available_session(self, session_id):
         if self.repository.get_session_status(session_id) == "trashed":

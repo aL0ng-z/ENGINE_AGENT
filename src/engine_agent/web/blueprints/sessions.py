@@ -638,7 +638,13 @@ def empty_session_trash():
             if not conversation_lock.acquire(blocking=False):
                 failures.append({"session_id": target, "message": "会话仍有活动对话，请稍后清理"})
                 continue
+            lifecycle_lock = None
             try:
+                lock = services.background_tasks.session_lifecycle_lock(target)
+                if not lock.acquire(blocking=False):
+                    failures.append({"session_id": target, "message": "会话正在读取或维护，请稍后清理"})
+                    continue
+                lifecycle_lock = lock
                 with services.background_tasks._lock:
                     result = manager.purge(target)
                 purged_session_ids.append(target)
@@ -661,6 +667,8 @@ def empty_session_trash():
                     }
                 )
             finally:
+                if lifecycle_lock is not None:
+                    lifecycle_lock.release()
                 conversation_lock.release()
 
         partial = bool(failures or warnings)
@@ -703,12 +711,13 @@ def get_session_simulation_runs(session_id):
 @blueprint.route("/api/sessions/<session_id>/restore", methods=["POST"])
 def restore_session(session_id):
     services = get_web_services()
-    # 与本会话的回收站/归档操作协调，不占用全局工程或后台队列锁。
-    conversation_lock = None
+    # 只与本会话的回收站/归档协调，不等待覆盖整轮模型调用的对话锁。
+    lifecycle_lock = None
     try:
         session_id = validate_session_id(session_id)
-        conversation_lock = services.background_tasks.conversation_lock(session_id)
-        conversation_lock.acquire()
+        lock = services.background_tasks.session_lifecycle_lock(session_id)
+        lock.acquire()
+        lifecycle_lock = lock
         background_restore = any(
             task["status"] in {"queued", "running", "waiting", "stopping"}
             for task in services.container.session_repository.list_runs(
@@ -868,8 +877,8 @@ def restore_session(session_id):
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 500
 
     finally:
-        if conversation_lock is not None:
-            conversation_lock.release()
+        if lifecycle_lock is not None:
+            lifecycle_lock.release()
 
 
 @blueprint.route("/api/sessions/<session_id>/archive", methods=["POST"])
@@ -878,12 +887,17 @@ def archive_session(session_id):
     if not services.state.begin_exclusive():
         return system_busy_response()
     conversation_lock = None
+    lifecycle_lock = None
     try:
         session_id = validate_session_id(session_id)
         lock = services.background_tasks.conversation_lock(session_id)
         if not lock.acquire(blocking=False):
             return system_busy_response()
         conversation_lock = lock
+        lock = services.background_tasks.session_lifecycle_lock(session_id)
+        if not lock.acquire(blocking=False):
+            return system_busy_response()
+        lifecycle_lock = lock
         if not services.container.session_repository.archive_session(session_id):
             return jsonify({"status": "error", "message": "会话不存在或已归档"}), 404
         services.state.clear_runtime_state(session_id)
@@ -893,6 +907,8 @@ def archive_session(session_id):
     except ValueError as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
     finally:
+        if lifecycle_lock is not None:
+            lifecycle_lock.release()
         if conversation_lock is not None:
             conversation_lock.release()
         services.state.end_exclusive()
@@ -909,12 +925,17 @@ def remove_session(session_id):
     if not services.state.begin_exclusive():
         return system_busy_response()
     conversation_lock = None
+    lifecycle_lock = None
     try:
         session_id = validate_session_id(session_id)
         lock = services.background_tasks.conversation_lock(session_id)
         if not lock.acquire(blocking=False):
             return system_busy_response()
         conversation_lock = lock
+        lock = services.background_tasks.session_lifecycle_lock(session_id)
+        if not lock.acquire(blocking=False):
+            return system_busy_response()
+        lifecycle_lock = lock
         confirmation = (
             data.get("confirm")
             or request.args.get("confirm")
@@ -952,6 +973,8 @@ def remove_session(session_id):
     except SessionTrashError as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 409
     finally:
+        if lifecycle_lock is not None:
+            lifecycle_lock.release()
         if conversation_lock is not None:
             conversation_lock.release()
         services.state.end_exclusive()
@@ -963,12 +986,17 @@ def untrash_session(session_id):
     if not services.state.begin_exclusive():
         return system_busy_response()
     conversation_lock = None
+    lifecycle_lock = None
     try:
         session_id = validate_session_id(session_id)
         lock = services.background_tasks.conversation_lock(session_id)
         if not lock.acquire(blocking=False):
             return system_busy_response()
         conversation_lock = lock
+        lock = services.background_tasks.session_lifecycle_lock(session_id)
+        if not lock.acquire(blocking=False):
+            return system_busy_response()
+        lifecycle_lock = lock
         manager = SessionTrashManager(
             services.container.runtime_paths,
             services.container.session_repository,
@@ -1003,6 +1031,8 @@ def untrash_session(session_id):
     except SessionTrashError as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 409
     finally:
+        if lifecycle_lock is not None:
+            lifecycle_lock.release()
         if conversation_lock is not None:
             conversation_lock.release()
         services.state.end_exclusive()

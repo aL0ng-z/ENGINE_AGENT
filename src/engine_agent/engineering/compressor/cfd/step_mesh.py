@@ -85,6 +85,9 @@ def _run_mesh_preprocessing(
         "initial_file": None,
         "trb_path": None,
         "message": "",
+        "failed_stage": None,
+        "mesh_generated": False,
+        "definition_generated": False,
         "dry_run": bool(settings.cfd_dry_run),
         "domains": ["impeller", "diff_rad", "diff_ax"],
         "minimum_iterations": resolved_min_iterations,
@@ -95,6 +98,7 @@ def _run_mesh_preprocessing(
             "max_iterations": resolved_max_iterations,
         },
     }
+    active_stage = "prepare"
     try:
         geometry_source = Path(geomturbo_path).expanduser().resolve()
         if not geometry_source.is_file():
@@ -168,6 +172,7 @@ def _run_mesh_preprocessing(
             raise RuntimeError("NUMECA/CFX production execution is supported only on Windows")
         if not settings.numeca_executable:
             raise ValueError("ENGINE_AGENT_NUMECA_EXE is not configured")
+        active_stage = "numeca_mesh"
         numeca_result = runtime.command_runner.run(
             CommandSpec(
                 [
@@ -185,9 +190,11 @@ def _run_mesh_preprocessing(
                 expected_outputs=(cgns_file,),
             )
         )
+        result["mesh_generated"] = cgns_file.is_file() and cgns_file.stat().st_size > 0
         if not numeca_result.succeeded:
             detail = numeca_result.stderr.strip() or numeca_result.launch_error or "NUMECA failed"
             raise RuntimeError(detail)
+        active_stage = "cfx_pre"
         if not settings.cfx_pre_executable:
             raise ValueError("ENGINE_AGENT_CFX_PRE_EXE is not configured")
         pre_result = CfxRunner(
@@ -199,13 +206,19 @@ def _run_mesh_preprocessing(
             cwd=solve_dir,
             expected_outputs=(output_def,),
         )
+        result["definition_generated"] = output_def.is_file() and output_def.stat().st_size > 0
         pre_error = cfx_pre_error_detail(pre_result)
         if not pre_result.succeeded or pre_error:
             raise RuntimeError(pre_error or pre_result.stderr.strip() or "CFX-Pre failed")
         result.update(status="success", message="离心压气机网格与 CFX-Pre 完成")
         _report_progress("simulation_step", 50, result["message"])
     except Exception as exc:
-        result.update(status="error", message=f"离心压气机网格前处理失败: {exc}")
+        label = {
+            "prepare": "离心压气机前处理准备失败",
+            "numeca_mesh": "NUMECA 网格生成失败",
+            "cfx_pre": "网格已生成，CFX-Pre 前处理失败" if result["mesh_generated"] else "CFX-Pre 前处理失败",
+        }[active_stage]
+        result.update(status="error", failed_stage=active_stage, message=f"{label}: {exc}")
         _report_progress("simulation_error", 0, result["message"])
     return result
 

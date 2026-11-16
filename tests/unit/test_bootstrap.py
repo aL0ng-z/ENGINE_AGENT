@@ -491,13 +491,16 @@ def test_combustion_candidate_sampling_is_unique_bounded_and_reproducible():
         choose_geometry_ids(11, seed=1)
 
 
-def test_combustion_performance_probe_uses_surface_sensible_enthalpy(tmp_path):
+@pytest.mark.parametrize("outside_project", [False, True], ids=["inside-project", "external-data"])
+def test_combustion_performance_probe_uses_surface_sensible_enthalpy(tmp_path, outside_project):
     from engine_agent.engineering.combustion.common import CaseSpec, PreparedCase
     from engine_agent.engineering.combustion.fluent_runner import (
         render_performance_probe_journal,
     )
 
-    output_dir = tmp_path / "runs" / "case_01"
+    project_root = tmp_path / "project root"
+    data_root = tmp_path / "external data" if outside_project else project_root
+    output_dir = data_root / "runs" / "case_01"
     prepared = PreparedCase(
         spec=CaseSpec(
             case_id="case_01",
@@ -517,10 +520,13 @@ def test_combustion_performance_probe_uses_surface_sensible_enthalpy(tmp_path):
         command=["fluent.exe", "3ddp", "-g", "-wait", "-t24", "-i", "generated.jou"],
     )
 
-    journal = render_performance_probe_journal(prepared, tmp_path)
+    journal = render_performance_probe_journal(prepared, project_root)
 
     assert '/file/set-tui-version "21.2"' in journal
-    assert '/file/read-case-data "./runs/case_01/case_01.cas.h5"' in journal
+    case_path = (output_dir / "case_01.cas.h5").resolve().as_posix()
+    history_path = (output_dir / "performance_history.out").resolve().as_posix()
+    assert f'/file/read-case-data "{case_path}"' in journal
+    assert f'file-name "{history_path}" q q' in journal
     assert journal.count("surface-flowrate") == 3
     assert journal.count("field sensible-enthalpy") == 3
     assert "performance_history.out" in journal

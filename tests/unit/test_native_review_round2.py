@@ -131,7 +131,13 @@ def _overall_candidates():
             "design_params": {"large": [0] * 1000},
             "input_refs": {"overall_run_id": "r_overall", "candidate_id": 100 + index},
             "target_bridge": {
-                "compressor": {"IsEff2": 0.75, "MassOut": 0.7 + index / 100, "PressRatio": 4.67}
+                "compressor": {"IsEff2": 0.75, "MassOut": 0.7 + index / 100, "PressRatio": 4.67},
+                "component_simulation_boundaries": {
+                    "turbine": {"outlet_static_pressure_pa": 73091.70324840682 + index}
+                },
+                "component_interfaces": {
+                    "turbine": {"outlet": {"total_pressure_pa": 81182.191 + index}}
+                },
             },
         }
         for index in range(1, 11)
@@ -162,7 +168,11 @@ def test_all_candidate_indexes_and_exact_references_survive_projection(field):
         ):
             assert summary[key] == source[key]
         assert "params_22d" not in summary and "design_params" not in summary
-        assert "target_bridge" not in summary and "component_interfaces" not in summary
+        assert "component_interfaces" not in summary
+        assert summary["target_bridge"] == {
+            key: source["target_bridge"][key]
+            for key in ("compressor", "component_simulation_boundaries")
+        }
     assert projected[0]["targets"] == candidates[0]["targets"]
     assert fact == original
 
@@ -189,6 +199,9 @@ def test_native_model_selects_nondefault_candidate_and_program_inherits_its_targ
             (candidate for candidate in visible if candidate["feasible"]),
             key=lambda candidate: candidate["performance"]["SFC"],
         )
+        assert selected["target_bridge"]["component_simulation_boundaries"]["turbine"] == {
+            "outlet_static_pressure_pa": 73100.70324840682
+        }
         return call(
             "delegate_compressor",
             {"goal": "use the lowest SFC candidate", "input_refs": selected["input_refs"]},
@@ -250,6 +263,82 @@ def test_native_model_selects_nondefault_candidate_and_program_inherits_its_targ
             "OLD_HISTORY_SENTINEL" not in message.content for message in models["chief"].seen[0]
         )
         assert len({scope for model in models.values() for scope in model.request_ids}) == 1
+    finally:
+        workflow.close()
+
+
+def test_canonical_bridge_is_identical_at_top_level_and_for_nondefault_candidate():
+    from engine_agent.orchestration.presentation.overall_inputs import bind_overall_inputs
+
+    candidates = _overall_candidates()
+    selected = candidates[8]
+    bridge = selected["target_bridge"]
+    fact = {
+        "component": "performance", "tool": "overall_design_tool",
+        "data": {
+            "run_id": "r_overall", "candidates": candidates,
+            "best_design": selected, "target_bridge": bridge,
+        },
+    }
+    projected = compact_fact(fact)["data"]
+    visible = projected["candidates"][8]["target_bridge"]
+    assert visible == projected["target_bridge"] == projected["best_design"]["target_bridge"]
+    assert "component_interfaces" not in visible
+    payload, refs = bind_overall_inputs(
+        "turbine", "turbine_simulation_tool", {}, selected["input_refs"], [fact]
+    )
+    assert payload["outlet_static_pressure_pa"] == 73100.70324840682
+    assert refs["overall_simulation_boundaries"] == visible["component_simulation_boundaries"]["turbine"]
+
+
+def test_non_design_point_support_reaches_chief_simulation_with_exact_inputs(tmp_path):
+    from engine_agent.engineering.performance.adapters.inbound.tool_specs import OverallWeakCouplingInput
+    from engine_agent.orchestration.agent_catalog import build_agent_catalog
+
+    observed = []
+    refs = {"overall_run_id": "r_0123456789abcdef", "candidate_id": 41}
+
+    def follow_support(messages):
+        handoff = json.loads(messages[-1].content)
+        assert handoff["status"] == "needs_support" and handoff["missing"] == ["非设计点计算"]
+        return call("delegate_chief_simulation", {"goal": "9000 m、Ma 0.7、58000 rpm非设计点", "input_refs": refs})
+
+    models = {
+        "chief": DecisionModel(responses=[
+            call("delegate_chief_design", {"goal": "总体设计与非设计点"}),
+            follow_support, turn_report(),
+        ]),
+        "chief.design": ScriptedModel(responses=[call("overall_design_tool"), call("HandoffResult", {
+            "status": "needs_support", "summary": "总体方案已有，非设计点需仿真专家",
+            "missing": ["非设计点计算"],
+        })]),
+        "chief.simulation": ScriptedModel(responses=[call("overall_weak_coupling_tool", {
+            **refs, "altitude_m": 9000.0, "mach": 0.7, "shaft_speed_rpm": 58000.0,
+        }), report()]),
+    }
+    registry = ToolRegistry()
+    registry.register(ToolSpec(
+        "overall_design_tool", "performance", "design", Params,
+        lambda p, c: TaskResult(TaskStatus.SUCCESS, data={
+            "run_id": refs["overall_run_id"], "candidates": [{
+                "candidate_id": 41, "target_bridge": {"compressor": {"MassOut": 0.88}}
+            }],
+        }), "design",
+    ))
+    registry.register(ToolSpec(
+        "overall_weak_coupling_tool", "performance", "simulation", OverallWeakCouplingInput,
+        lambda p, c: observed.append(p.model_dump()) or TaskResult(TaskStatus.SUCCESS), "offdesign",
+    ))
+    workflow = NativeAgentWorkflow(
+        settings=None, checkpoint_path=tmp_path / "offdesign.sqlite3",
+        model_factory=lambda name, mode: models.get(name, ScriptedModel(responses=[report()])),
+    )
+    try:
+        assert "非设计点" in build_agent_catalog(registry)["chief.simulation"].description
+        result = run(workflow, registry, "已有总体方案，加算9000m、0.7、58000rpm非设计点")
+        assert result["workflow_status"] == "completed"
+        assert len(observed) == 1
+        assert observed[0] == {**refs, "altitude_m": 9000.0, "mach": 0.7, "shaft_speed_rpm": 58000.0, "control_steps": 5}
     finally:
         workflow.close()
 

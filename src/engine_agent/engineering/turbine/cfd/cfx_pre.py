@@ -451,7 +451,10 @@ def _render_pre_template(template_path: Path, values: Mapping[str, str]) -> str:
         token = "{{" + name + "}}"
         if name.endswith("_PATH"):
             text = text.replace('"' + token + '"', token)
-            value = '"' + value + '"'
+            # GTM 的 filename 参数按逗号分隔，外层引号会成为网格文件名内容。
+            # load/writeCaseFile 等命令保留各自原有的路径引用方式。
+            if name != "CGNS_PATH":
+                value = '"' + value + '"'
         text = text.replace(token, value)
     if re.search(r"\{\{[A-Z0-9_]+\}\}", text):
         raise ValueError("CFX-Pre template contains unresolved tokens")
