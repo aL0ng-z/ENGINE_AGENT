@@ -12,6 +12,28 @@ from engine_agent.engineering.performance.model_adapter import (
 from engine_agent.orchestration.presentation.overall_inputs import bind_overall_inputs
 
 
+@pytest.mark.parametrize("component,tool,targets", [
+    ("compressor", "blade_design_tool", {"MassOut": 0.8809467696558547, "IsEff2": 0.741472601890564, "PressRatio": 4.658295631408691}),
+    ("turbine", "turbine_design_tool", {"mass_flow_kg_s": 0.8809467696558547}),
+    ("combustion", "combustion_design_tool", {"air_mass_flow_kg_s": 0.17618935393117094}),
+])
+def test_inherited_design_targets_override_model_copied_values(component, tool, targets):
+    refs = {"overall_run_id": "r_selected", "candidate_id": 41}
+    facts = [{"component": "performance", "tool": "overall_design_tool", "data": {
+        "run_id": "r_selected", "candidates": [
+            {"candidate_id": 41, "target_bridge": {component: targets}}
+        ]
+    }}]
+    copied = {key: 0.88 for key in targets}
+    payload = {**copied, "top_k": 2}
+    inherited, bound_refs = bind_overall_inputs(component, tool, payload, refs, facts)
+    assert inherited == {**targets, "top_k": 2}
+    assert bound_refs["overall_design_requirements"] == targets
+    assert payload == {**copied, "top_k": 2}
+    # 未绑定总体候选的独立部件设计仍使用用户提供的目标。
+    assert bind_overall_inputs(component, tool, payload, {}, facts)[0] == payload
+
+
 def test_formal_overall_tool_publishes_candidate_boundaries_and_binds_nonfirst_candidate(
     isolated_container, monkeypatch
 ):

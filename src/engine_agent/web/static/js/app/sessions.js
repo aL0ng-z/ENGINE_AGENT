@@ -101,24 +101,13 @@ function resetWorkspaceBoundView(options = {}) {
     }
     if (typeof SolutionPreview !== 'undefined') SolutionPreview.reset();
 
-    if (!preserveLiveProgress) {
-        if (typeof resetAgentStatus === 'function') resetAgentStatus();
-        const currentTaskDisplay = document.getElementById('currentTaskDisplay');
-        if (currentTaskDisplay) currentTaskDisplay.style.display = 'none';
-        const taskQueueDisplay = document.getElementById('taskQueueDisplay');
-        if (taskQueueDisplay) taskQueueDisplay.style.display = 'none';
-        const timeline = document.getElementById('collaborationTimeline');
-        if (timeline) {
-            const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
-            const waitText = isEn ? 'Waiting for task to start' : '等待任务开始';
-            timeline.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:20px;font-size:11px;">${waitText}</div>`;
-        }
-    }
     return sessionViewEpoch;
 }
 
 function resetSessionBoundView() {
     const epoch = resetWorkspaceBoundView();
+    if (typeof resetCollaborationHistory === 'function') resetCollaborationHistory();
+    if (typeof resetDisplayedMessages === 'function') resetDisplayedMessages();
     liveComponentWorkspaceCache.clear();
     workspaceSelectionPinned = false;
     const chatArea = document.getElementById('chatContainer');
@@ -155,7 +144,8 @@ function restoreConversationMessages(messages) {
     const restoredAgentUpdateTurns = new Set();
     for (const msg of messages || []) {
         if (msg.role === 'user' || msg.role === 'assistant') {
-            addMessage(msg.role, msg.content);
+            addMessage(msg.role, msg.content, {messageId: msg.message_id,
+                technicalDetailsRequested: msg.technical_details_requested === true});
             restoredCount++;
         } else if (msg.role === 'system' && typeof restoreAgentUpdateEvent === 'function' && restoreAgentUpdateEvent(msg)) {
             const key = String(msg.turn_id || msg.timestamp || 'legacy');
@@ -214,15 +204,9 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
                 });
             }
             sessionId = savedSessionId;
-            if (typeof pollBackgroundTasks === 'function') pollBackgroundTasks();
             const restoredEpoch = sessionViewEpoch;
             persistActiveSession();
-            const restoredPlanningMode = String(data.planning_mode || '').trim().toLowerCase();
-            setPlanningMode(
-                PLANNING_MODES.includes(restoredPlanningMode)
-                    ? restoredPlanningMode
-                    : sessionStorage.getItem(planningModeStorageKey()) || 'deep'
-            );
+            if (restoreConversation) setPlanningMode('fast');
             await setFullAccessMode(Boolean(data.full_access_mode), {persist: false});
             updateComponentWorkspace();
             console.log('[Session] Restore:', savedSessionId, 'msgs:', (data.conversation_history || []).length);
@@ -333,6 +317,7 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
                     : `📂 已恢复上次会话（${restoredCount} 条消息${imgHint}${vizHint}），可以继续工作。`;
                 addMessage('assistant', hint);
             }
+            if (typeof pollBackgroundTasks === 'function') pollBackgroundTasks();
             return true;
         }
     } catch (error) {
@@ -363,7 +348,7 @@ async function startNewSession(options = {}) {
     sessionId = createSessionId();
     if (typeof pollBackgroundTasks === 'function') pollBackgroundTasks();
     persistActiveSession();
-    setPlanningMode('deep');
+    setPlanningMode('fast');
     await setFullAccessMode(false, {persist: false});
     renderComponentWelcome();
     updateComponentWorkspace({showDefault: true});

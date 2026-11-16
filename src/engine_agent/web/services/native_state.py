@@ -55,6 +55,7 @@ _DISPLAY_FIELDS = _ENGINEERING_FIELDS | {
     "native_checkpointing",
     "workflow_status",
     "issues",
+    "technical_details_requested",
 }
 _LEGACY_EXECUTION_FIELDS = {
     "pending_simulation_confirmation",

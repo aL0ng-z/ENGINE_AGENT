@@ -317,6 +317,7 @@ class ProgressBroker:
         }
         passthrough_fields = (
             "event_id",
+            "timestamp",
             "generation_id",
             "run_id",
             "component_id",

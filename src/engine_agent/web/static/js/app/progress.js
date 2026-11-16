@@ -532,7 +532,8 @@ async function recoverProgressSnapshot(recovery) {
         if (terminal) {
             restoredProgressTurnId = recovery.turnId;
             if (typeof streamOutputCompleted !== 'undefined') streamOutputCompleted = true;
-            if (typeof finalizeAgentWorkflowStatus === 'function') {
+            if (typeof finalizeAgentWorkflowStatus === 'function'
+                        && !(typeof hasBackgroundTaskHistory === 'function' && hasBackgroundTaskHistory())) {
                 finalizeAgentWorkflowStatus(snapshot.turn_status === 'succeeded' ? 'completed' : snapshot.turn_status === 'waiting' ? 'waiting_for_user' : snapshot.turn_status === 'partial' ? 'partial' : 'failed', snapshot.issues || []);
             }
             closeProgressStream();
@@ -1468,7 +1469,8 @@ function connectProgressStream(turnId = null, resume = false) {
                 // ✅ 整体请求完成：隐藏进度条、思考过程并关闭 SSE
                 if (data.stage === 'all_complete' || data.type === 'complete') {
                     console.log('[SSE] ✅ 整体任务完成，固定执行动态并关闭SSE');
-                    if (typeof finalizeAgentWorkflowStatus === 'function') {
+                    if (typeof finalizeAgentWorkflowStatus === 'function'
+                        && !(typeof hasBackgroundTaskHistory === 'function' && hasBackgroundTaskHistory())) {
                         finalizeAgentWorkflowStatus(data.stage === 'waiting_for_user' ? 'waiting_for_user' : (data.workflow_status || 'completed'), data.issues || []);
                     }
                     hideProgress();
@@ -1484,7 +1486,8 @@ function connectProgressStream(turnId = null, resume = false) {
                 }
                 if (data.stage === 'error' || data.type === 'error') {
                     console.error('[SSE] 工程任务失败:', data.message);
-                    if (typeof finalizeAgentWorkflowStatus === 'function') {
+                    if (typeof finalizeAgentWorkflowStatus === 'function'
+                        && !(typeof hasBackgroundTaskHistory === 'function' && hasBackgroundTaskHistory())) {
                         finalizeAgentWorkflowStatus('failed');
                     }
                     hideProgress();
@@ -1539,11 +1542,7 @@ async function sendMessage() {
 
     finalizeAgentUpdateGroup();
 
-    // ✅ 重置Agent协作状态展示（保留历史）
-    resetAgentStatus();
-
-    // ✅ 添加新会话分隔符（标记本次对话）
-    addSessionDivider(message);
+    // 工程协作历史属于会话；普通对话不清空或插入工程分隔符。
 
     // ✅ 每次发送消息都建立SSE连接，准备接收可能的进度更新
     const turnId = createProgressTurnId();
@@ -1577,7 +1576,8 @@ async function sendMessage() {
             return {};
         });
         if (sessionId !== requestSessionId || (activeProgressTurnId && activeProgressTurnId !== turnId)) return;
-        if (typeof ensureCollaborationStatusFromResponse === 'function') {
+        if (typeof ensureCollaborationStatusFromResponse === 'function'
+            && !(typeof hasBackgroundTaskHistory === 'function' && hasBackgroundTaskHistory())) {
             ensureCollaborationStatusFromResponse(
                 data.collaboration_log,
                 data.workflow_status,
@@ -1631,7 +1631,8 @@ async function sendMessage() {
                     console.log('[前端] 流式输出被强制结束');
                 } else {
                     // 未流式输出，使用打字机效果显示
-                    await addMessageWithTypingEffect('assistant', data.message);
+                    await addMessageWithTypingEffect('assistant', data.message, 15,
+                        {messageId:data.message_id, technicalDetailsRequested:data.technical_details_requested === true});
                 }
 
                 // 显示可视化图片（同时添加到图库）
@@ -1727,7 +1728,9 @@ async function sendMessage() {
                 }
 
                 const isEnStatus = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
-                statusText.textContent = data.workflow_status === 'partial'
+                statusText.textContent = data.submitted_tasks?.length
+                    ? (isEnStatus ? 'Task submitted; you can continue chatting' : '任务已提交，可以继续对话')
+                    : data.workflow_status === 'partial'
                     ? (isEnStatus ? 'Task partially completed, continue asking' : '任务部分完成，可以继续提问')
                     : (isEnStatus ? 'Task completed, continue asking' : '任务完成，可以继续提问');
                 statusIndicator.className = 'status-indicator ready';
@@ -1813,7 +1816,12 @@ userInput.addEventListener('keydown', (e) => {
     }
 });
 
-function addMessage(type, content) {
+const displayedMessageIds = new Set();
+function resetDisplayedMessages() { displayedMessageIds.clear(); }
+
+function addMessage(type, content, options = {}) {
+    if (options.messageId && displayedMessageIds.has(options.messageId)) return null;
+    if (options.messageId) displayedMessageIds.add(options.messageId);
     const messageDiv = document.createElement('div');
     const allowedTypes = new Set(['user', 'assistant', 'question']);
     messageDiv.className = `message ${allowedTypes.has(type) ? type : 'assistant'}`;
@@ -1821,7 +1829,7 @@ function addMessage(type, content) {
     const contentDiv = document.createElement('div');
     contentDiv.className = 'message-content';
 
-    contentDiv.innerHTML = renderMarkdownSafe(content);
+    contentDiv.innerHTML = renderMarkdownSafe(content, {...options, formatProse: type !== 'user'});
     if (contentDiv.querySelector('table')) {
         contentDiv.classList.add('has-data-table');
     }

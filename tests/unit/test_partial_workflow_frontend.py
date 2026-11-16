@@ -23,7 +23,7 @@ const context = vm.createContext({
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
 vm.runInContext("ensureCollaborationStatusFromResponse([], 'partial', ['第二个方案缺少几何'])", context);
 assert.equal(status.textContent, '部分完成');
-assert.equal(action.textContent, '第二个方案缺少几何');
+assert.equal(action.textContent, '部分要求未完成，详情见主对话或任务卡片。');
 """
     root = Path(__file__).resolve().parents[2]
     result = subprocess.run(

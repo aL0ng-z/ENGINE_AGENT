@@ -183,7 +183,9 @@
     },
     {
       "id": "agent_status",
-      "optional_fields": {},
+      "optional_fields": {
+        "timestamp": "string"
+      },
       "required_fields": {
         "action": "string",
         "active_agent": "string",

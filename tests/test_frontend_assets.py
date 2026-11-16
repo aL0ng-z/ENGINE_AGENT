@@ -194,8 +194,8 @@ def test_shared_planning_mode_control_is_sent_and_restored_per_session():
     assert "engine_agent_planning_mode_${targetSessionId}" in core
     assert "planning_mode: planningMode" in progress
     assert "data.planning_mode" in progress
-    assert "data.planning_mode" in sessions
-    assert "setPlanningMode('deep');" in sessions
+    assert "if (restoreConversation) setPlanningMode('fast');" in sessions
+    assert "setPlanningMode('deep');" not in sessions
 
 
 def test_full_access_mode_button_is_session_scoped_sent_and_restored():
@@ -671,6 +671,6 @@ def test_detailed_stage_tables_use_wide_scrollable_chat_cards():
     assert "contentDiv.querySelector('table')" in progress
     assert "contentDiv.classList.add('has-data-table')" in progress
     assert ".message.assistant .message-content.has-data-table" in styles
-    assert "max-width: 96%" in styles
+    assert "max-width: 100%" in styles
     assert "overflow-x: auto" in styles
     assert ".message-content.has-data-table table" in styles

@@ -1,7 +1,9 @@
 // ==================== 打字机效果输出 ====================
 
 // 带打字机效果的消息添加
-async function addMessageWithTypingEffect(type, content, speed = 15) {
+async function addMessageWithTypingEffect(type, content, speed = 15, options = {}) {
+    if (options.messageId && displayedMessageIds.has(options.messageId)) return;
+    if (options.messageId) displayedMessageIds.add(options.messageId);
     const messageDiv = document.createElement('div');
     messageDiv.className = `message ${type}`;
 
@@ -20,7 +22,9 @@ async function addMessageWithTypingEffect(type, content, speed = 15) {
 
     // 逐字显示内容
     let displayedContent = '';
-    const chars = content.split('');
+    const displayText = type !== 'user' && !options.technicalDetailsRequested
+        ? hideTechnicalDetails(normalizeAssistantMarkdown(content)) : content;
+    const chars = displayText.split('');
 
     for (let i = 0; i < chars.length; i++) {
         displayedContent += chars[i];
@@ -43,7 +47,8 @@ async function addMessageWithTypingEffect(type, content, speed = 15) {
     }
 
     // 最终渲染完整且已净化的 Markdown。
-    contentDiv.innerHTML = renderMarkdownSafe(content);
+    contentDiv.innerHTML = renderMarkdownSafe(content, {...options, formatProse: type !== 'user'});
+    if (contentDiv.querySelector('table')) contentDiv.classList.add('has-data-table');
     chatContainer.scrollTop = chatContainer.scrollHeight;
 }
 

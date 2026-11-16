@@ -14,16 +14,18 @@ def test_task_progress_preserves_chat_drafts_and_routes_task_reply(node_executab
     script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
 class Element {
-    constructor() { this.children = []; this.dataset = {}; this.listeners = {}; this.value = ''; }
+    constructor() { this.children = []; this.dataset = {}; this.listeners = {}; this.value = ''; this.style = {}; }
     append(...children) { this.children.push(...children); }
     appendChild(child) { this.append(child); }
     replaceChildren(...children) { this.children = children; }
     setAttribute() {}
     addEventListener(name, handler) { this.listeners[name] = handler; }
 }
-const nodes = new Map(['backgroundTasks', 'backgroundTaskList'].map(id => [id, new Element()]));
+const nodes = new Map(['backgroundTasks', 'backgroundTaskList', 'currentTaskDisplay', 'taskQueueDisplay'].map(id => [id, new Element()]));
 const posts = [], messages = [];
 const chatImages = [], galleryItems = [];
+const agentUpdates = [], terminalStates = [];
+let solutionLoads = 0, solutionRenders = 0;
 let renders = 0;
 const timers = new Map(); let timerId = 0, runQueries = 0;
 const longGoal = '总体方案与部件边界提取\n' + '压气机优化及建模；'.repeat(30);
@@ -31,10 +33,16 @@ let tasks = [{task_id: 'task_A', turn_id: 'turn_A', goal: longGoal, status: 'run
 let resolveFetch;
 let defer = false;
 const context = vm.createContext({
-    sessionId: 'main', isProcessing: false,
+    sessionId: 'main', isProcessing: false, activeComponentId: 'compressor',
+    completedAgents: new Set(), addedTimelineKeys: new Set(),
+    handleNativeAgentStatus: (event, options) => agentUpdates.push({event, ...options}),
+    finalizeAgentWorkflowStatus: status => terminalStates.push(status),
+    SolutionPreview: {solutions: [],
+        async loadCurrentSession() {solutionLoads++;this.solutions=[{schemes:[1,2]}];return true;},
+        render() {solutionRenders++;}},
     sendButton: {disabled: false}, userInput: {value: '我的主对话草稿'},
     progressEventSource: {id: 'main-stream'}, activeProgressTurnId: 'main-turn',
-    document: {getElementById: id => nodes.get(id), createElement: () => new Element()},
+    document: {getElementById: id => nodes.get(id), createElement: () => new Element(), querySelectorAll: () => []},
     window: {addEventListener() {},
         setTimeout(fn, delay) { timers.set(++timerId, {fn, delay}); return timerId; },
         clearTimeout(id) { timers.delete(id); }}, console, Date,
@@ -58,6 +66,8 @@ const context = vm.createContext({
     }
 });
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const collaboration = fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), 'collaboration.js'), 'utf8');
+vm.runInContext(collaboration.slice(collaboration.indexOf('function resetAgentStatus('), collaboration.indexOf('function finalizeAgentWorkflowStatus(')), context);
 (async () => {
     await context.pollBackgroundTasks();
     assert.equal(timers.size, 1);
@@ -79,6 +89,26 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     assert.equal(context.sendButton.disabled, false);
     assert.equal(context.progressEventSource.id, 'main-stream');
     assert.equal(context.activeProgressTurnId, 'main-turn');
+    // 设计工具已返回、模型仍等待：刷新既有方案预览，不能误报整个任务完成。
+    tasks = [{...tasks[0], updated_at:'2026-01-01T00:00:01',
+        agent_event:{sequence:17,phase:'tool_end',active_agent:'compressor.design'},
+        result:{component_workspaces:{compressor:{component_state:{designs:[{rank:1},{rank:2}]}}}}}];
+    await context.pollBackgroundTasks();
+    assert.ok(card.children[0].textContent.includes('工具已返回，等待智能体继续处理'));
+    assert.equal(context.hasActiveBackgroundTasks(), true);
+    assert.equal(solutionLoads, 1);
+    assert.equal(solutionRenders, 1);
+    assert.equal(terminalStates.length, 0);
+    // 普通聊天清空展示后，同一事件必须补绘，但不重复追加时间线。
+    context.isProcessing = true;
+    context.resetAgentStatus();
+    await context.pollBackgroundTasks();
+    assert.equal(agentUpdates.length, 1);
+    context.isProcessing = false;
+    await context.pollBackgroundTasks();
+    assert.equal(agentUpdates.length, 2);
+    assert.equal(agentUpdates[1].recordTimeline, false);
+    assert.equal(solutionLoads, 1);
     tasks = [{...tasks[0], status: 'waiting', message: '是否启动求解？', updated_at: '2026-01-02', messages: [{role: 'assistant', content: '是否启动求解？'}]}];
     context.isProcessing = true;
     await context.pollBackgroundTasks();
@@ -113,6 +143,7 @@ vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
     const finalRunQueries = runQueries;
     await context.pollBackgroundTasks();
     assert.equal(renders, before + 1);
+    assert.equal(terminalStates.at(-1), 'completed');
     assert.equal(timers.size, 0);
     assert.equal(runQueries, finalRunQueries);
     assert.deepEqual(chatImages, [{id: 'a_1111111111111111', label: '叶高云图'}]);
@@ -263,6 +294,8 @@ const context = vm.createContext({
     resetVisualizationState(){},renderMarkdownSafe:x=>x,addMessage(){},
     tryRestoreSession:async(_sid,options)=>{assert.equal(options.preserveLiveProgress,true);return true;},
     handleNativeAgentStatus(){nodes.get('collaborationTimeline').innerHTML='正在生成几何';},
+    finalizeAgentWorkflowStatus(){},
+    resetCollaborationHistory(){nodes.get('collaborationTimeline').innerHTML='';nodes.get('currentTaskDisplay').style.display='none';},
     document:{getElementById:id=>nodes.get(id),createElement:()=>new Element()},
     window:{addEventListener(){},setTimeout(){return 1;},clearTimeout(){}},
     fetch:async()=>({ok:true,json:async()=>({tasks:[task]})})
@@ -280,7 +313,7 @@ assert.ok(resetStart>=0 && resetEnd>resetStart);
 vm.runInContext(sessions.slice(resetStart,resetEnd),context);
 (async()=>{
     // 同一事件序号不会再次补绘，必须在切部件时保留原进度。
-    for (const [index,status] of ['running','waiting','queued','stopping'].entries()) {
+    for (const [index,status] of ['running','waiting','queued','stopping','completed','partial'].entries()) {
         task={...task,status,updated_at:status};
         await context.pollBackgroundTasks();
         const before=nodes.get('collaborationTimeline').innerHTML;
@@ -289,13 +322,13 @@ vm.runInContext(sessions.slice(resetStart,resetEnd),context);
         await context.pollBackgroundTasks();
         assert.equal(nodes.get('collaborationTimeline').innerHTML,before);
         assert.equal(nodes.get('currentTaskDisplay').style.display,undefined);
-        assert.equal(context.syncRoutedComponent('combustion'),false);
+        if (context.hasActiveBackgroundTasks()) assert.equal(context.syncRoutedComponent('combustion'),false);
         assert.equal(context.activeComponentId,next);
     }
     context.sessionId='another';
     assert.equal(context.hasActiveBackgroundTasks(),false);
     context.resetSessionBoundView();
-    assert.ok(nodes.get('collaborationTimeline').innerHTML.includes('等待任务开始'));
+    assert.equal(nodes.get('collaborationTimeline').innerHTML,'');
     assert.equal(nodes.get('currentTaskDisplay').style.display,'none');
     assert.equal(context.activeProgressTurnId,null);
     console.log('component-switch-verified');

@@ -173,12 +173,12 @@ def test_waiting_task_resume_merges_only_new_facts(isolated_container):
     client = app.test_client()
     try:
         a = client.post("/api/conversation", json={"session_id": "s", "message": "A"}).json[
-            "message"
-        ]
+            "submitted_tasks"
+        ][0]["task_id"]
         drain(services)
         client.post("/api/conversation", json={"session_id": "s", "message": "B"})
         drain(services)
-        client.post(f"/api/tasks/{a}/reply", json={"session_id": "s", "message": "confirm"})
+        assert client.post(f"/api/tasks/{a}/reply", json={"session_id": "s", "message": "confirm"}).status_code == 200
         drain(services)
         workspace = isolated_container.session_registry.get("s").current_state[
             "component_workspaces"
@@ -482,7 +482,8 @@ def test_direct_native_turn_uses_latest_memory_not_display_checkpoint(isolated_c
         workflow.close()
 
 
-def test_native_overall_reference_fills_omitted_required_targets(tmp_path):
+@pytest.mark.parametrize("copied_targets", [{}, {"IsEff2": 0.74, "MassOut": 0.88, "PressRatio": 4.66}])
+def test_native_overall_reference_fills_omitted_required_targets(tmp_path, copied_targets):
     from engine_agent.engineering.compressor.design.tool import BladeDesignInput
     from test_native_graph import run
 
@@ -501,7 +502,7 @@ def test_native_overall_reference_fills_omitted_required_targets(tmp_path):
             ],
             "chief.design": [call("overall_design_tool"), report()],
             "compressor": [call("delegate_compressor_design", {"goal": "design"}), report()],
-            "compressor.design": [call("blade_design_tool"), report()],
+            "compressor.design": [call("blade_design_tool", copied_targets), report()],
         },
     )
     registry.register(

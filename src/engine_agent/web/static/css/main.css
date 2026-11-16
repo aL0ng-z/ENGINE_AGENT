@@ -739,6 +739,9 @@ body {
 }
 
 .message.assistant .message-content {
+    display: block;
+    max-width: 100%;
+    padding: 18px 20px;
     background: var(--bg-secondary);
     color: var(--text-primary);
     border: 1px solid var(--border-color);
@@ -1568,6 +1571,11 @@ body {
     background: var(--bg-primary);
     border-radius: var(--radius-sm);
     border-left: 2px solid var(--accent-color);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
 }
 
 .task-queue-display {
@@ -1718,6 +1726,11 @@ body {
 .timeline-action {
     color: var(--text-secondary);
     line-height: 1.4;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
 }
 
 .timeline-time {
@@ -1787,36 +1800,38 @@ body {
 }
 
 /* ==================== Markdown 渲染样式 ==================== */
-.message-content h1, .message-content h2, .message-content h3 {
-    margin: 12px 0 8px 0;
+:is(.message-content, .background-task-result) :is(h1, h2, h3, h4) {
+    margin: 22px 0 10px;
     color: var(--text-primary);
+    font-size: 1.08em;
+    line-height: 1.5;
 }
-.message-content h3 {
-    font-size: 1em;
-    border-bottom: 1px solid var(--border-color);
-    padding-bottom: 6px;
+:is(.message-content, .background-task-result) h3 {
+    border-left: 3px solid var(--accent-color);
+    padding-left: 10px;
 }
-.message-content strong {
+:is(.message-content, .background-task-result) strong {
     font-weight: 600;
     color: var(--text-primary);
 }
-.message-content ul, .message-content ol {
-    margin: 8px 0;
-    padding-left: 20px;
+:is(.message-content, .background-task-result) :is(ul, ol) {
+    margin: 12px 0;
+    padding-left: 24px;
 }
-.message-content li {
-    margin: 4px 0;
-    line-height: 1.6;
+:is(.message-content, .background-task-result) li {
+    margin: 6px 0;
+    line-height: 1.8;
 }
-.message-content code {
+:is(.message-content, .background-task-result) code {
     background: var(--bg-tertiary);
     padding: 2px 6px;
     border-radius: 4px;
     font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
     font-size: 0.85em;
     color: var(--accent-color);
+    overflow-wrap: anywhere;
 }
-.message-content pre {
+:is(.message-content, .background-task-result) pre {
     background: #1a1a1a;
     color: #e5e5e5;
     padding: 14px;
@@ -1824,21 +1839,23 @@ body {
     overflow-x: auto;
     margin: 10px 0;
 }
-.message-content pre code {
+:is(.message-content, .background-task-result) pre code {
     background: transparent;
     color: inherit;
     padding: 0;
 }
-.message-content hr {
+:is(.message-content, .background-task-result) hr {
     border: none;
     border-top: 1px solid var(--border-color);
     margin: 16px 0;
 }
-.message-content p {
-    margin: 8px 0;
-    line-height: 1.6;
+:is(.message-content, .background-task-result) p {
+    margin: 12px 0;
+    line-height: 1.8;
 }
-.message-content table {
+:is(.message-content, .background-task-result) > :first-child { margin-top: 0; }
+:is(.message-content, .background-task-result) > :last-child { margin-bottom: 0; }
+:is(.message-content, .background-task-result) table {
     border-collapse: collapse;
     width: 100%;
     margin: 10px 0;
@@ -1846,19 +1863,19 @@ body {
 }
 .message.assistant .message-content.has-data-table {
     display: block;
-    max-width: 96%;
+    max-width: 100%;
     overflow-x: auto;
 }
 .message-content.has-data-table table {
     width: max-content;
     min-width: 100%;
 }
-.message-content th, .message-content td {
+:is(.message-content, .background-task-result) :is(th, td) {
     border: 1px solid var(--border-color);
     padding: 8px 12px;
     text-align: left;
 }
-.message-content th {
+:is(.message-content, .background-task-result) th {
     background: var(--bg-primary);
     font-weight: 600;
 }

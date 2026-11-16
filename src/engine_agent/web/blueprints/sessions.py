@@ -296,7 +296,7 @@ def _artifact_gallery(services, session_id: str, component_id: str | None = None
                     "artifact_id": artifact["artifact_id"],
                     "path": _artifact_url(str(artifact["artifact_id"])),
                     "label": (
-                        _characteristic_gallery_label(component_id)
+                        "Pareto 分布图" if artifact.get("kind") == "overall_pareto_plot" else _characteristic_gallery_label(component_id)
                         if characteristic
                         else (
                             f"方案{int(scheme_index)}"
@@ -305,7 +305,7 @@ def _artifact_gallery(services, session_id: str, component_id: str | None = None
                         )
                     ),
                     "type": (
-                        "characteristic"
+                        "design" if artifact.get("kind") == "overall_pareto_plot" else "characteristic"
                         if characteristic
                         else (
                             "optimization"
@@ -845,7 +845,7 @@ def restore_session(session_id):
                     "last_routed_component_id": latest_component_id,
                     "planning_mode": restored_state.get(
                         "planning_mode",
-                        snapshot.get("current_state", {}).get("planning_mode", "deep"),
+                        snapshot.get("current_state", {}).get("planning_mode", "fast"),
                     ),
                     "full_access_mode": bool(restored_state["full_access_mode"]),
                     "component_state": selected_workspace.get("component_state") or {},
@@ -854,7 +854,10 @@ def restore_session(session_id):
                     "collaboration_log": restored_state.get("collaboration_log", []),
                     "task_count": len(snapshot.get("task_executions", [])),
                     "design_count": len(design_tasks),
-                    "has_design": (selected_workspace.get("design_params") is not None),
+                    "has_design": (
+                        selected_workspace.get("design_params") is not None
+                        or bool((selected_workspace.get("component_state") or {}).get("designs"))
+                    ),
                     "has_evaluation": (selected_workspace.get("evaluation_results") is not None),
                     "has_optimization": (selected_workspace.get("optimization_result") is not None),
                     "gallery_images": gallery_images,

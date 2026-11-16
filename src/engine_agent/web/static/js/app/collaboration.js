@@ -207,11 +207,46 @@ document.addEventListener('languageChanged', function(e) {
 
 let completedAgents = new Set();  // 已完成的Agent
 let addedTimelineKeys = new Set();  // 已添加的时间线项key（用于去重）
+const collaborationTaskGroups = new Map();
+
+function resetCollaborationHistory() {
+    resetAgentStatus();
+    addedTimelineKeys.clear();
+    collaborationTaskGroups.clear();
+    document.getElementById('collaborationTimeline').replaceChildren();
+}
+
+function collaborationTaskGroup(task) {
+    if (!collaborationTaskGroups.has(task.task_id)) {
+        const group = document.createElement('section');
+        group.className = 'collaboration-task';
+        const title = document.createElement('div');
+        title.className = 'session-divider';
+        const label = task.display_title || task.goal || '工程任务';
+        title.textContent = compactCollaborationText(typeof hideTechnicalDetails === 'function' ? hideTechnicalDetails(label) : label);
+        group.appendChild(title);
+        const timeline = document.getElementById('collaborationTimeline');
+        timeline.insertBefore(group, timeline.firstChild);
+        collaborationTaskGroups.set(task.task_id, group);
+    }
+    return collaborationTaskGroups.get(task.task_id);
+}
+
+function renderBackgroundTaskEvents(task) {
+    const events = task.agent_events || [];
+    if (!events.length) return;
+    const timeline = collaborationTaskGroup(task);
+    for (const event of events) {
+        const key = `${task.task_id}:${event.event_id}`;
+        if (addedTimelineKeys.has(key)) continue;
+        handleNativeAgentStatus(event, {timeline, eventId: key, timestamp: event.timestamp});
+    }
+}
 
 // 重置Agent状态（新任务开始时调用）- 保留历史记录
 function resetAgentStatus() {
+    if (typeof invalidateBackgroundAgentDisplay === 'function') invalidateBackgroundAgentDisplay();
     completedAgents.clear();
-    addedTimelineKeys.clear();  // 重置去重集合（新会话开始）
 
     // 重置所有Agent节点的状态（但保留历史时间线）
     document.querySelectorAll('.agent-node').forEach(node => {
@@ -243,7 +278,9 @@ function finalizeAgentWorkflowStatus(outcome = 'completed', issues = []) {
         : (lang === 'en' ? 'Failed' : '失败');
     if (action) action.textContent = completed
         ? (lang === 'en' ? 'All planned stages are complete' : '全部计划阶段已完成')
-        : partial ? (issues.length ? issues.join('；') : (lang === 'en' ? 'Some requested stages remain incomplete' : '部分请求尚未完成'))
+        : partial ? (lang === 'en'
+            ? 'Some requirements remain unmet. See the conversation or task card.'
+            : '部分要求未完成，详情见主对话或任务卡片。')
         : waiting ? (lang === 'en' ? 'Please answer the pending question' : '请回答待确认的问题')
         : (lang === 'en' ? 'The workflow ended with an error' : '任务因错误结束');
     document.querySelectorAll('.task-queue-item').forEach(item => {
@@ -346,7 +383,7 @@ function updateCurrentTaskDisplay(agentId, action, componentId = '') {
 
     document.getElementById('currentAgentIcon').textContent = info.icon;
     document.getElementById('currentAgentName').textContent = info.name;
-    document.getElementById('currentTaskAction').textContent = detailedAction;
+    document.getElementById('currentTaskAction').textContent = compactCollaborationText(detailedAction);
 
     display.style.display = 'block';
 }
@@ -377,16 +414,16 @@ function updateTaskQueueDisplay(taskQueue, currentIndex, taskSubtypes = {}) {
 }
 
 // 添加时间线项（倒序：新的在上方）- 带去重机制
-function addTimelineItem(fromAgent, toAgent, action, isActive = false, componentId = '') {
+function addTimelineItem(fromAgent, toAgent, action, isActive = false, componentId = '', options = {}) {
     // 生成唯一key用于去重（同一会话中相同的from-to-action只添加一次）
-    const itemKey = `${componentId}-${fromAgent}-${toAgent}-${action}`;
+    const itemKey = options.eventId || `${componentId}-${fromAgent}-${toAgent}-${action}`;
     if (addedTimelineKeys.has(itemKey)) {
         console.log('[Timeline] 跳过重复项:', itemKey);
         return;  // 已经添加过，跳过
     }
     addedTimelineKeys.add(itemKey);
 
-    const timeline = document.getElementById('collaborationTimeline');
+    const timeline = options.timeline || document.getElementById('collaborationTimeline');
 
     // 如果存在默认提示，移除它
     const defaultHint = timeline.querySelector('div[style*="text-align: center"]');
@@ -418,10 +455,12 @@ function addTimelineItem(fromAgent, toAgent, action, isActive = false, component
 
     const actionEl = document.createElement('div');
     actionEl.className = 'timeline-action';
-    actionEl.textContent = detailedAction == null ? '' : String(detailedAction);
+    actionEl.textContent = compactCollaborationText(detailedAction);
     const timeEl = document.createElement('div');
     timeEl.className = 'timeline-time';
-    timeEl.textContent = typeof workflowDisplayTimeString === 'function'
+    timeEl.textContent = options.eventId
+        ? (options.timestamp ? new Date(options.timestamp).toLocaleTimeString('zh-CN') : '')
+        : typeof workflowDisplayTimeString === 'function'
         ? workflowDisplayTimeString()
         : new Date().toLocaleTimeString('zh-CN');
     item.append(agentsEl, actionEl, timeEl);
@@ -579,7 +618,7 @@ function updateCollaborationLog(logs) {
 
         const actionEl = document.createElement('div');
         actionEl.className = 'timeline-action';
-        actionEl.textContent = detailedAction == null ? '' : String(detailedAction);
+        actionEl.textContent = compactCollaborationText(detailedAction);
         const timeEl = document.createElement('div');
         timeEl.className = 'timeline-time';
         const logTime = new Date(log.timestamp);
@@ -614,6 +653,23 @@ window.addEventListener('load', function() {
 
 
 // Native graph events carry role, specialty and phase without inferred routing.
+function compactCollaborationText(value) {
+    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    return Array.from(text).length > 80 ? Array.from(text).slice(0, 79).join('') + '…' : text;
+}
+
+function nativeStageDescription(data, en) {
+    const labels = {
+        decision: ['正在分析下一步', 'Planning the next step'],
+        delegation: ['已分派任务', 'Task delegated'],
+        tool_start: ['正在执行工程工具', 'Engineering tool running'],
+        tool_end: ['工具已返回，等待后续处理', 'Tool returned; awaiting next step'],
+        waiting: ['需要补充信息，详见任务卡片', 'Input needed; see the task card'],
+        result: ['本阶段已返回结果，详见主对话或任务卡片', 'Stage result available in the conversation or task card']
+    };
+    return labels[data.phase]?.[en ? 1 : 0] || compactCollaborationText(data.message);
+}
+
 function nativeExpertInfo(specialty) {
     const names = {
         design: ['设计', 'Design', 'design'],
@@ -629,7 +685,7 @@ function nativeExpertInfo(specialty) {
     return {icon: '◉', name: spec[en ? 1 : 0], nodeId: 'node-' + spec[2]};
 }
 
-function handleNativeAgentStatus(data) {
+function handleNativeAgentStatus(data, {recordTimeline = true, timeline, eventId, timestamp} = {}) {
     const role = String(data.role);
     const specialty = String(data.expert || '').split('.').pop();
     const agentId = specialty ? role + '.' + specialty : role;
@@ -652,13 +708,14 @@ function handleNativeAgentStatus(data) {
         result: ['结果', 'Result']
     };
     const phase = phases[data.phase] || [data.phase || '', data.phase || ''];
-    const description = [phase[en ? 1 : 0], data.tool, data.message].filter(Boolean).join(' · ');
+    const description = nativeStageDescription(data, en);
     updateCurrentTaskDisplay(agentId, description, role);
     const status = document.querySelector('#currentTaskDisplay .current-task-status');
     if (status) status.textContent = phase[en ? 1 : 0];
     document.getElementById('taskQueueDisplay').style.display = 'none';
-    if (data.phase !== 'decision' || data.message) {
-        addTimelineItem(data.from_agent || role, data.to_agent || agentId, description, true, role);
+    if (recordTimeline && (data.phase !== 'decision' || data.message)) {
+        addTimelineItem(data.from_agent || role, data.to_agent || agentId, description, true, role,
+            {timeline, eventId, timestamp});
     }
 }
 

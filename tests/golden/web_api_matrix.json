@@ -7,8 +7,11 @@
         "full_access_mode": "boolean",
         "issues": "array",
         "message": "string",
+        "message_id": "string",
         "planning_mode": "string",
         "requires_user_input": "boolean",
+        "submitted_tasks": "array",
+        "technical_details_requested": "boolean",
         "turn_id": "string",
         "type": "string",
         "workflow_status": "string"

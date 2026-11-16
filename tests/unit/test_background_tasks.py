@@ -1,6 +1,7 @@
 """真实 HTTP/SQLite/原生图，长工程和模型均使用可控替身。"""
 
 from threading import Event
+import pytest
 
 from engine_agent.orchestration.adapters.langgraph.native_graph import TurnResult
 from engine_agent.web.factory import create_app
@@ -8,7 +9,7 @@ from engine_agent.web.services.background_tasks import BackgroundTaskService
 from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
 from engine_agent.tooling.adapters.agent_execution import current_tool_execution
 from engine_agent.tooling.contracts import TaskResult, TaskStatus
-from test_native_graph import call, report, setup_graph, turn_report
+from test_native_graph import ScriptedModel, call, report, setup_graph, turn_report
 
 
 def test_background_notification_does_not_answer_an_unrelated_chat_turn(isolated_container):
@@ -21,6 +22,93 @@ def test_background_notification_does_not_answer_an_unrelated_chat_turn(isolated
     assert history[0]["assistant_response"] == "这是压比的解释"
     assert history[1]["assistant_response"] == "后台几何已完成"
     assert "user_message" not in history[1]
+
+
+@pytest.mark.parametrize("outcome", ["completed", "failed", "stopped"])
+def test_tool_results_are_visible_before_model_finishes(
+    isolated_container, tmp_path, monkeypatch, outcome
+):
+    from engine_agent.web.services import background_tasks
+
+    started, finish, published = Event(), Event(), Event()
+    merge = background_tasks.merge_native_result
+
+    def observe_merge(*args, **kwargs):
+        result = merge(*args, **kwargs)
+        published.set()
+        return result
+
+    monkeypatch.setattr(background_tasks, "merge_native_result", observe_merge)
+
+    class SlowSummary(ScriptedModel):
+        def _generate(self, *args, **kwargs):
+            if self.cursor == 1:
+                started.set()
+                assert finish.wait(10)
+            return super()._generate(*args, **kwargs)
+
+    designs = [{"rank": 1, "predicted_performance": {"MassOut": 0.835}, "feasible": False}]
+    workflow, registry, models = setup_graph(
+        tmp_path,
+        {
+            "conversation": [
+                call("submit_background_task", {"goal": "生成压气机方案"}),
+                turn_report("已提交"), turn_report("解释气动设计步骤"),
+            ],
+            "chief": [call("delegate_compressor", {"goal": "设计"}), turn_report()],
+            "compressor": [call("delegate_compressor_design", {"goal": "设计"}), report()],
+            "compressor.design": [
+                call("blade_design_tool"),
+                RuntimeError("模型响应失败") if outcome == "failed" else report(),
+            ],
+        },
+        lambda p, c: TaskResult(TaskStatus.SUCCESS, data={"designs": designs}),
+        tool_name="blade_design_tool",
+    )
+    models["compressor.design"] = SlowSummary(responses=models["compressor.design"].responses)
+    object.__setattr__(isolated_container, "tool_registry", registry)
+    app = create_app({"TESTING": True}, container=isolated_container, initialize=False)
+    services = app.extensions["engine_agent.web_services"]
+    services.runtime_config.workflow = workflow
+    client = app.test_client()
+    try:
+        assert client.post("/api/conversation", json={"session_id": "live", "message": "设计"}).status_code == 200
+        assert started.wait(5)
+        assert published.wait(5), "设计已返回、模型仍等待时应发布工具结果"
+        task = client.get("/api/tasks?session_id=live").json["tasks"][0]
+        assert task["status"] == "running"
+        assert task["messages"] == []  # 不能把阶段结果当成最终答复。
+        assert len(task["agent_events"]) >= 3
+        assert all(event["timestamp"] for event in task["agent_events"])
+        assert len({event["event_id"] for event in task["agent_events"]}) == len(task["agent_events"])
+        assert task["result"]["component_workspaces"]["compressor"]["component_state"]["designs"] == designs
+        assert not finish.is_set()
+        memory = isolated_container.session_registry.get("live")
+        assert memory.current_state["component_workspaces"]["compressor"]["component_state"]["designs"] == designs
+        assert client.post("/api/conversation", json={"session_id": "live", "message": "解释步骤"}).json["message"] == "解释气动设计步骤"
+        restored = client.post("/api/sessions/live/restore?component_id=compressor")
+        assert restored.status_code == 200
+        assert restored.json["component_state"]["designs"] == designs
+        assert restored.json["has_design"] is True
+        assert client.get("/api/tasks?session_id=other").json["tasks"] == []
+        if outcome == "stopped":
+            client.post(f"/api/tasks/{task['task_id']}/cancel", json={"session_id": "live"})
+        finish.set()
+        services.background_tasks.executor.submit(lambda: None).result(timeout=10)
+        final = client.get("/api/tasks?session_id=live").json["tasks"][0]
+        assert final["status"] == outcome
+        assert final["result"]["component_workspaces"]["compressor"]["component_state"]["designs"] == designs
+        assert len(final["messages"]) == 1
+        services.progress.clear("live", turn_id=task["turn_id"])
+        reloaded = client.get("/api/tasks?session_id=live").json["tasks"][0]
+        assert reloaded["agent_event"]["active_agent"]
+        assert reloaded["agent_event"]["sequence"] > 0
+        assert reloaded["agent_events"] == final["agent_events"]
+        assert reloaded["status"] == outcome
+    finally:
+        finish.set()
+        services.background_tasks.close()
+        workflow.close()
 
 
 def test_chat_and_new_tasks_remain_available_during_long_task(isolated_container):
@@ -63,6 +151,9 @@ def test_chat_and_new_tasks_remain_available_during_long_task(isolated_container
     try:
         first = client.post("/api/conversation", json={"session_id": "shared", "message": "执行A"})
         assert first.status_code == 200
+        assert first.json["message"] == "已提交工程任务，结果就绪后会通知你。"
+        assert first.json["submitted_tasks"][0]["task_id"].startswith("task_")
+        assert first.json["technical_details_requested"] is False
         assert started.wait(5)
         assert not finish.is_set()
         memory = isolated_container.session_registry.get("shared")
@@ -105,6 +196,31 @@ def test_chat_and_new_tasks_remain_available_during_long_task(isolated_container
         )
     finally:
         finish.set()
+        services.background_tasks.close()
+
+
+def test_explicit_technical_answer_metadata_is_persisted_per_message(isolated_container):
+    app = create_app({"TESTING": True}, container=isolated_container, initialize=False)
+    services = app.extensions["engine_agent.web_services"]
+
+    class Workflow:
+        def converse(self, state, **kwargs):
+            technical = state["user_input"] == "查询运行ID"
+            return TurnResult(status="completed", summary="run_id = r_0123456789abcdef" if technical else "可以继续设计",
+                              technical_details_requested=technical)
+
+    services.runtime_config.workflow = Workflow()
+    client = app.test_client()
+    try:
+        for query, flag in [("查询运行ID", True), ("你好", False)]:
+            reply = client.post("/api/conversation", json={"session_id":"technical", "message":query}).json
+            assert reply["technical_details_requested"] is flag
+            assert reply["submitted_tasks"] == []
+        restored = client.post("/api/sessions/technical/restore").json["conversation_history"]
+        answers = [msg for msg in restored if msg["role"] == "assistant"]
+        assert answers[0]["technical_details_requested"] is True
+        assert not answers[1].get("technical_details_requested", False)
+    finally:
         services.background_tasks.close()
 
 
@@ -230,7 +346,7 @@ def test_cancelled_queue_does_not_run_and_failure_keeps_chat_available(isolated_
         )
         assert started.wait(5)
         second = client.post("/api/conversation", json={"session_id": "s", "message": "任务B"})
-        task_id = second.json["message"]
+        task_id = second.json["submitted_tasks"][0]["task_id"]
         assert (
             client.post(f"/api/tasks/{task_id}/cancel", json={"session_id": "s"}).json["status"]
             == "stopped"

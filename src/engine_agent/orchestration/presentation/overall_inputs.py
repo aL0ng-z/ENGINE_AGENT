@@ -30,9 +30,13 @@ def bind_overall_inputs(component, tool_name, payload, input_refs, facts):
     if tool_name in {
         "blade_design_tool",
         "turbine_design_tool",
+        "combustion_design_tool",
+    }:
+        # 绑定总体候选即继承其计算指标，不能被模型抄回的原始总体目标覆盖。
+        values.update(targets)
+    elif tool_name in {
         "turbine_optimization_tool",
         "turbine_geometry_tool",
-        "combustion_design_tool",
     }:
         for key, value in targets.items():
             values.setdefault(key, value)

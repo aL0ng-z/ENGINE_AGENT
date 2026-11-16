@@ -218,13 +218,14 @@ const SolutionPreview = {
         let html = '';
 
         // 遍历所有任务（已按时间戳倒序）
-        this.solutions.forEach(task => {
+        this.solutions.forEach((task, index) => {
             const taskId = String(task.task_id || 'unknown');
-            const taskTime = new Date(task.timestamp).toLocaleString('zh-CN', {
+            const date = new Date(task.timestamp);
+            const taskTime = Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', {
                 month: '2-digit', day: '2-digit',
                 hour: '2-digit', minute: '2-digit', second: '2-digit'
             });
-            const taskIdShort = taskId.substring(5, 20);  // 截取task_id的一部分
+            const taskIdShort = `设计批次 ${this.solutions.length - index}`;
 
             html += `
                 <div class="task-group" data-task-id="${escapeHtml(taskId)}">

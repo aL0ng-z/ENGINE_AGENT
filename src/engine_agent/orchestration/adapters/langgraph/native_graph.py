@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -69,7 +70,7 @@ class Question(BaseModel):
 
 
 class BackgroundTaskRequest(BaseModel):
-    goal: str = Field(description="完整的工程任务，保留用户参数、目标、约束及跨部件依赖")
+    goal: str = Field(description="完整工程任务；仅保留用户明确约束。继承总体候选时传来源引用，不将原始总体目标改写为部件硬约束")
     input_refs: dict[str, Any] = Field(
         default_factory=dict,
         description="仅绑定用户明确指定的设计/方案/版本、Run、Artifact或参数；未指定对象时留空，执行时使用最新结果",
@@ -84,8 +85,11 @@ class TurnResult(BaseModel):
     """总师对本次逻辑请求的最终结论，不把中间重试当成最终失败。"""
 
     status: Literal["completed", "partial", "failed"]
-    summary: str
+    summary: str = Field(description="面向用户的 Markdown 答复：简短结论、分节与列表，多方案指标用表格；使用真实换行")
     issues: list[str] = Field(default_factory=list)
+    technical_details_requested: bool = Field(
+        default=False, description="仅用户本轮明确索取任务/运行编号、路径等技术信息时为true"
+    )
 
 
 class NativeWorkflowError(RuntimeError):
@@ -99,6 +103,25 @@ class NativeWorkflowCancelled(ExecutionCancelled):
     def __init__(self, recovery_state):
         super().__init__("已取消任务的后续步骤。")
         self.recovery_state = recovery_state
+
+
+_REPORT_FORMAT = (
+    "答复使用清晰的Markdown：先用一两句说明结论，再按需要用三级标题、短段落和列表展开。"
+    "比较多个方案时用表格列出共同指标与单位，不把每个方案的全部指标堆在长段落里。"
+    "关键结论适度加粗。面向用户的最终答复默认不展示内部任务/Run/Artifact/candidate编号、运行目录、"
+    "参数契约名和原始文件路径；用总体方案1、压气机方案2等名称及有含义的下载链接。"
+    "只有用户本轮明确索取技术信息时，最终报告technical_details_requested才为true并提供对应引用。"
+    "内部工具调用和专业交接仍保留完整精确引用。任务提交成功只需一句确认，不展开报告或重复参数。"
+    "使用真实换行及空行，不输出字面量\\n，不用【标题】代替Markdown标题。简单问答无需强行分节。"
+)
+
+_OVERALL_INHERITANCE = (
+    "总体设计的输入目标与候选计算结果必须区分：按总体候选派生部件设计时，"
+    "设计指标及边界来自选中候选的target_bridge，不得把原始总体目标再次当作部件固定指标。"
+    "不得自行添加‘跨部件一致性约束’或‘必须沿用原始流量’等用户未提出的约束。"
+    "继承时传overall_run_id与candidate_id并省略继承字段；设计工具以该候选的计算指标为准。"
+    "用户另设部件目标时作为独立部件设计，不同时绑定总体候选并声称完整继承。"
+)
 
 
 @after_model(can_jump_to=["model"])
@@ -336,17 +359,20 @@ class NativeAgentWorkflow:
             ),
         ]
         agent = create_agent(
-            self._model("conversation", state.get("planning_mode", "deep")),
+            self._model("conversation", state.get("planning_mode", "fast")),
             tools,
             system_prompt=(
                 "你是 EngineAgent 的对话总师。主对话可在工程任务运行时继续交流。"
                 "普通问答直接回答；需要生成、优化、仿真、绘图或读取工程数据时提交后台任务。"
                 "一次任务保留所有相关步骤、精确参数、禁止求解等约束及跨部件依赖，交给后台总师协调专家。"
                 "提交成功仅表示已排队，不能声称工程已完成或伪造结果。已有任务运行时不重复提交它。"
+                "成功提交后本轮TurnResult状态为completed（表示受理完成），后台工程有独立状态；仅用一句话确认。"
                 "回答进度以提供的任务记录为准。用户明确回答某个待输入任务时，调用回复工具转交本轮原话；"
                 "对象不明确则先询问，普通聊天不能当成求解确认。任务完成和待回答通知会自动展示。"
                 "每次只调用一个工具；最后调用 TurnResult 给出本轮对话答复。使用用户语言。"
-                "当前工作区与工程结果："
+                + _OVERALL_INHERITANCE
+                + _REPORT_FORMAT
+                + "当前工作区与工程结果："
                 + _json(compact_workspaces(state.get("component_workspaces", {})))
                 + "；当前部件："
                 + state.get("workspace_component_id", "performance")
@@ -375,7 +401,7 @@ class NativeAgentWorkflow:
         agents = {}
         locked = _exact_parameters(request.get("parameter_input", request.get("user_input", "")))
         shared_model = (
-            self._model("chief", request.get("planning_mode", "deep"))
+            self._model("chief", request.get("planning_mode", "fast"))
             if self.model_factory is None
             else None
         )
@@ -385,6 +411,8 @@ class NativeAgentWorkflow:
             role, _, expert = identity.partition(".")
             get_stream_writer()(
                 {
+                    "event_id": "event_" + uuid4().hex,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
                     "stage": "agent_status",
                     "role": role,
                     "expert": expert,
@@ -780,7 +808,7 @@ class NativeAgentWorkflow:
             "用户的禁止求解和所有约束必须原样传递。跨部件边界数值使用工具返回的 input_refs，不能自行重新计算。"
             "authoritative_tool_facts是上游结果摘要，保留精确目标、边界及方案身份；完整参数由程序按引用读取。"
             "总体方案派生部件时，必须在input_refs原样传递选中候选的overall_run_id与candidate_id；程序会绑定目标及边界。"
-            "引用来源时省略要继承的目标、参数及工况字段，不要重新抄写；只有用户明确要求覆盖时才填写覆盖值。"
+            "引用来源时省略要继承的目标、参数及工况字段，不要重新抄写；优化或仿真的独立覆盖值须由用户明确要求。"
             "报告求解边界时逐项读取target_bridge.component_simulation_boundaries的字段名和值，"
             "出口静压outlet_static_pressure_pa不能替换成站位出口总压。"
             "未提供的必要参数应返回needs_input，由总师统一追问；需要其他专业则返回needs_support。"
@@ -793,6 +821,8 @@ class NativeAgentWorkflow:
             "几何quality_summary仅证明scope对应的检查，不扩大到未检查的三维或网格质量。"
             "无对应工具的能力如总体优化、燃烧室代理评估尚未实现，必须如实说明。燃烧室design仅从库中选型。"
             "所有几何与结果引用、run_id、方案版本必须来自用户或工具。使用用户语言回答。"
+            + _OVERALL_INHERITANCE
+            + _REPORT_FORMAT
         )
         for identity, definition in catalog.items():
             tools = [
@@ -838,7 +868,7 @@ class NativeAgentWorkflow:
                 (
                     shared_model
                     if shared_model is not None
-                    else self._model(identity, request.get("planning_mode", "deep"))
+                    else self._model(identity, request.get("planning_mode", "fast"))
                 ),
                 tools,
                 system_prompt=common
@@ -916,7 +946,7 @@ class NativeAgentWorkflow:
             recovered = self._checkpoint_facts(config, snapshot, request["request_id"])
             completed_facts.extend(recovered)
             request["planning_mode"] = initial_state.get(
-                "planning_mode", request.get("planning_mode", "deep")
+                "planning_mode", request.get("planning_mode", "fast")
             )
             request["full_access_mode"] = initial_state.get("full_access_mode", False)
             request["workspace_component_id"] = initial_state.get(
@@ -985,6 +1015,7 @@ class NativeAgentWorkflow:
                     events.append(event)
                 elif mode == "updates":
                     interrupts.extend(event.get("__interrupt__", []))
+                    previous_facts = observed
                     for update in event.values():
                         if isinstance(update, dict):
                             observed = _merge_facts(
@@ -995,6 +1026,12 @@ class NativeAgentWorkflow:
                                     if fact.get("request_id") == request["request_id"]
                                 ],
                             )
+                    on_tool_results = execution.context.metadata.get("on_tool_results")
+                    if on_tool_results is not None and observed != previous_facts:
+                        # 子工具已返回即可发布业务事实，不等待各层模型完成总结。
+                        partial = deepcopy(dict(initial_state))
+                        self._project_facts(partial, observed)
+                        on_tool_results(partial)
             snapshot = graph.get_state(config)
             output = deepcopy(dict(initial_state))
             output.update(
@@ -1010,6 +1047,7 @@ class NativeAgentWorkflow:
             output["collaboration_log"] = events
             self._project_facts(output, _merge_facts(observed, snapshot.values.get("facts", [])))
             outcome = snapshot.values.get("outcome") or {}
+            output["technical_details_requested"] = outcome.get("technical_details_requested", False)
             output["workflow_status"] = outcome.get("status", "completed")
             output["issues"] = outcome.get("issues", [])
             if output["workflow_status"] == "failed":

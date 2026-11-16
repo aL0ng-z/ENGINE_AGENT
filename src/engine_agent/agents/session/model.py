@@ -192,7 +192,9 @@ class ConversationMemory(VersioningMixin):
         self.conversation_history.append(message)
 
     @synchronized
-    def add_assistant_message(self, content: str, turn_id: Optional[str] = None):
+    def add_assistant_message(
+        self, content: str, turn_id: Optional[str] = None, *, technical_details_requested: bool = False
+    ):
         """添加助手消息到对话历史"""
         message = {
             "role": "assistant",
@@ -201,6 +203,8 @@ class ConversationMemory(VersioningMixin):
         }
         if turn_id is not None:
             message["turn_id"] = turn_id
+        if technical_details_requested:
+            message["technical_details_requested"] = True
         _ensure_message_id(message)
         self.conversation_history.append(message)
 

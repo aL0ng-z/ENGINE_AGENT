@@ -39,17 +39,18 @@ const start = source.indexOf('async function tryRestoreSession(');
 const end = source.indexOf('async function startNewSession(', start);
 const events = [{role: 'compressor', expert: 'geometry', phase: 'tool_end', message: 'geometry ready'}];
 const seen = [];
+let chosenMode = 'deep';
 const context = vm.createContext({
     sessionRestoreRequest: 0, sessionViewEpoch: 0, sessionId: 'restored',
     activeComponentId: 'compressor', COMPONENT_CONFIG: {compressor: {}},
     PLANNING_MODES: ['fast', 'deep'], SESSION_ID_PATTERN: /^[a-z]+$/,
     sessionStorage: {getItem() { return null; }, setItem() {}},
     resetSessionBoundView() {}, resetWorkspaceBoundView() {}, persistActiveSession() {},
-    setPlanningMode() {}, setFullAccessMode: async () => {}, updateComponentWorkspace() {},
+    setPlanningMode(mode) {chosenMode=mode;}, setFullAccessMode: async () => {}, updateComponentWorkspace() {},
     restoreConversationMessages() { return 0; },
     ensureCollaborationStatusFromResponse(logs, status) { seen.push({logs, status}); },
     fetch: async () => ({ok: true, json: async () => ({
-        status: 'success', component_id: 'compressor', planning_mode: 'fast',
+        status: 'success', component_id: 'compressor', planning_mode: 'deep',
         conversation_history: [], collaboration_log: events, last_turn_status: 'succeeded'
     })}),
     console: {log() {}}, encodeURIComponent
@@ -58,8 +59,11 @@ vm.runInContext(source.slice(start, end), context);
 (async () => {
     assert.equal(await vm.runInContext("tryRestoreSession('restored', {skipExistenceCheck: true})", context), true);
     assert.deepEqual(seen, [{logs: events, status: 'completed'}]);
+    assert.equal(chosenMode,'fast');
+    chosenMode='deep'; // 本次使用期间手动选择；切工作区不重新应用默认值。
     await vm.runInContext("tryRestoreSession('restored', {skipExistenceCheck: true, restoreConversation: false})", context);
     assert.equal(seen.length, 1);
+    assert.equal(chosenMode,'deep');
     process.stdout.write('ok');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """

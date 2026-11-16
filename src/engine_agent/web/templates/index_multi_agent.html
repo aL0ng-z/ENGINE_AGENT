@@ -185,17 +185,17 @@
             <div class="input-area">
                 <div class="planning-mode-bar" role="group" aria-label="规划模式">
                     <span class="planning-mode-label" data-i18n="planning_mode_label">规划模式</span>
-                    <button type="button" class="planning-mode-button active" data-planning-mode="deep"
+                    <button type="button" class="planning-mode-button" data-planning-mode="deep"
                         data-i18n-title="planning_mode_deep_title" onclick="setPlanningMode('deep')">
                         <span aria-hidden="true">🧠</span>
                         <span data-i18n="planning_mode_deep">深度思考</span>
                     </button>
-                    <button type="button" class="planning-mode-button" data-planning-mode="fast"
+                    <button type="button" class="planning-mode-button active" data-planning-mode="fast"
                         data-i18n-title="planning_mode_fast_title" onclick="setPlanningMode('fast')">
                         <span aria-hidden="true">⚡</span>
                         <span data-i18n="planning_mode_fast">快速模式</span>
                     </button>
-                    <span class="planning-mode-hint" id="planningModeHint" data-i18n="planning_mode_deep_hint">开启模型原生思考，逐步调用工具</span>
+                    <span class="planning-mode-hint" id="planningModeHint" data-i18n="planning_mode_fast_hint">关闭模型原生思考，逐步调用工具</span>
                 </div>
                 <div class="input-wrapper">
                     <textarea id="userInput" data-i18n-placeholder="input_placeholder" placeholder="输入您的设计需求..." rows="1"></textarea>
@@ -420,7 +420,7 @@
                 <div class="agent-flow-container">
                     <div class="agent-nodes" id="agentNodes">
                         <div class="agent-node" id="node-geometry" data-agent="geometry_expert">
-                            <span class="agent-icon">G</span>
+                            <span class="agent-icon">◉</span>
                             <span data-i18n="agent_short_geometry">几何</span>
                         </div>
                         <div class="agent-node" id="node-design" data-agent="design_expert">

@@ -11,6 +11,7 @@ def tool_visualizations(data, *, component_id, run_id=None, display_target=None)
     if data.get("target_task") == "b2b_postprocess":
         target = "chat_only"
     candidates = []
+    overall_design = component_id == "performance" and "pareto_plot_path" in data
     for key in ("views", "visualization_all_schemes", "images"):
         entries = data.get(key)
         if isinstance(entries, (list, tuple)):
@@ -22,12 +23,15 @@ def tool_visualizations(data, *, component_id, run_id=None, display_target=None)
         ("plot_path", None),
         ("pareto_plot_path", None),
     ):
+        if overall_design and image_key in {"visualization_path", "image_path"}:
+            continue  # 总体设计的静态配图不占用工程结果预览。
         if data.get(image_key):
             candidates.append(
                 {
                     "image_path": data[image_key],
                     "json_path": data.get(scene_key) if scene_key else None,
-                    "label": data.get("label")
+                    "type": "design" if overall_design else "visualization",
+                    "label": "Pareto 分布图" if image_key == "pareto_plot_path" else data.get("label")
                     or ("优化收敛图" if "plot" in image_key else "任务结果"),
                 }
             )

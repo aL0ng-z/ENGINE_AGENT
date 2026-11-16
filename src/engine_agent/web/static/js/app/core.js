@@ -247,10 +247,7 @@ const PLANNING_MODES = Object.freeze(['deep', 'fast']);
 function planningModeStorageKey(targetSessionId = sessionId) {
     return `engine_agent_planning_mode_${targetSessionId}`;
 }
-const storedPlanningMode = sessionStorage.getItem(planningModeStorageKey());
-let planningMode = PLANNING_MODES.includes(storedPlanningMode)
-    ? storedPlanningMode
-    : 'deep';
+let planningMode = 'fast';
 
 function syncPlanningModeControls() {
     document.querySelectorAll('[data-planning-mode]').forEach(button => {
@@ -365,8 +362,53 @@ function escapeHtml(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, char => entities[char]);
 }
 
-function renderMarkdownSafe(content) {
-    const text = content == null ? '' : String(content);
+function normalizeAssistantMarkdown(content) {
+    // 只整理已有标题/列表标记与误转义的段落，不改写工程数值或代码。
+    return String(content ?? '').split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`|[A-Za-z]:[\\/][^\s`<>，；。)）]+)/g)
+        .map((part, index) => index % 2 ? part : part
+            .replace(/\\n/g, '\n')
+            .replace(/^【([^【】\n]{1,50})】[ \t]*/gm, '### $1\n\n')
+            .replace(/[；;][ \t]*(?=\d+[)）][ \t]*)/g, '\n')
+            .replace(/^(\d+)[)）][ \t]*/gm, '$1. '))
+        .join('');
+}
+
+function hideTechnicalDetails(content) {
+    // 仅作用于助手的显示文本；原始消息和工程引用仍留在服务端。
+    const lines = String(content ?? '').split('\n');
+    const technicalColumn = /^(?:candidate_id|design_id|task_id|design_task_id|run_id|overall_run_id|artifact_id|参数契约)$/i;
+    for (let i = 0; i < lines.length - 1; i++) {
+        if (!lines[i].trim().startsWith('|') || !/^\s*\|[\s:|\-]+\|\s*$/.test(lines[i + 1])) continue;
+        const cells = line => line.trim().replace(/^\||\|$/g, '').split('|');
+        const headers = cells(lines[i]);
+        const keep = headers.map((cell, index) => technicalColumn.test(cell.replace(/[*`]/g, '').trim()) ? -1 : index).filter(index => index >= 0);
+        for (; i < lines.length && lines[i].trim().startsWith('|'); i++) {
+            const row = cells(lines[i]);
+            lines[i] = keep.length ? '| ' + keep.map(index => row[index]?.trim() || '').join(' | ') + ' |' : '';
+        }
+        i--;
+    }
+    const links = [];
+    let text = lines.join('\n').replace(/\[([^\]]*)\]\((\/api\/artifacts\/a_[a-f0-9]{16}[^\s)]*)\)|`?\/api\/artifacts\/a_[a-f0-9]{16}`?/g,
+        (match, label, url) => {
+            const readable = label && !/(?:_id|[artd]_[a-f0-9]{16}|\/api\/)/.test(label) ? label : '查看结果文件';
+            links.push(`[${readable}](${url || match.replace(/^`|`$/g, '')})`);
+            return `\uE000${links.length - 1}\uE001`;
+        });
+    text = text.replace(/后台任务\s+task_[\w-]+[：:]/g, '任务结果：')
+        .replace(/\b(?:overall_run_id|run_id|design_task_id|task_id|artifact_id|design_id|candidate_id|input_refs|parameter_contract)\s*[:=：]\s*[`*]*[\w.-]+[`*]*/gi, '')
+        .replace(/\b(?:task|turn|session|event|r|a|d)_[A-Za-z0-9_-]+\b/g, '记录')
+        .replace(/\b[A-Za-z]:[\\/][^\s`<>，；。)）]+|\bvar[\\/]runtime[\\/][^\s`<>，；。)）]+/g, '结果文件')
+        .replace(/\[server-path-redacted\]/g, '')
+        .replace(/\bscheme_index\b/g, '方案').replace(/\bdesign_version\b/g, '版本')
+        .replace(/\btarget_bridge\b/g, '总体派生指标')
+        .replace(/[（(][\s,，、;；]*[）)]/g, '');
+    return text.replace(/\uE000(\d+)\uE001/g, (_, index) => links[Number(index)]);
+}
+
+function renderMarkdownSafe(content, {formatProse = true, technicalDetailsRequested = false} = {}) {
+    const source = formatProse ? normalizeAssistantMarkdown(content) : String(content ?? '');
+    const text = formatProse && !technicalDetailsRequested ? hideTechnicalDetails(source) : source;
     if (typeof marked === 'undefined' || typeof DOMPurify === 'undefined') {
         return escapeHtml(text).replace(/\n/g, '<br>');
     }
@@ -846,8 +888,8 @@ function renderOverallCandidatePreview(componentState = {}) {
     const head = document.createElement('thead');
     const headerRow = document.createElement('tr');
     const headers = isEn
-        ? ['Scheme', 'Source candidate', 'Status', 'Calculated thrust (N)', 'Thrust error', 'Actual compressor inlet flow (kg/s)', 'Flow error', 'SFC (kg/(h·N))', 'Specific thrust (N·s/kg)', 'Turbine expansion ratio']
-        : ['方案', '原始候选', '状态', '设计点计算推力 (N)', '推力偏差', '压气机进口实际流量 (kg/s)', '流量偏差', 'SFC (kg/(h·N))', '单位流量推力 (N·s/kg)', '涡轮膨胀比'];
+        ? ['Scheme', 'Status', 'Calculated thrust (N)', 'Thrust error', 'Actual compressor inlet flow (kg/s)', 'Flow error', 'SFC (kg/(h·N))', 'Specific thrust (N·s/kg)', 'Turbine expansion ratio']
+        : ['方案', '状态', '设计点计算推力 (N)', '推力偏差', '压气机进口实际流量 (kg/s)', '流量偏差', 'SFC (kg/(h·N))', '单位流量推力 (N·s/kg)', '涡轮膨胀比'];
     for (const label of headers) {
         const cell = document.createElement('th');
         cell.textContent = label;
@@ -871,7 +913,6 @@ function renderOverallCandidatePreview(componentState = {}) {
             rank === null
                 ? (isEn ? 'Invalid candidate' : '未形成有效方案')
                 : `${isEn ? 'Scheme' : '方案'}${rank}${rank === 1 ? (isEn ? ' (best)' : '（综合最优）') : ''}${rank === Number(componentState.selected_scheme_index || 1) ? (isEn ? ' (current)' : '（当前）') : ''}`,
-            candidate?.candidate_id ?? '—',
             rank === null
                 ? String(candidate?.design_status || (isEn ? 'invalid' : '无效'))
                 : (isEn ? 'Valid' : '有效'),
@@ -956,8 +997,8 @@ function renderTurbineCandidatePreview(componentState = {}) {
     const head = document.createElement('thead');
     const header = document.createElement('tr');
     for (const label of (isEn
-        ? ['Scheme', 'Candidate', 'State', 'Predicted flow (kg/s)', 'Predicted expansion ratio', 'Predicted efficiency']
-        : ['方案', '原始候选', '状态', '预测流量 (kg/s)', '预测总压膨胀比', '预测等熵效率'])) {
+        ? ['Scheme', 'State', 'Predicted flow (kg/s)', 'Predicted expansion ratio', 'Predicted efficiency']
+        : ['方案', '状态', '预测流量 (kg/s)', '预测总压膨胀比', '预测等熵效率'])) {
         const cell = document.createElement('th');
         cell.textContent = label;
         header.appendChild(cell);
@@ -976,7 +1017,6 @@ function renderTurbineCandidatePreview(componentState = {}) {
             : `可在对话中输入“选择方案${scheme}”将其设为当前方案。`;
         const values = [
             `${isEn ? 'Scheme' : '方案'}${scheme}`,
-            candidate?.candidate_id ?? '—',
             scheme === selected ? (isEn ? 'Current' : '当前方案') : (candidate?.feasible ? (isEn ? 'Feasible' : '可行') : (isEn ? 'Candidate' : '候选')),
             formatDesignParamValue(performance.mass_flow ?? performance.massflow),
             formatDesignParamValue(performance.expansion_ratio ?? performance.ExpRatio),
@@ -1216,7 +1256,7 @@ async function changeActiveComponent(requestedComponentId) {
     sessionStorage.setItem('engine_agent_active_component', activeComponentId);
     persistActiveSession();
     if (typeof resetWorkspaceBoundView === 'function') {
-        resetWorkspaceBoundView({preserveLiveProgress});
+        resetWorkspaceBoundView({preserveLiveProgress: true});
     }
     updateComponentWorkspace();
     renderLiveComponentWorkspace(activeComponentId);
@@ -1224,7 +1264,7 @@ async function changeActiveComponent(requestedComponentId) {
         ? await tryRestoreSession(sessionId, {
             componentId: activeComponentId,
             restoreConversation: false,
-            preserveLiveProgress,
+            preserveLiveProgress: true,
             workspaceAlreadyReset: true,
             skipExistenceCheck: true
         })
@@ -1248,7 +1288,7 @@ function syncRoutedComponent(requestedComponentId) {
     sessionStorage.setItem('engine_agent_active_component', activeComponentId);
     persistActiveSession();
     if (typeof resetWorkspaceBoundView === 'function') {
-        resetWorkspaceBoundView({preserveLiveProgress});
+        resetWorkspaceBoundView({preserveLiveProgress: true});
     }
     updateComponentWorkspace({showDefault: true});
     renderLiveComponentWorkspace(activeComponentId);

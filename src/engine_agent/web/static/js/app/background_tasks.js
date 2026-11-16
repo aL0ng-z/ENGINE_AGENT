@@ -13,10 +13,20 @@ let backgroundSimulationSignature = '';
 const backgroundTaskNotifications = [];
 const backgroundChatImages = new Map();
 let backgroundWorkspaceNeedsRender = false;
+let backgroundSolutionsDirty = false;
+let backgroundAgentNeedsRender = false;
+
+function invalidateBackgroundAgentDisplay() {
+    backgroundAgentNeedsRender = true;
+}
 
 function hasActiveBackgroundTasks() {
     return backgroundTaskSession === sessionId && [...backgroundTaskCards.values()]
         .some(card => ['queued', 'running', 'waiting', 'stopping'].includes(card.status));
+}
+
+function hasBackgroundTaskHistory() {
+    return backgroundTaskSession === sessionId && backgroundTaskCards.size > 0;
 }
 
 function backgroundTaskLabel(status) {
@@ -92,6 +102,7 @@ function applyBackgroundTaskResult(task) {
     for (const [component, workspace] of Object.entries(result.component_workspaces || {})) {
         rememberLiveComponentWorkspace(component, workspace);
         backgroundWorkspaceNeedsRender = true;
+        if (component === 'compressor') backgroundSolutionsDirty = true;
         for (const view of workspace._visualization_all_schemes || []) {
             views.push({...view, component_id: view.component_id || component});
         }
@@ -115,14 +126,17 @@ function applyBackgroundTaskResult(task) {
             backgroundWorkspaceNeedsRender = true;
         }
     }
-    flushBackgroundTaskPresentation();
 }
 
 function flushBackgroundTaskPresentation() {
     if (isProcessing || backgroundTaskSession !== sessionId) return;
     if (backgroundWorkspaceNeedsRender) {
-        renderLiveComponentWorkspace();
-        backgroundWorkspaceNeedsRender = false;
+        const rendered = renderLiveComponentWorkspace();
+        if (typeof SolutionPreview !== 'undefined' && activeComponentId === 'compressor'
+            && SolutionPreview.solutions.length) {
+            SolutionPreview.render();
+        }
+        if (rendered !== false) backgroundWorkspaceNeedsRender = false;
     }
     if (typeof addImage === 'function') {
         for (const [artifactId, label] of backgroundChatImages) addImage(artifactId, label);
@@ -168,6 +182,8 @@ async function pollBackgroundTasks({restart = true} = {}) {
         backgroundChatImages.clear();
         backgroundWorkspaceNeedsRender = false;
         backgroundSimulationSignature = '';
+        backgroundSolutionsDirty = false;
+        backgroundAgentNeedsRender = false;
         backgroundArtifactDirty = false;
         backgroundArtifactRetries = 0;
         showBackgroundTaskRefreshError('');
@@ -189,16 +205,28 @@ async function pollBackgroundTasks({restart = true} = {}) {
                 elements = createBackgroundTaskCard(task, ownerSession);
                 backgroundTaskCards.set(task.task_id, elements);
             }
-            const goal = String(task.goal || '');
+            const rawGoal = String(task.display_title || task.goal || '');
+            const goal = typeof hideTechnicalDetails === 'function' ? hideTechnicalDetails(rawGoal) : rawGoal;
             const title = Array.from(goal.replace(/\s+/g, ' ').trim());
-            elements.summary.textContent = `${backgroundTaskLabel(task.status)} · ${title.length > 80 ? title.slice(0, 79).join('') + '…' : title.join('')}`;
+            const awaitingModel = task.status === 'running' && task.agent_event?.phase === 'tool_end';
+            const en = typeof getCurrentLang === 'function' && getCurrentLang() === 'en';
+            const statusLabel = awaitingModel
+                ? (en ? 'Tool returned; waiting for agent' : '工具已返回，等待智能体继续处理')
+                : backgroundTaskLabel(task.status);
+            elements.summary.textContent = `${statusLabel} · ${title.length > 80 ? title.slice(0, 79).join('') + '…' : title.join('')}`;
             elements.goal.textContent = goal;
-            elements.progress.textContent = [task.task_id, task.agent_event?.active_agent, task.event?.message].filter(Boolean).join(' · ');
+            elements.progress.textContent = typeof nativeStageDescription === 'function'
+                ? nativeStageDescription(task.agent_event || {}, en) : statusLabel;
+            if (!isProcessing && typeof renderBackgroundTaskEvents === 'function') renderBackgroundTaskEvents(task);
             if (!isProcessing && task.agent_event?.sequence
-                && elements.agentSequence !== task.agent_event.sequence
+                && (backgroundAgentNeedsRender || elements.agentSequence !== task.agent_event.sequence
+                    || elements.agentStatus !== task.status)
                 && typeof handleNativeAgentStatus === 'function') {
-                handleNativeAgentStatus(task.agent_event);
+                handleNativeAgentStatus(task.agent_event, {
+                    recordTimeline: !task.agent_events?.length && elements.agentSequence !== task.agent_event.sequence
+                });
                 elements.agentSequence = task.agent_event.sequence;
+                elements.agentStatus = task.status;
                 if (['completed', 'partial', 'failed', 'stopped'].includes(task.status)) {
                     finalizeAgentWorkflowStatus(task.status, task.result?.issues || []);
                 }
@@ -208,22 +236,41 @@ async function pollBackgroundTasks({restart = true} = {}) {
             elements.cancel.hidden = !['queued', 'running', 'waiting', 'stopping'].includes(task.status);
             if (elements.revision !== task.updated_at) {
                 changed = true;
-                const text = (task.messages || []).map(item =>
-                    `${item.role === 'user' ? '任务答复' : '任务反馈'}：\n${item.content}`
-                ).join('\n\n') || task.message || '任务已提交，可以继续在主窗口对话。';
-                elements.result.innerHTML = renderMarkdownSafe(text);
+                const messages = task.messages?.length ? task.messages : [{role:'assistant',
+                    content: task.message || '任务已提交，可以继续在主窗口对话。',
+                    technical_details_requested: task.technical_details_requested}];
+                elements.result.innerHTML = messages.map(item => renderMarkdownSafe(
+                    `${item.role === 'user' ? '任务答复' : '任务反馈'}：\n${item.content}`,
+                    {formatProse: item.role !== 'user', technicalDetailsRequested: item.technical_details_requested === true}
+                )).join('');
                 if (waiting) elements.card.open = true;
                 if (task.message && !['queued', 'running', 'stopping'].includes(task.status)
                     && (elements.revision || Date.parse(task.updated_at) >= backgroundTaskOpenedAt)) {
-                    backgroundTaskNotifications.push(`后台任务 ${task.task_id}（${backgroundTaskLabel(task.status)}）：\n${task.message}`);
+                    const key = task.notification_id || `${task.task_id}:${task.status}:${task.message}`;
+                    if (elements.notificationKey !== key) {
+                        backgroundTaskNotifications.push({text:`任务结果（${backgroundTaskLabel(task.status)}）：\n${task.message}`,
+                            messageId:key, technicalDetailsRequested:task.technical_details_requested === true});
+                        elements.notificationKey = key;
+                    }
                 }
                 elements.revision = task.updated_at;
                 elements.status = task.status;
                 applyBackgroundTaskResult(task);
             }
         }
+        if (!isProcessing) backgroundAgentNeedsRender = false;
+        if (backgroundSolutionsDirty && typeof SolutionPreview !== 'undefined') {
+            const refreshed = await SolutionPreview.loadCurrentSession({force: true});
+            if (!current()) return;
+            if (!refreshed) throw new Error('方案预览刷新失败');
+            backgroundSolutionsDirty = false;
+            backgroundWorkspaceNeedsRender = true;
+        }
         if (!isProcessing) {
-            while (backgroundTaskNotifications.length) addMessage('assistant', backgroundTaskNotifications.shift());
+            while (backgroundTaskNotifications.length) {
+                const notice = backgroundTaskNotifications.shift();
+                addMessage('assistant', notice.text, notice);
+            }
             flushBackgroundTaskPresentation();
         }
         backgroundArtifactDirty = backgroundArtifactDirty || changed;

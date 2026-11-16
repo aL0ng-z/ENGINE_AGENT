@@ -11,6 +11,7 @@ from engine_agent.agents.session import use_session_registry
 from engine_agent.application.turns.responses import ChatTurnKind, ChatTurnResponse, conflict
 from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError, TurnResult
 from engine_agent.platform.public_payload import sanitize_public_payload, sanitize_public_text
+from engine_agent.orchestration.presentation.tool_views import tool_visualizations
 from engine_agent.tooling.contracts import CancellationToken, ExecutionCancelled
 
 from .native_state import (
@@ -79,22 +80,45 @@ class BackgroundTaskService:
             result = []
             for task in self.repository.list_runs(session_id=session_id, kind="agent_task"):
                 data = task.get("metadata") or {}
+                logs = data.get("agent_events", data.get("result", {}).get("collaboration_log", []))
+                agent_events = [
+                    {**event, "event_id": event.get("event_id") or f"{task['run_id']}:{index}",
+                     "sequence": index + 1}
+                    for index, event in enumerate(logs)
+                    if event.get("stage") == "agent_status"
+                ]
+                agent_event = self.services.progress.latest_event(
+                    session_id, task["turn_id"], stage="agent_status"
+                )
+                if agent_events:
+                    agent_event = agent_events[-1]
+                display_result = deepcopy(data.get("result", {}))
+                display_result["component_workspaces"] = deepcopy(data.get("workspace_updates", {}))
+                if "tool_results" in display_result:
+                    views = []
+                    for fact in display_result["tool_results"]:
+                        component = fact["component"]
+                        views.extend(tool_visualizations(fact.get("data"), component_id=component,
+                            display_target="chat_only" if "b2b" in fact["tool"] else None))
+                    display_result["_visualization_all_schemes"] = views
+                    for component, workspace in display_result["component_workspaces"].items():
+                        workspace["_visualization_all_schemes"] = [v for v in views if v["component_id"] == component]
                 result.append(
                     {
                         "task_id": task["run_id"],
                         "turn_id": task["turn_id"],
                         "status": "completed" if task["status"] == "succeeded" else task["status"],
                         "goal": data.get("goal", ""),
+                        "display_title": data.get("state", {}).get("parameter_input") or data.get("goal", ""),
+                        "created_at": task["created_at"],
+                        "notification_id": data.get("notification_id"),
+                        "technical_details_requested": display_result.get("technical_details_requested", False),
                         "message": data.get("message", ""),
                         "messages": data.get("messages", []),
-                        "result": {
-                            **data.get("result", {}),
-                            "component_workspaces": data.get("workspace_updates", {}),
-                        },
+                        "result": display_result,
                         "event": self.services.progress.latest_event(session_id, task["turn_id"]),
-                        "agent_event": self.services.progress.latest_event(
-                            session_id, task["turn_id"], stage="agent_status"
-                        ),
+                        "agent_event": agent_event,
+                        "agent_events": agent_events,
                         "updated_at": task["updated_at"],
                     }
                 )
@@ -165,6 +189,7 @@ class BackgroundTaskService:
                         f"后台任务 {task_id}：\n{data['message']}",
                         turn_id=task["turn_id"],
                     )
+                    data["notification_id"] = memory.conversation_history[-1]["message_id"]
                     with self.repository.unit_of_work() as uow:
                         uow.save_run(run_id=task_id, status="stopped", metadata=data)
                         uow.update_turn(task["turn_id"], status="stopped")
@@ -235,9 +260,25 @@ class BackgroundTaskService:
                     baseline = deepcopy(state)
 
             def emit_progress(event):
+                if event.get("stage") == "agent_status":
+                    with self._lock:
+                        data.setdefault("agent_events", []).append(deepcopy(dict(event)))
+                        self.repository.update_run(task_id, metadata=data)
                 services.progress.forward_engineering_event(
                     session_id, dict(event), turn_id=turn_id
                 )
+
+            def publish_tool_results(result):
+                nonlocal baseline
+                result = project_native_display(result)
+                with self._lock, memory._lock:
+                    updates = merge_native_result(memory.current_state, result, baseline=baseline)
+                    data.setdefault("workspace_updates", {}).update(updates)
+                    data["result"] = result
+                    with self.repository.unit_of_work() as uow:
+                        uow.save_memory(session_id, memory)
+                        uow.save_run(run_id=task_id, metadata=data)
+                    baseline = deepcopy(result)
 
             execution = None
             try:
@@ -254,6 +295,7 @@ class BackgroundTaskService:
                         metadata={
                             "settings": services.runtime_config.settings,
                             "graph_thread_id": task_id,
+                            "on_tool_results": publish_tool_results,
                             "presentation_sink": services.callbacks.presentation_sink(
                                 session_id, turn_id
                             ),
@@ -301,15 +343,19 @@ class BackgroundTaskService:
                     result.update(workflow_status="stopped", waiting_for_user=False, pending_interaction=None)
                 data["result"] = result
                 data["message"] = message
-                data["messages"].append({"role": "assistant", "content": message})
+                technical = bool(result.get("technical_details_requested"))
+                data["messages"].append({"role": "assistant", "content": message,
+                                         "technical_details_requested": technical})
                 # 下一次明确答复从本任务的图恢复；不会读取主对话的图或 pending 状态。
                 data["state"] = {**state, **result}
                 with memory._lock:
-                    data["workspace_updates"] = merge_native_result(
-                        memory.current_state, result, baseline=baseline
+                    data.setdefault("workspace_updates", {}).update(
+                        merge_native_result(memory.current_state, result, baseline=baseline)
                     )
                     notification = f"后台任务 {task_id}：\n{message}"
-                    memory.add_assistant_message(notification, turn_id=turn_id)
+                    memory.add_assistant_message(notification, turn_id=turn_id,
+                                                 technical_details_requested=technical)
+                    data["notification_id"] = memory.conversation_history[-1]["message_id"]
                     saved_status = "succeeded" if status == "completed" else status
                     with self.repository.unit_of_work() as uow:
                         uow.save_memory(session_id, memory)
@@ -384,11 +430,19 @@ class BackgroundTaskService:
             with self.repository.unit_of_work() as uow:
                 uow.save_memory(session_id, memory)
                 uow.begin_turn(session_id, turn_id, status="running")
+        submitted_tasks = []
+        technical = False
+
+        def submit_task(goal, **kwargs):
+            submitted = self.submit(state, goal, **kwargs)
+            submitted_tasks.append(submitted)
+            return submitted
+
         try:
             result = workflow.converse(
                 state,
                 history=history,
-                submit_task=lambda goal, **kwargs: self.submit(state, goal, **kwargs),
+                submit_task=submit_task,
                 list_tasks=lambda: [
                     {k: task[k] for k in ("task_id", "goal", "status", "message", "event")}
                     for task in self.list_tasks(session_id)
@@ -399,6 +453,13 @@ class BackgroundTaskService:
                 raise TypeError("对话工作流必须返回 TurnResult")
             outcome = result.status
             message, issues = result.summary, result.issues
+            technical = result.technical_details_requested
+            if submitted_tasks and outcome != "failed":
+                message = (
+                    "Task submitted. I'll notify you when results are ready."
+                    if state["language"] == "en" else "已提交工程任务，结果就绪后会通知你。"
+                )
+                technical = False
             kind, status = {
                 "completed": (ChatTurnKind.COMPLETED, "succeeded"),
                 "partial": (ChatTurnKind.PARTIAL, "partial"),
@@ -411,7 +472,9 @@ class BackgroundTaskService:
             message = sanitize_public_text(str(exc))
             kind, status, outcome, issues = ChatTurnKind.INTERNAL_FAILURE, "failed", "failed", [message]
         with memory._lock:
-            memory.add_assistant_message(message, turn_id=turn_id)
+            memory.add_assistant_message(message, turn_id=turn_id,
+                                         technical_details_requested=technical)
+            message_id = memory.conversation_history[-1]["message_id"]
             memory.current_state.update(workflow_status=outcome, issues=issues)
             with self.repository.unit_of_work() as uow:
                 uow.save_memory(session_id, memory)
@@ -433,6 +496,9 @@ class BackgroundTaskService:
             sanitize_public_payload(
                 {
                     "message": message,
+                    "message_id": message_id,
+                    "submitted_tasks": submitted_tasks,
+                    "technical_details_requested": technical,
                     "turn_id": turn_id,
                     "type": "error" if status == "failed" else "response",
                     "error": message if status == "failed" else None,

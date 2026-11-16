@@ -2,6 +2,17 @@ from engine_agent.orchestration.presentation.tool_views import tool_visualizatio
 from engine_agent.web.services.simulation_runs import _computation_status
 
 
+def test_overall_design_projects_pareto_without_static_engine_image():
+    data = {"visualization_path": "/api/artifacts/a_1111111111111111",
+            "pareto_plot_path": "/api/artifacts/a_2222222222222222"}
+    views = tool_visualizations(data, component_id="performance")
+    assert len(views) == 1
+    assert views[0]["image_path"] == data["pareto_plot_path"]
+    assert views[0]["label"] == "Pareto 分布图"
+    assert views[0]["type"] == "design"
+    assert tool_visualizations({"image_path": data["visualization_path"]}, component_id="performance")
+
+
 def test_tool_images_keep_owner_and_chat_target_without_duplicate_fallback():
     image = "/api/artifacts/a_1111111111111111"
     views = tool_visualizations(

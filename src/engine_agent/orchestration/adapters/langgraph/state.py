@@ -15,7 +15,7 @@ from engine_agent.engineering.compressor.contracts.blade import (
 )
 
 PLANNING_MODES = frozenset({"deep", "fast"})
-DEFAULT_PLANNING_MODE = "deep"
+DEFAULT_PLANNING_MODE = "fast"
 
 
 def normalize_planning_mode(value: object) -> str:
