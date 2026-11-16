@@ -21,6 +21,7 @@ from engine_agent.platform.public_payload import (
 from engine_agent.web.controllers.chat import handle_chat
 from engine_agent.web.services import get_web_services
 from engine_agent.web.services.background_tasks import WorkflowUnavailable
+from engine_agent.web.services.runtime import ServiceClosing
 from engine_agent.web.services.chat_turn import _log_assistant_response_persisted
 
 blueprint = Blueprint("engine_agent_chat", __name__)
@@ -44,7 +45,7 @@ def background_tasks():
         session_id = validate_session_id(request.args.get("session_id", "default"))
     except ValueError as exc:
         return jsonify({"error": sanitize_public_text(str(exc))}), 400
-    return jsonify({"tasks": get_web_services().background_tasks.list_tasks(session_id)})
+    return jsonify(get_web_services().background_tasks.snapshot(session_id))
 
 
 @blueprint.route("/api/tasks/<task_id>/reply", methods=["POST"])
@@ -67,6 +68,8 @@ def background_task_action(task_id):
                 raise ValueError("任务答复过长")
             result = service.reply(session_id, task_id, message)
         return jsonify(result)
+    except ServiceClosing as exc:
+        return jsonify({"error": str(exc), "type": "shutting_down"}), 503
     except WorkflowUnavailable as exc:
         return jsonify({"error": sanitize_public_text(str(exc)), "type": "unconfigured"}), 503
     except ValueError as exc:

@@ -63,10 +63,13 @@ def test_configuration_cannot_close_active_conversation_or_queued_workflow(isola
         services.background_tasks._futures["pending"].cancel()
         assert app.test_client().post("/api/config", json=config).status_code == 200
         assert closed == [True]
-        assert old.close in unregister
+        services.close()
+        assert closed == [True]  # 替换后的统一关闭不重复关闭旧图。
+        assert services.close in unregister
+        assert old.close not in unregister
     finally:
         release.set()
-        services.background_tasks.close()
+        services.close()
 
 
 def test_stale_running_task_cancel_and_constructor_do_not_corrupt_recovery(isolated_container):

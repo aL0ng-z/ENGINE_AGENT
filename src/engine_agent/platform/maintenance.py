@@ -15,6 +15,7 @@ import stat
 from typing import Any, Callable, Mapping
 
 from engine_agent.tooling.contracts import RunContext
+from engine_agent.core.artifact_accounting import non_overlapping_artifacts
 
 from .paths import RuntimePaths, validate_run_id
 from .run_manager import ArtifactRecord, RunManager
@@ -124,14 +125,10 @@ class StorageMaintenance:
 
         declared: Counter[str] = Counter()
         present: Counter[str] = Counter()
+        present_artifacts = []
         missing: list[dict[str, Any]] = []
         registered_designs: set[str] = set()
         for artifact in artifacts:
-            retention = str(
-                artifact.get("retention_class") or artifact.get("retention") or "unspecified"
-            )
-            size = max(0, int(artifact.get("size_bytes") or 0))
-            declared[retention] += size
             relative = str(artifact["relative_path"])
             parts = Path(relative).parts
             if len(parts) >= 2 and parts[0].lower() == "designs":
@@ -139,7 +136,7 @@ class StorageMaintenance:
             path = self._contained(relative)
             if path.exists():
                 self._reject_link(path)
-                present[retention] += size
+                present_artifacts.append(artifact)
             else:
                 missing.append(
                     {
@@ -148,6 +145,13 @@ class StorageMaintenance:
                         "status": str(artifact.get("status") or ""),
                     }
                 )
+
+        for totals, records in ((declared, artifacts), (present, present_artifacts)):
+            for artifact in non_overlapping_artifacts(records):
+                retention = str(
+                    artifact.get("retention_class") or artifact.get("retention") or "unspecified"
+                )
+                totals[retention] += max(0, int(artifact.get("size_bytes") or 0))
 
         registered_runs = {str(run["run_id"]) for run in runs}
         for run in runs:

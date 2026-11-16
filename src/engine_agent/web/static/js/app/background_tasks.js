@@ -100,9 +100,6 @@ function applyBackgroundTaskResult(task) {
     const result = task.result || {};
     const views = [...(result._visualization_all_schemes || [])];
     for (const [component, workspace] of Object.entries(result.component_workspaces || {})) {
-        rememberLiveComponentWorkspace(component, workspace);
-        backgroundWorkspaceNeedsRender = true;
-        if (component === 'compressor') backgroundSolutionsDirty = true;
         for (const view of workspace._visualization_all_schemes || []) {
             views.push({...view, component_id: view.component_id || component});
         }
@@ -196,6 +193,9 @@ async function pollBackgroundTasks({restart = true} = {}) {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (!current()) return;
+        const changedWorkspaces = replaceLiveComponentWorkspaces(data.component_workspaces);
+        if (changedWorkspaces.length) backgroundWorkspaceNeedsRender = true;
+        if (changedWorkspaces.includes('compressor')) backgroundSolutionsDirty = true;
         needsRefresh = data.tasks.some(task => ['queued', 'running', 'stopping'].includes(task.status));
         let changed = false;
         document.getElementById('backgroundTasks').hidden = !data.tasks.length;

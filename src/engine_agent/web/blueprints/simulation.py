@@ -5,23 +5,16 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from engine_agent.agents.session import validate_session_id
-from engine_agent.tooling.adapters.agent_execution import new_execution_task_id
 from engine_agent.platform.run_manager import validate_run_id
-from engine_agent.tooling.contracts import TaskStatus
 from engine_agent.web.services import get_web_services
 from engine_agent.web.services.monitor_activation import MonitorActivationError
 from engine_agent.platform.public_payload import sanitize_public_text
+from engine_agent.web.services.simulation_stop import (
+    STOP_TOOLS as _STOP_TOOLS,
+    request_solve_stop as _request_solve_stop,
+)
 
 blueprint = Blueprint("engine_agent_simulation", __name__)
-
-_STOP_TOOLS = {
-    "cfd": ("compressor", "cfd_solve_stop_tool"),
-    "characteristic": ("compressor", "cfd_solve_stop_tool"),
-    "turbine_simulation": ("turbine", "turbine_solve_stop_tool"),
-    "turbine_characteristic": ("turbine", "turbine_solve_stop_tool"),
-    "combustion_simulation": ("combustion", "combustion_solve_stop_tool"),
-}
-
 
 @blueprint.route(
     "/api/sessions/<session_id>/simulation-runs/<run_id>/monitor/activate",
@@ -55,38 +48,9 @@ def request_solve_stop(
     session_id = services.state.active_job_session_id
     if session_id is None:
         raise RuntimeError("当前没有可停止的活动工程任务")
-    context = services.container.execution_context(
-        session_id=session_id,
-        task_id=new_execution_task_id("web_stop"),
+    return _request_solve_stop(
+        services, session_id=session_id, scheme_index=scheme_index, run_id=run_id
     )
-    component, tool = _STOP_TOOLS["cfd"]
-    if run_id:
-        record = services.container.session_repository.get_run(run_id)
-        if (
-            record is None
-            or record.get("session_id") != session_id
-            or record.get("kind") not in _STOP_TOOLS
-        ):
-            raise ValueError("未找到当前会话中的可停止仿真任务")
-        component, tool = _STOP_TOOLS[record["kind"]]
-    tool_payload = {"run_id": run_id}
-    if component == "compressor":
-        tool_payload["scheme_index"] = scheme_index
-    result = services.container.tool_registry.invoke(component, tool, tool_payload, context)
-    if result.status is TaskStatus.ERROR:
-        raise RuntimeError(result.message or str(result.data.get("error", "停止请求失败")))
-    payload = dict(result.data)
-    payload.setdefault("component_id", component)
-    payload.setdefault("message", result.message)
-    payload.setdefault("stop_confirm_timeout_seconds", None)
-    try:
-        payload["matched_stop_handles"] = max(
-            0,
-            int(payload.get("matched_stop_handles", 0)),
-        )
-    except (TypeError, ValueError) as exc:
-        raise RuntimeError("停止工具返回了无效的命中句柄数") from exc
-    return payload
 
 
 @blueprint.route("/api/simulation/stop", methods=["POST"])

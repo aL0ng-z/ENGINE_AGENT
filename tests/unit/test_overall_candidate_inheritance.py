@@ -1,5 +1,6 @@
 import csv
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -105,7 +106,8 @@ def test_formal_overall_tool_publishes_candidate_boundaries_and_binds_nonfirst_c
         "overall_design_tool",
         {"candidate_count": 3},
         context=container.execution_context(
-            session_id="inheritance", execution_id="overall", turn_id="turn_overall"
+            session_id="inheritance", execution_id="overall", turn_id="turn_overall",
+            metadata={"settings": replace(container.settings, fluent_solve_cores=8, fluent_iterations=60)},
         ),
     )
     assert result.status.value == "success", result.message
@@ -122,6 +124,11 @@ def test_formal_overall_tool_publishes_candidate_boundaries_and_binds_nonfirst_c
     combustion, _ = bind_overall_inputs("combustion", "combustion_simulation_tool", {}, refs, facts)
     assert combustion["air_mass_flow_kg_s"] == pytest.approx(0.83 / 5)
     assert combustion["fuel_lower_heating_value_j_kg"] == 43080000
+    for key, expected in (("cores", 8), ("iterations", 60)):
+        bridge = candidates[1]["target_bridge"]
+        assert bridge["combustion_fixed_cfd"][key] == expected
+        assert bridge["component_simulation_controls"]["combustion"][key] == expected
+        assert combustion[key] == expected
     compressor, _ = bind_overall_inputs("compressor", "cfd_simulation_tool", {}, refs, facts)
     assert compressor["target_mass_flow"] == 0.83
     explicit, _ = bind_overall_inputs(
@@ -163,3 +170,33 @@ def test_formal_overall_tool_publishes_candidate_boundaries_and_binds_nonfirst_c
     assert bind_overall_inputs("compressor", "blade_design_tool", {"MassOut": 0.9}, {}, facts)[
         0
     ] == {"MassOut": 0.9}
+
+
+@pytest.mark.parametrize("fixed,expected", [
+    ({"cores": 8, "iterations": 60}, {"cores": 8, "iterations": 60}),
+    ({"cores": 8}, {"cores": 8, "iterations": 10}),
+])
+def test_saved_combustion_controls_use_candidate_values_without_rewriting(tmp_path, fixed, expected):
+    refs = {"overall_run_id": "r_selected", "candidate_id": 41}
+    saved = tmp_path / "candidate_targets.json"
+    saved.write_text(json.dumps([{
+        "component": "performance", "tool": "overall_design_tool", "data": {
+            "run_id": "r_selected", "candidates": [{"candidate_id": 41, "target_bridge": {
+                "combustion_fixed_cfd": fixed,
+                "component_simulation_controls": {"combustion": {"cores": 24, "iterations": 10}},
+                "component_simulation_boundaries": {"combustion": {"operating_pressure_pa": 183559}},
+            }}],
+        },
+    }]), encoding="utf-8")
+    before = saved.read_bytes()
+    facts = json.loads(before)
+    for tool in ("combustion_simulation_tool", "combustion_preflight_tool"):
+        payload, bound = bind_overall_inputs("combustion", tool, {}, refs, facts)
+        assert payload == {"operating_pressure_pa": 183559, **expected}
+        assert bound["overall_simulation_controls"] == expected
+        explicit, _ = bind_overall_inputs(
+            "combustion", tool, {"cores": 4, "iterations": 20}, refs, facts
+        )
+        assert explicit == {"operating_pressure_pa": 183559, "cores": 4, "iterations": 20}
+    assert facts == json.loads(before)
+    assert saved.read_bytes() == before

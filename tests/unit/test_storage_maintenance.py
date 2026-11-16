@@ -124,6 +124,63 @@ def test_inspect_reports_database_retention_drift_and_orphan_directories(tmp_pat
     }
 
 
+def test_published_bundle_and_child_manifests_count_each_byte_once(tmp_path):
+    paths, repository, manager, maintenance = _storage(tmp_path)
+    context = _save_run(paths, repository, "r_0000000000000011")
+    bundle = context.work_path(paths, "bundle")
+    (bundle / "flow").mkdir(parents=True)
+    payload_bytes = 1024 * 1024
+    (bundle / "flow" / "answer.res").write_bytes(b"x" * payload_bytes)
+    records = manager.publish_from_work(
+        context,
+        bundle,
+        session_id="session-maintenance",
+        turn_id=None,
+        execution_id="exec-maintenance",
+        kind="cfd",
+        logical_directories={"flow": "flow_directory"},
+    )
+    assert len(records) == 3  # 主目录、逻辑目录、可下载文件都仍保持登记。
+    file_record = next(item for item in records if not item.is_directory)
+    manager.register_existing(
+        paths.data_dir / file_record.relative_path,
+        session_id="session-maintenance",
+        turn_id=None,
+        execution_id="exec-maintenance",
+        run_context=context,
+        role="result",
+        kind="download_alias",
+        retention="diagnostic",
+    )
+
+    summary = repository.get_session_summary("session-maintenance")
+    assert summary["artifact_bytes"] == summary["total_artifact_bytes"] == payload_bytes
+    assert repository.get_session_metadata("session-maintenance")["artifact_bytes"] == payload_bytes
+    report = maintenance.inspect()
+    assert report["retention_bytes"] == report["retention_declared_bytes"] == {
+        "successful_result": payload_bytes
+    }
+
+    repository.save_artifact(
+        artifact_id="a_0000000000000011",
+        session_id="session-maintenance",
+        execution_id="exec-maintenance",
+        role="log",
+        kind="missing_log",
+        name="missing.log",
+        relative_path=f"runs/{context.run_id}/logs/missing.log",
+        size_bytes=7,
+        status="missing",
+        retention_class="diagnostic",
+    )
+    report = maintenance.inspect()
+    assert report["retention_bytes"] == {"successful_result": payload_bytes}
+    assert report["retention_declared_bytes"] == {
+        "successful_result": payload_bytes, "diagnostic": 7
+    }
+    assert repository.get_session_summary("session-maintenance")["total_artifact_bytes"] == payload_bytes + 7
+
+
 class _CrashBeforeSqliteCommit:
     def __enter__(self):
         raise RuntimeError("simulated power loss before SQLite commit")

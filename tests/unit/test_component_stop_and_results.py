@@ -36,12 +36,16 @@ def _run(container, kind, session_id="stop-owner"):
     ],
 )
 def test_stop_api_dispatches_exact_component_tool(
-    isolated_container, monkeypatch, kind, component, tool
+    isolated_container, monkeypatch, request, kind, component, tool
 ):
     container = isolated_container
     run = _run(container, kind)
     services = WebServices.from_container(container)
     services.state.active_job_session_id = "stop-owner"
+    def finish_mock_job():
+        services.state.active_job_session_id = None
+        services.close()
+    request.addfinalizer(finish_mock_job)
     calls = []
 
     def invoke(actual_component, actual_tool, payload, context):

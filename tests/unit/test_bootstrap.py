@@ -698,6 +698,9 @@ def test_web_main_builds_exactly_one_container(monkeypatch, host):
             self.run_kwargs = kwargs
 
     fake_app = FakeApp()
+    fake_app.extensions = {
+        "engine_agent.web_services": SimpleNamespace(close=lambda: built.append("closed"))
+    }
 
     def fake_create_container(*, recover_runtime=True, **kwargs):
         built.append(recover_runtime)

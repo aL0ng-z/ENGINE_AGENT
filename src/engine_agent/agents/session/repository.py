@@ -12,6 +12,8 @@ import threading
 from typing import Any, Dict, List, Mapping, Optional
 from uuid import uuid4
 
+from engine_agent.core.artifact_accounting import non_overlapping_artifacts
+
 from .codec import CheckpointCodec, validate_checkpoint_stage
 from .context import validate_session_id
 from .model import ConversationMemory
@@ -361,6 +363,7 @@ class SqliteSessionRepository:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         connection = self._connect()
         try:
+            connection.execute("BEGIN")
             rows = connection.execute(
                 f"""
                 SELECT s.*,
@@ -368,13 +371,6 @@ class SqliteSessionRepository:
                         WHERE t.session_id = s.session_id
                         ORDER BY t.started_at DESC, t.created_at DESC LIMIT 1)
                            AS last_turn_status,
-                       COALESCE((SELECT SUM(a.size_bytes) FROM artifacts AS a
-                                 WHERE a.session_id = s.session_id
-                                   AND a.status <> 'trashed'), 0)
-                           AS artifact_bytes,
-                       COALESCE((SELECT SUM(a.size_bytes) FROM artifacts AS a
-                                 WHERE a.session_id = s.session_id), 0)
-                           AS total_artifact_bytes,
                        c.stage AS checkpoint_stage,
                        c.revision AS checkpoint_revision,
                        c.state_json AS checkpoint_state_json
@@ -385,9 +381,35 @@ class SqliteSessionRepository:
                 """,
                 parameters,
             ).fetchall()
+            artifact_rows = connection.execute(
+                f"""
+                SELECT a.session_id, a.relative_path, a.size_bytes, a.is_directory, a.status
+                FROM artifacts AS a JOIN sessions AS s ON s.session_id = a.session_id
+                {where}
+                """,
+                parameters,
+            ).fetchall()
         finally:
             connection.close()
-        return [self._session_summary(row) for row in rows]
+        artifacts_by_session: dict[str, list[dict[str, Any]]] = {}
+        for artifact in artifact_rows:
+            artifacts_by_session.setdefault(artifact["session_id"], []).append(dict(artifact))
+        summaries = []
+        for row in rows:
+            owned = artifacts_by_session.get(row["session_id"], [])
+            sizes = {
+                "artifact_bytes": sum(
+                    item["size_bytes"]
+                    for item in non_overlapping_artifacts(
+                        item for item in owned if item["status"] != "trashed"
+                    )
+                ),
+                "total_artifact_bytes": sum(
+                    item["size_bytes"] for item in non_overlapping_artifacts(owned)
+                ),
+            }
+            summaries.append(self._session_summary({**dict(row), **sizes}))
+        return summaries
 
     def get_session_summary(self, session_id: str) -> Dict[str, Any] | None:
         """只解码目标会话，供历史和监控投影使用。"""
@@ -408,35 +430,47 @@ class SqliteSessionRepository:
     def get_session_metadata(self, session_id: str) -> Dict[str, Any] | None:
         """Return lightweight lifecycle metadata without decoding saved state."""
 
-        row = self._fetch_one(
-            """
-            SELECT s.status,
-                   (SELECT t.status FROM turns AS t
-                    WHERE t.session_id = s.session_id
-                    ORDER BY t.started_at DESC, t.created_at DESC LIMIT 1)
-                       AS last_turn_status,
-                   COALESCE((SELECT SUM(a.size_bytes) FROM artifacts AS a
-                             WHERE a.session_id = s.session_id
-                               AND a.status <> 'trashed'), 0)
-                       AS artifact_bytes
-            FROM sessions AS s
-            WHERE s.session_id = ?
-            """,
-            (validate_session_id(session_id),),
-        )
+        safe_id = validate_session_id(session_id)
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN")
+            row = connection.execute(
+                """
+                SELECT s.status,
+                       (SELECT t.status FROM turns AS t
+                        WHERE t.session_id = s.session_id
+                        ORDER BY t.started_at DESC, t.created_at DESC LIMIT 1)
+                           AS last_turn_status
+                FROM sessions AS s
+                WHERE s.session_id = ?
+                """,
+                (safe_id,),
+            ).fetchone()
+            artifacts = connection.execute(
+                """
+                SELECT relative_path, size_bytes, is_directory FROM artifacts
+                WHERE session_id = ? AND status <> 'trashed'
+                """,
+                (safe_id,),
+            ).fetchall()
+        finally:
+            connection.close()
         if row is None:
             return None
         return {
             "status": str(row["status"]),
             "last_turn_status": row["last_turn_status"],
-            "artifact_bytes": int(row["artifact_bytes"] or 0),
+            "artifact_bytes": sum(
+                item["size_bytes"]
+                for item in non_overlapping_artifacts(dict(item) for item in artifacts)
+            ),
         }
 
     def get_session_status(self, session_id: str) -> str | None:
         metadata = self.get_session_metadata(session_id)
         return None if metadata is None else str(metadata["status"])
 
-    def _session_summary(self, row: sqlite3.Row) -> Dict[str, Any]:
+    def _session_summary(self, row: Mapping[str, Any]) -> Dict[str, Any]:
         memory = _strict_json_loads(row["memory_json"], label="memory")
         history = memory.get("conversation_history", []) if isinstance(memory, dict) else []
         last_message = ""

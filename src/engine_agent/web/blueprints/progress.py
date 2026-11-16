@@ -92,11 +92,7 @@ def progress_snapshot(session_id):
                 **services.progress.snapshot(session_id, turn_id),
                 "conversation_history": memory.get("conversation_history", []),
                 "component_workspaces": state.get("component_workspaces", {}),
-                "simulation_runs": [
-                    item
-                    for item in project_simulation_runs(services, session_id)
-                    if item.get("turn_id") == turn_id
-                ],
+                "simulation_runs": project_simulation_runs(services, session_id, turn_id=turn_id),
             }
         )
     )

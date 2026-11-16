@@ -17,10 +17,12 @@ from engine_agent.application.turns.responses import (
     invalid_request,
     unconfigured,
     ChatTurnKind,
+    ChatTurnResponse,
 )
 from engine_agent.platform.public_payload import sanitize_public_text
 from engine_agent.web.presenters.chat import present_chat_turn_response
 from engine_agent.web.services import get_web_services
+from engine_agent.web.services.runtime import ServiceClosing
 from engine_agent.web.services.chat_turn import (
     build_chat_turn_use_case,
 )
@@ -77,14 +79,19 @@ def handle_chat(*, interactive=False):
         planning_mode=planning_mode,
         full_access_mode=raw_full_access_mode,
     )
-    with services.runtime_config.use_workflow() as workflow:
-        if not workflow:
-            return present_chat_turn_response(unconfigured())
-        if interactive:
-            response = services.background_tasks.converse(command, workflow)
-        else:
-            use_case = build_chat_turn_use_case(services)
-            response = use_case.execute(command, workflow=workflow)
+    try:
+        with services.runtime_config.use_workflow() as workflow:
+            if not workflow:
+                return present_chat_turn_response(unconfigured())
+            if interactive:
+                response = services.background_tasks.converse(command, workflow)
+            else:
+                use_case = build_chat_turn_use_case(services)
+                response = use_case.execute(command, workflow=workflow)
+    except ServiceClosing as exc:
+        response = ChatTurnResponse(
+            ChatTurnKind.UNCONFIGURED, {"error": str(exc), "type": "shutting_down"}
+        )
     return present_chat_turn_response(response)
 
 

@@ -193,12 +193,16 @@ def _result_view_projection(
     }
 
 
-def project_simulation_runs(services: Any, session_id: str) -> list[dict[str, Any]]:
+def project_simulation_runs(
+    services: Any, session_id: str, *, turn_id: str | None = None
+) -> list[dict[str, Any]]:
     """Project persisted run/events/artifacts into refresh-safe UI cards."""
 
     repository = services.container.session_repository
     projected: list[dict[str, Any]] = []
     for run in repository.list_runs(session_id=session_id):
+        if turn_id is not None and run.get("turn_id") != turn_id:
+            continue
         metadata = run.get("metadata")
         metadata = dict(metadata) if isinstance(metadata, Mapping) else {}
         kind = str(run.get("kind") or "")

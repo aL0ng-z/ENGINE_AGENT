@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from flask import Flask, request
+from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 
 from engine_agent.composition.container import (
@@ -71,6 +71,25 @@ def create_app(
     from engine_agent.platform.http_security import install_http_security
 
     install_http_security(application, host=container.settings.web_host, allowed_origins=cors_origins)
+
+    @application.before_request
+    def acquire_write_request():
+        # 会话保存/回收站同样会写运行目录，不能只等待模型请求结束。
+        if request.method in {"GET", "HEAD", "OPTIONS"}:
+            return None
+        from engine_agent.web.services.runtime import ServiceClosing
+
+        try:
+            services.runtime_config.begin_write_request()
+        except ServiceClosing as exc:
+            return jsonify(error=str(exc), type="shutting_down"), 503
+        g.engine_agent_write_request = True
+
+    @application.teardown_request
+    def release_write_request(_error):
+        if g.pop("engine_agent_write_request", False):
+            services.runtime_config.end_write_request()
+
     if cors_origins:
         CORS(application, resources={r"/api/*": {"origins": cors_origins}})
     application.extensions[APPLICATION_CONTAINER_EXTENSION] = container

@@ -312,9 +312,17 @@ class NativeAgentWorkflow:
         self.model_factory = model_factory
         self._active = {}
         self._lock = threading.RLock()
+        self._closing = False
 
     def close(self):
         self.connection.close()
+
+    def request_shutdown(self):
+        """取消活动工程图，保留不在执行中的等待checkpoint。"""
+        with self._lock:
+            self._closing = True
+            for token in self._active.values():
+                token.cancel()
 
     def cancel(self, session_id):
         with self._lock:
@@ -1002,10 +1010,13 @@ class NativeAgentWorkflow:
         config["configurable"]["engineering_request_id"] = request["request_id"]
         with self._lock:
             self._active[thread_id] = execution.context.cancellation_token
+            if self._closing:
+                execution.context.cancellation_token.cancel()
         interrupts = []
         events = []
         observed = [fact for fact in recovered if fact.get("request_id") == request["request_id"]]
         try:
+            execution.context.check_cancelled()
             for _namespace, mode, event in graph.stream(
                 graph_input, config, stream_mode=["updates", "custom"], subgraphs=True
             ):

@@ -271,10 +271,12 @@ function finalizeAgentWorkflowStatus(outcome = 'completed', issues = []) {
     const completed = outcome === 'completed';
     const partial = outcome === 'partial';
     const waiting = outcome === 'waiting_for_user';
+    const cancelled = outcome === 'stopped' || outcome === 'cancelled';
     if (status) status.textContent = completed
         ? (lang === 'en' ? 'Completed' : '已完成')
         : partial ? (lang === 'en' ? 'Partially completed' : '部分完成')
         : waiting ? (lang === 'en' ? 'Waiting for your answer' : '等待您的回答')
+        : cancelled ? (lang === 'en' ? 'Cancelled' : '已取消')
         : (lang === 'en' ? 'Failed' : '失败');
     if (action) action.textContent = completed
         ? (lang === 'en' ? 'All planned stages are complete' : '全部计划阶段已完成')
@@ -282,6 +284,7 @@ function finalizeAgentWorkflowStatus(outcome = 'completed', issues = []) {
             ? 'Some requirements remain unmet. See the conversation or task card.'
             : '部分要求未完成，详情见主对话或任务卡片。')
         : waiting ? (lang === 'en' ? 'Please answer the pending question' : '请回答待确认的问题')
+        : cancelled ? (lang === 'en' ? 'The workflow was cancelled' : '任务已取消')
         : (lang === 'en' ? 'The workflow ended with an error' : '任务因错误结束');
     document.querySelectorAll('.task-queue-item').forEach(item => {
         item.classList.remove('active');

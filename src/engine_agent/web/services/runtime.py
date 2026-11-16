@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
-import atexit
 from contextlib import contextmanager
-from threading import RLock
+from threading import Condition, RLock
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -21,6 +20,13 @@ from engine_agent.platform.settings import Settings, load_settings
 
 from .state import SessionStateService
 from .runtime_settings import runtime_settings_payload, save_runtime_settings
+
+
+class ServiceClosing(RuntimeError):
+    """关闭已开始，不能再取得工作流或提交工程任务。"""
+
+    def __init__(self):
+        super().__init__("服务正在关闭，请稍后重新连接")
 
 
 class RuntimeConfigService:
@@ -42,12 +48,47 @@ class RuntimeConfigService:
         self.workflow: Any | None = None
         self.initialized = False
         self.lifecycle_lock = RLock()
+        self._requests_finished = Condition(self.lifecycle_lock)
         self.active_requests = 0
+        self._active_writes = 0
+        self.closing = False
+
+    def require_open(self):
+        if self.closing:
+            raise ServiceClosing()
+
+    def begin_close(self):
+        with self.lifecycle_lock:
+            self.closing = True
+
+    def wait_for_requests(self):
+        with self._requests_finished:
+            self._requests_finished.wait_for(
+                lambda: self.active_requests == 0 and self._active_writes == 0
+            )
+
+    def begin_write_request(self):
+        with self.lifecycle_lock:
+            self.require_open()
+            self._active_writes += 1
+
+    def end_write_request(self):
+        with self._requests_finished:
+            self._active_writes -= 1
+            self._requests_finished.notify_all()
+
+    def close_workflow(self):
+        workflow = self.workflow
+        if callable(getattr(workflow, "close", None)):
+            workflow.close()
+        self.workflow = None
+        self.initialized = False
 
     @contextmanager
     def use_workflow(self):
         """取得当前工作流并持有请求租约，配置切换不能关闭在途实例。"""
         with self.lifecycle_lock:
+            self.require_open()
             workflow = self.workflow
             self.active_requests += 1
         try:
@@ -55,6 +96,7 @@ class RuntimeConfigService:
         finally:
             with self.lifecycle_lock:
                 self.active_requests -= 1
+                self._requests_finished.notify_all()
 
     def _create_workflow(self):
         from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
@@ -63,7 +105,6 @@ class RuntimeConfigService:
             settings=self.settings,
             checkpoint_path=RuntimePaths.from_settings(self.settings).graph_state_db,
         )
-        atexit.register(workflow.close)
         return workflow
 
     def validate_base_url(self, base_url: str) -> str:
@@ -194,7 +235,6 @@ class RuntimeConfigService:
             raise
         print("[Web] 多智能体工作流已初始化")
         if previous_workflow is not self.workflow and callable(getattr(previous_workflow, "close", None)):
-            atexit.unregister(previous_workflow.close)
             previous_workflow.close()
         return model_name
 

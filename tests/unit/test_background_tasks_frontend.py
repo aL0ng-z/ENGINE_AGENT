@@ -30,10 +30,13 @@ let renders = 0;
 const timers = new Map(); let timerId = 0, runQueries = 0;
 const longGoal = '总体方案与部件边界提取\n' + '压气机优化及建模；'.repeat(30);
 let tasks = [{task_id: 'task_A', turn_id: 'turn_A', goal: longGoal, status: 'running', updated_at: '2026-01-01', event: {message: '迭代1'}}];
+let componentWorkspaces = {};
 let resolveFetch;
 let defer = false;
 const context = vm.createContext({
     sessionId: 'main', isProcessing: false, activeComponentId: 'compressor',
+    COMPONENT_CONFIG: {compressor:{},turbine:{},performance:{},combustion:{}},
+    liveComponentWorkspaceCache: new Map(),
     completedAgents: new Set(), addedTimelineKeys: new Set(),
     handleNativeAgentStatus: (event, options) => agentUpdates.push({event, ...options}),
     finalizeAgentWorkflowStatus: status => terminalStates.push(status),
@@ -62,10 +65,12 @@ const context = vm.createContext({
             return {ok: true, json: async () => ({})};
         }
         if (defer) return await new Promise(resolve => resolveFetch = resolve);
-        return {ok: true, json: async () => ({tasks})};
+        return {ok: true, json: async () => ({tasks, component_workspaces:componentWorkspaces})};
     }
 });
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), context);
+const core = fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), 'core.js'), 'utf8');
+vm.runInContext(core.slice(core.indexOf('function replaceLiveComponentWorkspaces('), core.indexOf('function rememberLiveComponentGalleryItem(')), context);
 const collaboration = fs.readFileSync(require('path').join(require('path').dirname(process.argv[1]), 'collaboration.js'), 'utf8');
 vm.runInContext(collaboration.slice(collaboration.indexOf('function resetAgentStatus('), collaboration.indexOf('function finalizeAgentWorkflowStatus(')), context);
 (async () => {
@@ -93,6 +98,7 @@ vm.runInContext(collaboration.slice(collaboration.indexOf('function resetAgentSt
     tasks = [{...tasks[0], updated_at:'2026-01-01T00:00:01',
         agent_event:{sequence:17,phase:'tool_end',active_agent:'compressor.design'},
         result:{component_workspaces:{compressor:{component_state:{designs:[{rank:1},{rank:2}]}}}}}];
+    componentWorkspaces = tasks[0].result.component_workspaces;
     await context.pollBackgroundTasks();
     assert.ok(card.children[0].textContent.includes('工具已返回，等待智能体继续处理'));
     assert.equal(context.hasActiveBackgroundTasks(), true);
@@ -132,6 +138,7 @@ vm.runInContext(collaboration.slice(collaboration.indexOf('function resetAgentSt
             {component_id: 'compressor', image_path: '/api/artifacts/a_2222222222222222', display_target: 'gallery', label: '几何'}
         ]
     }}];
+    componentWorkspaces = tasks[0].result.component_workspaces;
     const before = renders;
     await context.pollBackgroundTasks();
     assert.equal(renders, before);
@@ -150,12 +157,32 @@ vm.runInContext(collaboration.slice(collaboration.indexOf('function resetAgentSt
     await context.pollBackgroundTasks();
     assert.equal(chatImages.length, 1);
     assert.equal(renders, before + 1);
+    // A先等待，B较早完成，A最后恢复完成；任务排序不决定当前方案。
+    context.activeComponentId = 'performance';
+    const workspace = marker => ({component_state:{marker}});
+    tasks = [
+        {task_id:'B',status:'completed',updated_at:'v2',result:{component_workspaces:{performance:workspace('B-old')}}},
+        {task_id:'A',status:'completed',updated_at:'v3',result:{component_workspaces:{performance:workspace('A-new')}}}
+    ];
+    componentWorkspaces = {performance:workspace('A-new')};
+    const gallery = [{path:'/api/artifacts/a_3333333333333333'}];
+    context.liveComponentWorkspaceCache.set('performance',{component_state:{marker:'stale'},design_params:[1],gallery_items:gallery});
+    await context.pollBackgroundTasks();
+    assert.equal(context.liveComponentWorkspaceCache.get('performance').component_state.marker,'A-new');
+    assert.equal(context.liveComponentWorkspaceCache.get('performance').design_params,null);
+    assert.equal(context.liveComponentWorkspaceCache.get('performance').gallery_items,gallery);
+    // A恢复/取消但没有新工程事实：权威工作区仍是B，不能重放A的旧结果。
+    tasks[1] = {...tasks[1],status:'stopped',updated_at:'v4'};
+    componentWorkspaces = {performance:workspace('B-current')};
+    await context.pollBackgroundTasks();
+    assert.equal(context.liveComponentWorkspaceCache.get('performance').component_state.marker,'B-current');
     defer = true;
     const pending = context.pollBackgroundTasks();
     context.sessionId = 'different';
-    resolveFetch({ok: true, json: async () => ({tasks: [{...tasks[0], goal: '旧会话结果'}]})});
+    resolveFetch({ok: true, json: async () => ({tasks: [{...tasks[0], goal: '旧会话结果'}], component_workspaces: {compressor:{component_state:{design_task_id:'stale'}}}})});
     await pending;
     assert.ok(!card.children[0].textContent.includes('旧会话结果'));
+    assert.equal(context.liveComponentWorkspaceCache.get('performance').component_state.marker,'B-current');
     assert.equal(timers.size, 1);
     assert.equal([...timers.values()][0].delay, 0);
     defer = false; tasks = [];
@@ -219,9 +246,9 @@ const context = vm.createContext({
         setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,delay});return timerId;},
         clearTimeout:id=>timers.delete(id)},
     document:{createElement:()=>new Element(),getElementById:id=>id==='backgroundTaskList'?list:panel},
-    renderMarkdownSafe:x=>x, addMessage(){}, rememberLiveComponentWorkspace(){},
+    renderMarkdownSafe:x=>x, addMessage(){}, replaceLiveComponentWorkspaces(){return [];},
     renderLiveComponentWorkspace(){}, artifactUrlFromPayload(){return null;},
-    fetch:async()=>({ok:true,json:async()=>({tasks})}),
+    fetch:async()=>({ok:true,json:async()=>({tasks,component_workspaces:{}})}),
     fetchPersistedSimulationRuns:async()=>{queries++;if(fail)throw Error('temporary 503');return [{run_id:'current'}];},
     restoreSimulationRuns:runs=>restored.push(runs)
 });
@@ -290,7 +317,7 @@ const context = vm.createContext({
     COMPONENT_CONFIG:{performance:{},compressor:{},turbine:{},combustion:{}},
     activeProgressTurnId:'turn_main',liveComponentWorkspaceCache:new Map(),console,Date,
     sessionStorage:{setItem(){}},persistActiveSession(){},updateComponentWorkspace(){},
-    renderLiveComponentWorkspace(){return true;},rememberLiveComponentWorkspace(){},
+    renderLiveComponentWorkspace(){return true;},replaceLiveComponentWorkspaces(){return [];},
     resetVisualizationState(){},renderMarkdownSafe:x=>x,addMessage(){},
     tryRestoreSession:async(_sid,options)=>{assert.equal(options.preserveLiveProgress,true);return true;},
     handleNativeAgentStatus(){nodes.get('collaborationTimeline').innerHTML='正在生成几何';},
@@ -298,7 +325,7 @@ const context = vm.createContext({
     resetCollaborationHistory(){nodes.get('collaborationTimeline').innerHTML='';nodes.get('currentTaskDisplay').style.display='none';},
     document:{getElementById:id=>nodes.get(id),createElement:()=>new Element()},
     window:{addEventListener(){},setTimeout(){return 1;},clearTimeout(){}},
-    fetch:async()=>({ok:true,json:async()=>({tasks:[task]})})
+    fetch:async()=>({ok:true,json:async()=>({tasks:[task],component_workspaces:{}})})
 });
 vm.runInContext(fs.readFileSync(path.join(process.argv[1],'background_tasks.js'),'utf8'),context);
 const core=fs.readFileSync(path.join(process.argv[1],'core.js'),'utf8');

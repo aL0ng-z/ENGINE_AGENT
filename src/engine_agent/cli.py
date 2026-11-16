@@ -52,6 +52,7 @@ def web_main(argv: Sequence[str] | None = None) -> int:
     _harden_console()
     arguments = _web_parser().parse_args(argv)
     container = _application_container()
+    services = None
     try:
         settings = container.settings
         host = arguments.host or settings.web_host
@@ -66,6 +67,7 @@ def web_main(argv: Sequence[str] | None = None) -> int:
         from engine_agent.web.factory import create_app
 
         application = create_app(container=container)
+        services = application.extensions["engine_agent.web_services"]
         if arguments.host and host not in {"0.0.0.0", "::"}:
             application.config["TRUSTED_HOSTS"] = list(dict.fromkeys(
                 [*(application.config.get("TRUSTED_HOSTS") or []), host]
@@ -79,7 +81,11 @@ def web_main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     finally:
-        container.close()
+        if services is None:
+            container.close()
+        else:
+            # close异常或等待中断时，不从另一个finally提前释放运行目录锁。
+            services.close()
 
 
 def _viewer_parser() -> argparse.ArgumentParser:

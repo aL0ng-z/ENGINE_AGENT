@@ -1,0 +1,118 @@
+"""审查缺陷回归：执行真实前端函数而非复写实现。"""
+
+from pathlib import Path
+import subprocess
+
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "src/engine_agent/web/static/js/app"
+
+
+def _run_node(node, script):
+    result = subprocess.run(
+        [node, "-e", script, str(SCRIPTS)], capture_output=True,
+        text=True, encoding="utf-8", timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "verified" in result.stdout.splitlines()
+
+
+def test_full_access_late_failure_cannot_change_new_session_or_newer_choice(node_executable):
+    _run_node(node_executable, r"""
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert/strict');
+const read=name=>fs.readFileSync(path.join(process.argv[1],name),'utf8');
+const core=read('core.js'),progress=read('progress.js');
+const saved=new Map([['engine_agent_full_access_mode_old','true']]);
+const pending=[],posts=[],alerts=[];
+const context=vm.createContext({
+  sessionId:'old',isConfigured:true,isProcessing:false,activeProgressTurnId:null,
+  activeComponentId:'performance',planningMode:'fast',console,
+  sessionStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)},
+  document:{getElementById:()=>null},alert:message=>alerts.push(message),
+  userInput:{value:'design'},sendButton:{},statusIndicator:{},statusText:{},
+  flushTaskResultReveals(){},finalizeAgentUpdateGroup(){},addMessage(){},
+  closeProgressStream(){},connectProgressStream(){},createProgressTurnId:()=> 'turn',
+  fetch:(url,options)=>{
+    posts.push({url,body:JSON.parse(options.body)});
+    if(url==='/api/conversation')return Promise.resolve({ok:false,status:503,json:async()=>({error:'mock response'})});
+    return new Promise((resolve,reject)=>pending.push({resolve,reject}));
+  }
+});
+vm.runInContext(core.slice(core.indexOf('function fullAccessModeStorageKey('),core.indexOf('async function toggleFullAccessMode(')),context);
+vm.runInContext(progress.slice(progress.indexOf('async function sendMessage('),progress.indexOf('// 在 sendMessage 定义后绑定发送事件')),context);
+(async()=>{
+  const old=context.setFullAccessMode(false);
+  assert.equal(posts[0].body.session_id,'old');
+  context.sessionId='new';
+  await context.setFullAccessMode(false,{persist:false});
+  pending.shift().reject(Error('old failure'));await old;
+  assert.equal(vm.runInContext('fullAccessMode',context),false);
+  assert.equal(saved.get('engine_agent_full_access_mode_new'),'false');
+  assert.equal(alerts.length,0);
+  await context.sendMessage();
+  assert.equal(posts.at(-1).url,'/api/conversation');
+  assert.equal(posts.at(-1).body.session_id,'new');
+  assert.equal(posts.at(-1).body.full_access_mode,false);
+  const earlier=context.setFullAccessMode(true);
+  await context.setFullAccessMode(true,{persist:false});
+  pending.shift().reject(Error('superseded failure'));await earlier;
+  assert.equal(vm.runInContext('fullAccessMode',context),true);
+  assert.equal(alerts.length,0);
+  const current=context.setFullAccessMode(false);
+  pending.shift().reject(Error('current failure'));await current;
+  assert.equal(vm.runInContext('fullAccessMode',context),true);
+  assert.equal(saved.get('engine_agent_full_access_mode_new'),'true');
+  assert.equal(alerts.length,1);
+  console.log('verified');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+
+def test_history_rebuild_keeps_messages_and_notification_dedup(node_executable):
+    _run_node(node_executable, r"""
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert/strict');
+const read=name=>fs.readFileSync(path.join(process.argv[1],name),'utf8');
+class Element {
+  constructor(){this.children=[];this.style={};this.classList={add(){},remove(){}};}
+  appendChild(item){this.children.push(item);}
+  replaceChildren(){this.children=[];}
+  querySelector(){return null;}
+}
+const chat=new Element(),status=new Element(),action=new Element(),display=new Element();
+display.querySelector=()=>status;
+const context=vm.createContext({chatContainer:chat,renderMarkdownSafe:x=>x,
+  document:{createElement:()=>new Element(),querySelectorAll:()=>[],
+    getElementById:id=>({currentTaskDisplay:display,currentTaskAction:action})[id]},
+  endLLMStream(){},getCurrentLang:()=> 'zh',console,Date});
+const progress=read('progress.js'),sessions=read('sessions.js'),collaboration=read('collaboration.js');
+vm.runInContext(progress.slice(progress.indexOf('const displayedMessageIds =')),context);
+vm.runInContext(sessions.slice(sessions.indexOf('function restoreConversationMessages('),sessions.indexOf('async function tryRestoreSession(')),context);
+vm.runInContext(collaboration.slice(collaboration.indexOf('function finalizeAgentWorkflowStatus('),collaboration.indexOf('// 添加新会话分隔符')),context);
+const messages=[{role:'user',content:'question',message_id:'u'},{role:'assistant',content:'answer',message_id:'a'}];
+context.restoreConversationMessages(messages);assert.equal(chat.children.length,2);
+context.restoreConversationMessages(messages);assert.equal(chat.children.length,2);
+context.addMessage('assistant','duplicate notification',{messageId:'a'});assert.equal(chat.children.length,2);
+context.addMessage('assistant','new notification',{messageId:'new'});assert.equal(chat.children.length,3);
+for(const stopped of ['stopped','cancelled']){
+  context.finalizeAgentWorkflowStatus(stopped);
+  assert.equal(status.textContent,'已取消');assert.equal(action.textContent,'任务已取消');
+}
+console.log('verified');
+""")
+
+
+def test_trash_result_displays_actual_reclaimed_bytes(node_executable):
+    _run_node(node_executable, r"""
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert/strict');
+const source=fs.readFileSync(path.join(process.argv[1],'sessions.js'),'utf8');
+const summary={textContent:''};
+const context=vm.createContext({sessionHistoryIsEnglish:()=>false,
+  document:{getElementById:id=>id==='sessionHistorySummary'?summary:null},
+  formatSessionBytes:n=>n+' bytes',refreshSessionHistory:async()=>{summary.textContent='0 个会话';},
+  fetch:async()=>({status:200,json:async()=>({reclaimed_bytes:1049224})}),console,alert(){}});
+vm.runInContext(source.slice(source.indexOf('async function emptySessionTrash('),source.indexOf('// ==================== 查看历史会话列表')),context);
+(async()=>{
+  assert.equal(await context.emptySessionTrash(),true);
+  assert.ok(summary.textContent.includes('实际回收：1049224 bytes'));
+  console.log('verified');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")

@@ -31,6 +31,7 @@ from engine_agent.engineering.performance.domain.target import (
     COMPONENT_ID,
     _FUEL_LOWER_HEATING_VALUE_KJ_KG,
     derive_component_targets,
+    project_component_simulation_requirements,
 )
 from engine_agent.engineering.performance.generate_schemes import generate_schemes
 from engine_agent.engineering.performance.model_adapter import (
@@ -239,6 +240,10 @@ def _design_handler(
             candidate["target_bridge"]["combustion_fixed_cfd"].update(
                 cores=settings.fluent_solve_cores, iterations=settings.fluent_iterations
             )
+            bridge = candidate["target_bridge"]
+            bridge["component_simulation_controls"] = project_component_simulation_requirements(
+                bridge["component_interfaces"], bridge["combustion_fixed_cfd"]
+            )["controls"]
             candidate["input_refs"] = {
                 "overall_run_id": run.run_id,
                 "candidate_id": candidate["candidate_id"],

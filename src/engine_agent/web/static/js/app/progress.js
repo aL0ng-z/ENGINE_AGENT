@@ -528,13 +528,15 @@ async function recoverProgressSnapshot(recovery) {
             }
         }
         if (typeof restoreSimulationRuns === 'function') restoreSimulationRuns(snapshot.simulation_runs || []);
-        const terminal = ['succeeded', 'partial', 'failed', 'cancelled', 'interrupted', 'waiting'].includes(snapshot.turn_status);
+        const terminal = ['succeeded', 'partial', 'failed', 'stopped', 'cancelled', 'interrupted', 'waiting'].includes(snapshot.turn_status);
         if (terminal) {
             restoredProgressTurnId = recovery.turnId;
             if (typeof streamOutputCompleted !== 'undefined') streamOutputCompleted = true;
             if (typeof finalizeAgentWorkflowStatus === 'function'
                         && !(typeof hasBackgroundTaskHistory === 'function' && hasBackgroundTaskHistory())) {
-                finalizeAgentWorkflowStatus(snapshot.turn_status === 'succeeded' ? 'completed' : snapshot.turn_status === 'waiting' ? 'waiting_for_user' : snapshot.turn_status === 'partial' ? 'partial' : 'failed', snapshot.issues || []);
+                const outcome = {succeeded: 'completed', waiting: 'waiting_for_user', partial: 'partial',
+                    stopped: 'stopped', cancelled: 'stopped'}[snapshot.turn_status] || 'failed';
+                finalizeAgentWorkflowStatus(outcome, snapshot.issues || []);
             }
             closeProgressStream();
             activeProgressTurnId = null;

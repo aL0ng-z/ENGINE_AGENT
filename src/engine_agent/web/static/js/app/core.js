@@ -110,6 +110,30 @@ function rememberLiveComponentWorkspace(componentId, update = {}) {
     return merged;
 }
 
+function replaceLiveComponentWorkspaces(workspaces) {
+    const changed = [];
+    const components = new Set([...liveComponentWorkspaceCache.keys(), ...Object.keys(workspaces)]);
+    for (const component of components) {
+        if (!Object.hasOwn(COMPONENT_CONFIG, component)) continue;
+        const previous = liveComponentWorkspaceCache.get(component) || {};
+        const {gallery_items: galleryItems, ...engineeringState} = previous;
+        const workspace = workspaces[component] || {};
+        const replacement = {
+            ...workspace,
+            component_id: component,
+            component_state: workspace.component_state || {},
+            design_params: workspace.design_params || null
+        };
+        if (JSON.stringify(engineeringState) === JSON.stringify(replacement)) continue;
+        liveComponentWorkspaceCache.set(component, {
+            ...replacement,
+            gallery_items: Array.isArray(galleryItems) ? galleryItems : []
+        });
+        changed.push(component);
+    }
+    return changed;
+}
+
 function rememberLiveComponentGalleryItem(componentId, item, options = {}) {
     const cached = rememberLiveComponentWorkspace(componentId, {});
     if (!cached || !item || typeof item !== 'object' || !item.path) return false;
@@ -288,6 +312,7 @@ function fullAccessModeStorageKey(targetSessionId = sessionId) {
 }
 
 let fullAccessMode = sessionStorage.getItem(fullAccessModeStorageKey()) === 'true';
+let fullAccessModeUpdateVersion = 0;
 
 function syncFullAccessModeControl() {
     const button = document.getElementById('fullAccessModeButton');
@@ -304,6 +329,8 @@ function syncFullAccessModeControl() {
 }
 
 async function setFullAccessMode(enabled, options = {}) {
+    const ownerSession = sessionId;
+    const updateVersion = ++fullAccessModeUpdateVersion;
     const next = Boolean(enabled);
     const previous = fullAccessMode;
     fullAccessMode = next;
@@ -316,7 +343,7 @@ async function setFullAccessMode(enabled, options = {}) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                session_id: sessionId,
+                session_id: ownerSession,
                 full_access_mode: next
             })
         });
@@ -326,8 +353,9 @@ async function setFullAccessMode(enabled, options = {}) {
         }
         return true;
     } catch (error) {
+        if (sessionId !== ownerSession || fullAccessModeUpdateVersion !== updateVersion) return false;
         fullAccessMode = previous;
-        sessionStorage.setItem(fullAccessModeStorageKey(), String(previous));
+        sessionStorage.setItem(fullAccessModeStorageKey(ownerSession), String(previous));
         syncFullAccessModeControl();
         const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
         alert(isEn

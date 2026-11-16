@@ -1,4 +1,188 @@
-# 最新工作树功能流程复核（第二轮，2026-11-13）
+# 两轮审查问题修复验收（2026-11-16）
+
+## 当前状态
+
+累计10项问题（2项P1、8项P2）均已完成代码修复并通过对应隔离回归。下文两轮审查中的OPEN及原行号保留为修复前记录，当前状态以本节为准。未执行真实LLM、模型权重或商业软件验收，未重启实际服务，未commit/push。
+
+| 审查编号 | 修复结果 | 验收证据 |
+| --- | --- | --- |
+| CR2-20261116-01 | 完全访问模式绑定请求会话及更新代次，迟到失败不得回滚当前选择 | 真实JS验证跨会话、同会话较新选择及下一次请求的模式值 |
+| CR2-20261116-02 | 统一关闭入口；先拒绝新任务，取消排队/运行任务并按Run停止，等待后台、模型租约与所有HTTP写请求收尾，最后释放owner | Event控制CLI、后台和手动保存；退出前第二owner不可取得，异常保留owner，waiting重启可恢复，关闭幂等；5种运行类型按精确Run分派停止 |
+| CR2-20261116-03 | `/api/tasks`新增权威component_workspaces，历史任务不再覆盖当前工程状态 | 真实后台A等待→B完成→A恢复及取消场景；前端按权威值更新，保留历史图库/通知 |
+| CR2-20261116-04 | 新总体候选重投影controls，旧候选仅以其保存的fixed控制值只读纠正；显式输入仍优先 | 8核60次的新候选/实际绑定一致，旧矛盾候选读取纠正，显式4核20次保留且原文件不变 |
+| CR2-20261116-05 | 产物按最外层路径去重；purge返回实际删除树的文件字节 | 1MiB嵌套发布不重复计算，兄弟路径不误合并，missing/trash语义保留，回收包含日志/完成标记，失败返回warning/0 |
+| CR-20261116-01 | 重建历史前重置消息ID集合 | 连续两次真实JS恢复仍保留历史，随后重复通知不重复插入 |
+| CR-20261116-02 | 在原始Run上按轮次过滤，再生成公开仿真投影 | 同会话不同轮次及另一会话归属隔离，完整会话查询仍保留全部Run |
+| CR-20261116-03 | 声明涡轮配置、基准几何、示例和模板资源 | 干净构建wheel并离线安装到临时目录，确认导入来自安装目录、66维契约及默认资源可读，不包含机器资产 |
+| CR-20261116-04 | stopped/cancelled作为取消终态结束恢复 | 关闭流和重连计时器，恢复输入，取消状态不误报失败 |
+| CR-20261116-05 | hard且不可行返回success=False；沿用stage error与流水线短路 | 真实4个体×1代GA验证hard不可行/可行和soft行为；不可行时selected为空且不进入几何/CFD |
+
+## 验证结果与限制
+
+- 定向批次分别为：关闭/停止26 passed；前端16 passed；工程与wheel安装11 passed；存储52 passed、1 skipped；任务API/生命周期112 passed；补入HTTP写请求收尾后118 passed。批次有重叠，不累加为独立用例总数。
+- 非外部全仓执行一次：**2118 passed、23 failed、6 skipped、3 deselected，179.64秒**。逐项比较确认包含第一轮全部22个既有失败，另1项是本次关闭所有权调整后旧测试仍要求注销单独工作流atexit回调。
+- 已将该直接受影响的断言改为验证统一关闭入口、不重复关闭旧图，并修正停止接口测试遗漏的人工活动会话清理。对应 **9项定向复验通过，退出日志无atexit异常**。最终没有新增未解决失败；原22项基线失败按用户确定的范围保留，原因分类见第一轮报告。
+- 全仓后只修改上述测试断言/清理，没有再改业务实现，未重复已通过的全仓检查。测试日志位于本地忽略目录 `tmp/review-fixes-pytest.txt` 和 `tmp/review-fixes-cleanup-pytest.txt`。
+- 未迁移数据库，未改写已发布候选或历史产物；现有schema、SSE格式和优化stage状态枚举保持不变。关闭等待期间继续持有owner，不能保证尚未返回的供应商模型请求立即退出。
+
+---
+
+# 第二轮审查记录（修复前，2026-11-16）
+
+## 新结论与范围
+
+- 应用户要求再次审查，继续以 `1fb84f2` 的业务代码为基线；第一轮只新增了审查文档，本轮没有修复业务代码。
+- **新增5项：2项P1、3项P2**，均与第一轮5项不同；两轮累计10项OPEN。没有把上一轮红测、已知缺陷或尚未证实的疑点重复计数。
+- 本轮集中检查关闭/重启、跨会话异步状态、后台等待恢复、配置向工程工具传递及文件容量统计。验证使用真实本地组件与受控替身，不重复全仓基线。
+- 未调用真实LLM、商业求解器或模型权重；未读取真实 `.env`、改动实际运行数据/资产；仅追加审查文档，未commit/push。
+
+## 新发现（OPEN）
+
+### CR2-20261116-01 / P1 / Web：旧请求失败会开启新会话的完全访问模式
+
+- 位置：`src/engine_agent/web/static/js/app/core.js:328-331`；下游确认边界 `orchestration/adapters/langgraph/native_graph.py:632-635`。
+- 场景：旧会话已开启完全访问，用户点击关闭；保存请求尚未返回时新建会话，新会话默认关闭；旧保存请求随后因网络或HTTP错误失败。
+- 根因：`setFullAccessMode()` 只捕获旧值 `previous`，没有捕获请求所属会话或更新代次。catch回滚修改全局模式，并用**当前**sessionId写sessionStorage。保存期间不设置会话切换忙碌状态，新建会话可并发执行。
+- 证据：Node执行源码中的真实 `setFullAccessMode()` 与 `sendMessage()`：旧请求为 `{session_id:'session_old', full_access_mode:false}`；新会话模式在旧失败前为false、失败后变true，新会话storage也变为 `'true'`；随后真实sendMessage生成的 `/api/conversation` body包含 `{session_id:'session_new', full_access_mode:true}`。
+- 影响：新会话未经用户开启该模式，后续获准的求解委派可能跳过原本应有的确认interrupt。其他委派求解许可仍有检查；不是声称任意工具都会自动执行。本轮没有启动求解器。
+- 建议：回滚绑定发起会话与更新代次，迟到结果不能改写其他会话或更新后的选择。
+
+### CR2-20261116-02 / P1 / 生命周期：后台任务结束前提前释放运行目录锁
+
+- 位置：`src/engine_agent/cli.py:81-82`；关联 `composition/container.py:95-97`、`web/services/background_tasks.py:45-46`、`web/services/__init__.py:79`。
+- 场景：有后台工程任务时停止Web服务（例如Ctrl+C），随后重启服务。
+- 根因：`web_main()` 在HTTP服务返回后只关闭container并释放runtime owner，未先停止接收任务并协调后台executor结束。后台关闭仅登记为atexit，工作线程可能仍在执行，排队任务也没有在此边界撤销。本机Werkzeug `serve_forever()` 捕获KeyboardInterrupt并正常返回，因此这是正常停止路径可达的问题。
+- 隔离复现：真实container、RuntimeOwner、BackgroundTaskService.submit、SQLite；替身工作流用Event暂停。只将 `Flask.run` 替换为“提交任务、等待任务进入运行、模拟HTTP服务结束返回”，调用真实 `cli.web_main()`：
+  - 返回码0，但 `OLD_PENDING=True`，任务仍为running；
+  - 第二个 `recover_runtime=True` 容器成功取得同一目录owner，将该任务标记为interrupted；
+  - 释放旧worker后，同一数据库任务被旧线程改写为succeeded。
+- 影响：旧写入者在新实例冷恢复之后仍可发布结果、改写状态；两实例的进程内执行锁不共享，存在同时操作本机工程链的风险。本轮证明了所有权重叠及状态覆盖，没有实际启动双求解器。
+- 建议：在释放runtime owner前完成后台任务的停止/排空策略及资源关闭；只要旧worker还能写此目录，就必须保留所有权。
+
+### CR2-20261116-03 / P2 / 后台结果：刷新后新方案可能被较早结果覆盖
+
+- 位置：`src/engine_agent/web/static/js/app/background_tasks.js:202-206`，结果应用在 `:258`；关联 `core.js:100-109`、`agents/session/repository.py:585`。
+- 场景：任务A先创建并等待回答；任务B随后完成；用户回答A，A产出最新结果；随后刷新页面。
+- 根因：API按任务创建时间倒序返回，前端反转后按创建顺序重放全部任务的工作区。A虽最后完成，却先被应用，B的较早结果最后无条件覆盖component_state。
+- 证据：真实后台服务/SQLite按A等待→B完成→回复A完成执行，持久工作区为 `A-resumed-latest`，API仍按 `[B, A]` 返回。Node执行实际background_tasks.js及 `rememberLiveComponentWorkspace()`，fresh轮询后的缓存为 `B-completed-earlier`。
+- 影响：总体、涡轮等依赖工作区缓存的预览可能回退旧方案，后端持久结果仍正确。压气机另有SolutionPreview独立查询，不能泛称所有表格均错误。
+- 建议：恢复当前工作区以持久最新投影为准，或按实际结果版本/更新顺序合并，不用任务创建顺序决定最新方案。
+
+### CR2-20261116-04 / P2 / 总体→燃烧室：旧控制参数覆盖新系统配置
+
+- 位置：`src/engine_agent/engineering/performance/application/overall_design.py:238-241`；消费方 `orchestration/presentation/overall_inputs.py:25,55-57`、`engineering/combustion/application/simulate.py:62-64`。
+- 场景：系统配置改为Fluent **8核、60次迭代**，生成新的总体候选，再按此候选进行燃烧室仿真，用户没有另外指定控制参数。
+- 根因：`derive_component_targets()` 已生成两份独立字段：`combustion_fixed_cfd` 与 `component_simulation_controls.combustion`。后续只更新前者，后者仍为24核、10次。Native的 `bind_overall_inputs()` 读取旧controls并写入payload，Pydantic将其视为显式输入，阻止了请求级默认值的补齐。
+- 证据：临时Settings设8/60，真实registry、RunManager、SQLite完成候选发布，只替换生成/热力计算边界：`FIXED_CFD=8/60`，`CONTROLS=24/10`，`ACTUAL_BOUND_INPUTS=24/10`。未执行Fluent。
+- 影响：正常Native继承路径仍使用旧核数与迭代数，可能额外占用计算资源或过早停止迭代，两份候选配置互相矛盾。
+- 建议：在生成目标桥之前注入有效控制值，或更新固定配置后同步派生controls，确保来源一致。
+
+### CR2-20261116-05 / P2 / 存储：目录和子文件重复计入容量及回收空间
+
+- 位置：`src/engine_agent/agents/session/repository.py:371-377`；同类统计在 `platform/maintenance.py:133-142`，回收值消费在 `platform/session_trash.py:251`。
+- 场景：正常Run发布一个结果目录，同时登记其下可下载文件，用户查看文件管理容量或清空回收站。
+- 根因：RunManager按合同分别注册主目录、逻辑子目录及文件；目录的size_bytes已经包含子文件。统计直接SUM全部Artifact大小，重复计算重叠路径；purge又将此和作为reclaimed_bytes返回。
+- 证据：临时真实RunManager发布仅含 **1,048,576字节** `output.res` 的bundle，目录和文件各登记1,048,576字节。整个Run实际文件总量（含完成标记）为 **1,049,224字节**，会话total_artifact_bytes、inspect.retention_bytes和purge.reclaimed_bytes却均为 **2,097,152字节**。
+- 影响：文件管理容量与预计/报告的回收空间被高估；含嵌套逻辑目录时可重复更多次。这不是多份实体文件，不应相加。测试临时回收操作未触及用户数据。
+- 建议：按去重后的实体文件/不重叠目录计算空间，明确区分逻辑Artifact大小与磁盘回收量。
+
+## 复核说明
+
+- 本轮只运行针对新疑点的隔离探针，没有重复第一轮全仓测试；第一轮的2090通过/22失败不能当作本轮修复验收（本轮没有修复）。
+- 未证实的其他疑点没有列入缺陷：submit/reply/cancel锁序、会话回收站互斥、涡轮显式来源优先、请求级Settings传播、Viewer渲染锁等仅作为覆盖范围。
+
+---
+
+# 第一轮审查记录（修复前，2026-11-16）
+
+## 基线与结论
+
+- 基线：`1fb84f2`（`feat: 优化系统配置面板并接通多部件默认参数`），开始审查时工作区干净。
+- 确认 **5 项 P2 缺陷**：Web 快照恢复 2 项、wheel 打包 1 项；另有 `/api/chat` 停止轮次恢复、涡轮硬约束 Python API 各 1 项，后两项有明确入口限制。此次没有确认新的 P0/P1。
+- 本轮仅审查、复现和记录，**未修复业务代码**。下面的 OPEN 项与后文历史 FIXED 项属于不同轮次。
+- 使用已有 `turbo-agent` Python 3.11；未调用真实 LLM、未启动商业求解器、未读取真实 `.env` 或模型资产、未操作实际运行数据，未 commit/push。
+
+## 主要发现（OPEN）
+
+### CR-20261116-01 / P2 / Web：断线恢复会清掉已显示的聊天历史
+
+- 位置：`src/engine_agent/web/static/js/app/sessions.js:142-149`；关联 `progress.js:519-520,1820-1824`。
+- 场景：页面已经展示带 `message_id` 的历史，随后发生 SSE 丢帧/网络中断并读取进度快照；或同轮连续恢复两次快照。
+- 根因：`restoreConversationMessages()` 先 `replaceChildren()` 清空 DOM，再经 `addMessage()` 重建，但没有清空 `displayedMessageIds`。已经见过的 ID 全部被去重跳过。普通完整会话恢复的外围重置掩盖了该问题，快照入口直接调用此函数。
+- 证据：Node VM 执行源码中的真实 `addMessage` 与 `restoreConversationMessages`，连续恢复同一组两条带 ID 消息，聊天 DOM 数量为 **2 → 0**。
+- 影响：已有聊天记录从界面消失；数据库历史仍在。现有快照测试把历史恢复替换为计数 stub，未覆盖两函数组合。
+- 修复方向：整体重建历史时同步重置消息 ID 集合，验证首次/重复快照与正常会话恢复都保留历史。
+
+### CR-20261116-02 / P2 / Web：快照过滤掉所有仿真运行
+
+- 位置：`src/engine_agent/web/blueprints/progress.py:95-98`；关联 `web/services/simulation_runs.py:278` 起的投影和 `web/static/js/app/progress.js:530`。
+- 场景：当前轮次已有 CFD/结构运行，前端在断线后恢复进度快照。
+- 根因：快照以 `item.get("turn_id") == turn_id` 过滤 `project_simulation_runs()`，但该投影根本没有输出 `turn_id`，因此过滤结果恒为空。
+- 证据：在临时目录使用真实 container、SQLite、RunManager 和 Flask test client 创建一个当前轮次的 CFD run（仅登记，不启动求解器）；直接投影返回 1 项、无 `turn_id` 字段，快照返回 0 项。
+- 影响：前端执行 `restoreSimulationRuns([])`，清空运行卡片及运行中的求解记录，监控/停止入口暂时消失，直到其他刷新路径重新取回运行列表。
+- 修复方向：在原始运行记录上按轮次过滤，或在投影合同中保留并正确传递 `turn_id`。
+
+### CR-20261116-03 / P2 / 发布：wheel 缺少涡轮必需资源
+
+- 位置：`pyproject.toml:69-73`；关联 `engineering/turbine/pipeline/resources.py:37-49`。
+- 场景：常规构建/安装 wheel 后调用涡轮几何或工程流水线。
+- 根因：package-data 只声明 Web、Viewer、压气机参数 CSV 和总体 maps；未声明涡轮的 `resources/configs`、基准几何及文本模板。这些不是 `var/assets` 中需排除的机器资产，而是已入库且运行代码按包路径读取的资源。
+- 证据：将 `src`、`pyproject.toml`、`README.md` 复制到干净临时目录，排除旧 egg-info 后使用 `setuptools.build_meta.build_wheel`；zip 清单中 `turbine/resources/` **0 项**，`performance/resources/` 4 项。
+- 影响：安装后的 `load_resource_bundle()` 找不到默认 `pipeline.wp100.v1.json`，在执行工程软件前就抛出 `FileNotFoundError`。源码 editable 安装不受此遗漏影响，现有所谓 packaging 测试也主要在源码路径运行。
+- 修复方向：按实际需要声明涡轮包内资源，并用构建产物而非源码目录验证资源可读取；继续排除模型权重、EXE 和机器资产。
+
+## 有入口限制的补充发现（OPEN）
+
+### CR-20261116-04 / P2 / Web API：停止轮次的快照不能结束重连
+
+- 位置：`src/engine_agent/web/static/js/app/progress.js:531`；后端状态来源 `application/turns/handle_chat_turn.py:403-416`。
+- 场景：`/api/chat` 的取消轮次已经持久化为 `stopped`，同时请求中断，需要通过快照恢复终态。
+- 根因：前端 terminal 集合含 `cancelled`，却没有后端实际使用的 `stopped`；快照被当成仍运行，重新订阅而不关闭进度流、不解除忙碌状态。
+- 证据：执行真实 `recoverProgressSnapshot()`，注入 `turn_status='stopped'`、`requestInterrupted=true`，得到 `reconnections=1, closes=0, isProcessing=true, sendDisabled=true`。
+- 影响：该恢复路径可能持续重连并阻止继续发送。**不能据此声称默认 `/api/conversation` 的后台任务卡片必然受影响**：该前台聊天入口使用 completed/partial/failed，后台卡片还有独立轮询路径。
+- 修复方向：终态集合及显示映射对齐实际持久化状态，停止后应退出重连并恢复输入。
+
+### CR-20261116-05 / P2 / 涡轮 Python API：硬约束无可行解仍返回成功
+
+- 位置：`src/engine_agent/engineering/turbine/optimization/stage.py:357-363`；辅助选择逻辑 `:228-237`。
+- 场景：通过公开 Python API 设置 `TurbineOptimizationSettings(constraint_mode="hard", ...)`，搜索结束时整个种群均不可行。
+- 根因：pymoo 的 `result.X` 为空时回退到违约最小的种群成员，然后无条件 `success=True`；上层 stage 只检查此布尔值，仍标记成功。直接调用整条 `run_turbine_pipeline(optimization_settings=...)` 时缺少硬约束可行性阻断，可继续后续阶段。
+- 证据：真实 pymoo GA、种群 4、1 代，目标 `(流量0.88, 膨胀比2.1, 效率0.87)`；替身预测器对所有参数返回 `(2.0, 4.0, 0.8)`，得到 `success=True`、`constraint_mode='hard'`、`feasible=False`，流量相对误差 `1.272727272727273`、膨胀比相对误差 `0.9047619047619047`。未执行后续几何或求解。
+- 范围：当前 `TurbineOptimizationInput` 不公开 `constraint_mode`；正式 runtime 使用 `_read_env=False` 且默认 soft。**这是公开 Python API 缺陷，不是当前默认聊天优化路径的已证实问题。**
+- 修复方向：hard 模式无可行解时返回明确的 infeasible/失败状态；可以保留诊断候选，但不能作为成功方案自动推进。
+
+## 测试基线与失败解释
+
+执行一次 `C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe -m pytest -q`：**22 failed, 2090 passed, 6 skipped, 3 deselected，169.32 秒**。测试入口自动排除外部资产用例并阻止真实网络及工程程序；6 项跳过均为本 Windows 账户不具备符号链接创建权限。1 项 warning 来自 trustcall 对 LangGraph Send 的弃用导入。
+
+22 个失败不是 22 个已确认产品 bug；以下按实际失败原因分组，未为使审查变绿而修改断言：
+
+| 数量 | 失败组 | 判定 |
+| --- | --- | --- |
+| 3 | LangChain 完整工具 schema golden、GA/PSO seeded golden、SSE optional fields golden | 合同/基线未同步；SSE 明确多了 timestamp，优化数值 golden 是否需要更新仍需按期望算法确认，不能只刷新快照 |
+| 2 | 涡轮 simulation `cores==40`、效率等式目标 | 延迟注入核数与历史已批准的效率单侧下限/最大化策略使旧断言失效 |
+| 4 | 结构发布/失败恢复/结果写出 3 项、性能投影 1 项 | 测试替身缺 `rotation_speed` 或 `cfx_outlet_pressure_atm`，未到其原本要验证的路径 |
+| 2 | CFD/结构批处理 ContextVar | 旧测试断言 runtime 对象 identity；当前请求绑定复制 runtime 注入 Settings，线程仍传播 ContextVar |
+| 1 | CFD 失败短路 | 当前保留失败 mesh 诊断后立即 return；旧断言只接受 geometry 结果，不代表后续求解被启动 |
+| 3 | 非法 followup 分类输出 | 默认模式现为 fast，旧测试未显式 deep，mock LLM 未被调用 |
+| 2 | 工作区切换、会话重置静态前端断言 | 与已变更的协作历史/重置实现不一致，需按当前行为合同更新 |
+| 1 | busy restore 预期409 | 当前明确支持运行中只读恢复并返回200，旧预期失效 |
+| 1 | 蓝图路由数量 | 当前31条，旧断言30条 |
+| 2 | 重启恢复后 `state.sessions[...]` | 当前恢复接口只读投影；下一轮由持久 checkpoint/memory 构造状态，旧内部缓存断言过时 |
+| 1 | 仓库根目录白名单 | 工作区预先存在空 `output/` 目录（时间为11月12日）；本轮未创建或删除该目录 |
+
+新增缺陷采用定向探针验证：实际 JS 函数、真实临时 SQLite/Flask、干净 wheel 构建、真实优化器配替身预测器。这些证据不与全仓测试数累加，也不等同真实浏览器、供应商模型或商业软件验收。
+
+## 覆盖与限制
+
+- 并行覆盖：agents/orchestration/application/composition/tooling 的计划与原生图执行；platform 的存储、发布、进程、配置和恢复；Web/Viewer 的会话、后台任务、SSE、Artifact 与前端；压气机、涡轮、燃烧室、总体的主要领域与工程接口。
+- 本轮在原生编排链未确认新的可达 P1/P2。旧协调器含“取消并重新设计”被直接结束的行为，但未确认正式 Web 使用该旧图，不列作当前生产入口缺陷。
+- 此审查结合静态调用链和隔离执行，不代表逐行证明、物理模型精度验收或外部工程链端到端通过。真实供应商响应、模型权重、商业求解器与现场浏览器未在本轮重跑。
+- 优先处理 CR-01/02 的快照一致性，再补发布资源；CR-04/05 按对应公开入口修复。测试基线应与已确认产品合同重新对齐，数值 golden 不能未经判断直接接受。
+
+---
+
+# 历史审查：工作树功能流程复核（第二轮，2026-11-13）
 
 ## 修复验收状态
 

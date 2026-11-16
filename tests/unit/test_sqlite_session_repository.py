@@ -151,6 +151,38 @@ def test_atomic_uow_revision_run_artifact_and_latest_queries(tmp_path):
     assert repository.load("session-1")["conversation_history"][0]["content"] == "hello"
 
 
+def test_session_sizes_deduplicate_paths_without_collapsing_sibling_prefixes(tmp_path):
+    repository = _repository(tmp_path)
+    entries = [
+        ("runs/example/result/a", True, 10, "ready"),
+        ("runs/example/result/a/child.csv", False, 10, "ready"),
+        ("runs/example/result/./a/child.csv", False, 10, "ready"),
+        ("runs/example/result/ab/other.csv", False, 4, "ready"),
+        ("runs/example/result/b.csv", False, 3, "ready"),
+        ("runs/example/result/b.csv", False, 3, "ready"),
+        ("trash/session-size/trash.csv", False, 2, "trashed"),
+    ]
+    for index, (path, directory, size, status) in enumerate(entries, start=1):
+        repository.save_artifact(
+            artifact_id=f"a_{index:016x}",
+            session_id="session-size",
+            execution_id="exec-size",
+            role="result",
+            kind="size-test",
+            name=f"item-{index}",
+            relative_path=path,
+            is_directory=directory,
+            size_bytes=size,
+            status=status,
+        )
+
+    summary = repository.get_session_summary("session-size")
+    assert summary["artifact_bytes"] == 17
+    assert summary["total_artifact_bytes"] == 19
+    assert repository.get_session_metadata("session-size")["artifact_bytes"] == 17
+    assert repository.list(session_id="absent") == []
+
+
 def test_waiting_checkpoint_pending_action_survives_repository_restart(tmp_path):
     state = {
         "waiting_for_user": True,

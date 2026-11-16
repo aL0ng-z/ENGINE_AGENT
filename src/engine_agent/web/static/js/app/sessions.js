@@ -139,6 +139,7 @@ function restoreConversationMessages(messages) {
     if (typeof cancelTaskResultReveals === 'function') cancelTaskResultReveals();
     if (typeof resetAgentUpdateGroup === 'function') resetAgentUpdateGroup();
     if (typeof endLLMStream === 'function') endLLMStream();
+    if (typeof resetDisplayedMessages === 'function') resetDisplayedMessages();
     chatContainer.replaceChildren();
     let restoredCount = 0;
     const restoredAgentUpdateTurns = new Set();
@@ -533,7 +534,7 @@ function renderSessionHistoryModal(options = {}) {
         const artifactSize = formatSessionBytes(s.total_artifact_bytes);
         const metaLine = document.createElement('div');
         metaLine.style.cssText = 'font-size:13px;color:#666;margin-top:2px;';
-        metaLine.textContent = `${time}${designInfo} | ${Number(s.conversation_count) || 0} ${isEn ? 'msgs' : '条消息'} | ${artifactSize}`;
+        metaLine.textContent = `${time}${designInfo} | ${Number(s.conversation_count) || 0} ${isEn ? 'msgs' : '条消息'} | ${isEn ? 'Artifact size' : '产物大小'}: ${artifactSize}`;
 
         const summaryLine = document.createElement('div');
         summaryLine.style.cssText = 'font-size:14px;margin-top:4px;color:#333;';
@@ -571,8 +572,8 @@ function renderSessionHistoryModal(options = {}) {
     summary.textContent = sessionHistoryActiveTab === 'trash'
         ? (
             isEn
-                ? `${trashRows.length} sessions · ${formatSessionBytes(trashBytes)}`
-                : `${trashRows.length} 个会话 · ${formatSessionBytes(trashBytes)}`
+                ? `${trashRows.length} sessions · Artifact size: ${formatSessionBytes(trashBytes)}`
+                : `${trashRows.length} 个会话 · 产物大小：${formatSessionBytes(trashBytes)}`
         )
         : (
             isEn
@@ -663,8 +664,8 @@ function showEmptyTrashConfirmation() {
     const detail = document.createElement('p');
     detail.style.cssText = 'font-size:13px;color:#555;line-height:1.6;';
     detail.textContent = isEn
-        ? `${trashRows.length} sessions (${formatSessionBytes(totalBytes)}) will be permanently deleted.`
-        : `${trashRows.length} 个会话（${formatSessionBytes(totalBytes)}）将被永久删除，无法恢复。`;
+        ? `${trashRows.length} sessions will be permanently deleted. Estimated artifact size: ${formatSessionBytes(totalBytes)}.`
+        : `${trashRows.length} 个会话将被永久删除，无法恢复。预计产物大小：${formatSessionBytes(totalBytes)}。`;
     const instruction = document.createElement('p');
     instruction.style.cssText = 'font-size:12px;color:#777;';
     instruction.textContent = isEn
@@ -716,13 +717,17 @@ async function emptySessionTrash() {
             throw new Error(data.message || `HTTP ${response.status}`);
         }
         await refreshSessionHistory({scrollTop: list?.scrollTop || 0, focusIndex: 0});
+        const reclaimed = formatSessionBytes(data.reclaimed_bytes);
+        const summary = document.getElementById('sessionHistorySummary');
+        if (summary) summary.textContent += isEn
+            ? ` · Reclaimed: ${reclaimed}` : ` · 实际回收：${reclaimed}`;
         if (response.status === 207) {
             const failed = Array.isArray(data.failures) ? data.failures.length : 0;
             const warned = Array.isArray(data.warnings) ? data.warnings.length : 0;
             alert(
                 isEn
-                    ? `Trash was partially cleared (${failed} failures, ${warned} cleanup warnings).`
-                    : `回收站已部分清理（${failed} 项失败，${warned} 项清理警告）。`
+                    ? `Trash was partially cleared (${failed} failures, ${warned} cleanup warnings). Reclaimed: ${reclaimed}.`
+                    : `回收站已部分清理（${failed} 项失败，${warned} 项清理警告），实际回收：${reclaimed}。`
             );
         }
         return true;

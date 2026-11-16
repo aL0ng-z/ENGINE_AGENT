@@ -26,6 +26,7 @@
     },
     {
       "fields": {
+        "component_workspaces": "object",
         "tasks": "array"
       },
       "id": "background_tasks_empty",

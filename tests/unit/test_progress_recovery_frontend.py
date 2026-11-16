@@ -3,8 +3,11 @@
 from pathlib import Path
 import subprocess
 
+import pytest
 
-def test_reconnect_deduplicates_resyncs_and_never_reposts_accepted_chat(node_executable):
+
+@pytest.mark.parametrize("terminal_status", ["succeeded", "stopped"])
+def test_reconnect_deduplicates_resyncs_and_never_reposts_accepted_chat(node_executable, terminal_status):
     script = r"""
 const fs = require('fs');
 const vm = require('vm');
@@ -42,6 +45,7 @@ const requests = [];
 let historyRestores = 0;
 let snapshotStatus = 'succeeded';
 let hidden = 0;
+const terminalStates = [];
 const input = new Element();
 const context = vm.createContext({
   sessionId: 's', activeProgressTurnId: null, progressEventSource: null,
@@ -57,6 +61,7 @@ const context = vm.createContext({
   renderMarkdownSafe: value => String(value), startLLMStream() {}, appendLLMToken: value => tokens.push(value), endLLMStream() {},
   createProgressTurnId: () => 'posted-turn', resetAgentStatus() {}, addSessionDivider() {},
   restoreConversationMessages() { historyRestores++; }, restoreSimulationRuns() {},
+  finalizeAgentWorkflowStatus: status => terminalStates.push(status),
   fetch: async (url, options) => {
     requests.push({url, method: options?.method || 'GET'});
     if (options?.method === 'POST') throw new TypeError('Failed to fetch');
@@ -103,11 +108,15 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(requests.filter(item => item.method === 'POST').length, 1);
   const resumed = Source.instances.at(-1);
   assert.ok(resumed.url.endsWith('after=7'));
-  snapshotStatus = 'succeeded';
+  snapshotStatus = process.argv[2];
   resumed.frame({type: 'complete', stage: 'all_complete', sequence: 8});
   nextTimer(1000);
   await settle();
   assert.equal(context.isProcessing, false);
+  assert.equal(context.sendButton.disabled, false);
+  assert.equal(context.activeProgressTurnId, null);
+  assert.equal(timers.size, 0);
+  assert.equal(terminalStates.at(-1), snapshotStatus === 'stopped' ? 'stopped' : 'completed');
   assert.equal(requests.filter(item => item.method === 'POST').length, 1);
 
   vm.runInContext("connectProgressStream('old')", context);
@@ -129,6 +138,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
             "-e",
             script,
             str(root / "src/engine_agent/web/static/js/app/progress.js"),
+            terminal_status,
         ],
         capture_output=True,
         text=True,

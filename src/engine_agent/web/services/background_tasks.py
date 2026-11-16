@@ -20,6 +20,7 @@ from .native_state import (
     project_native_display,
     merge_native_result,
 )
+from .runtime import ServiceClosing
 
 
 def _now():
@@ -45,6 +46,19 @@ class BackgroundTaskService:
     def close(self):
         self.executor.shutdown(wait=True)
 
+    def request_shutdown(self):
+        """只停止本进程仍在排队/运行的任务；保留等待回答的位置。"""
+        sessions = set()
+        with self._lock:
+            for task_id, future in tuple(self._futures.items()):
+                if future.done():
+                    continue
+                task = self.repository.get_run(task_id)
+                if task and task["status"] in {"queued", "running", "stopping"}:
+                    sessions.add(task["session_id"])
+                    self.cancel(task["session_id"], task_id)
+        return sessions
+
     def has_pending_tasks(self):
         with self._lock:
             return any(not future.done() for future in self._futures.values())
@@ -63,6 +77,7 @@ class BackgroundTaskService:
             raise ValueError("会话位于回收站，请先恢复")
 
     def _require_workflow(self):
+        self.services.runtime_config.require_open()
         workflow = self.services.runtime_config.workflow
         if workflow is None:
             raise WorkflowUnavailable("请先配置 API，再继续后台任务。")
@@ -123,6 +138,17 @@ class BackgroundTaskService:
                     }
                 )
             return sanitize_public_payload(result)
+
+    def snapshot(self, session_id):
+        """任务历史与当前工作区一起读取，历史任务不决定当前方案。"""
+        from engine_agent.agents.session.workspace import collect_component_workspaces
+
+        with self._lock:
+            tasks = self.list_tasks(session_id)
+            memory = self.repository.load(session_id) or {}
+            state = memory.get("current_state")
+            workspaces = collect_component_workspaces(state) if state else {}
+            return sanitize_public_payload({"tasks": tasks, "component_workspaces": workspaces})
 
     def submit(self, state, goal, *, input_refs=None):
         self._require_available_session(state["session_id"])
@@ -465,7 +491,7 @@ class BackgroundTaskService:
                 "partial": (ChatTurnKind.PARTIAL, "partial"),
                 "failed": (ChatTurnKind.WORKFLOW_FAILED, "failed"),
             }[outcome]
-        except WorkflowUnavailable as exc:
+        except (WorkflowUnavailable, ServiceClosing) as exc:
             message = sanitize_public_text(str(exc))
             kind, status, outcome, issues = ChatTurnKind.UNCONFIGURED, "failed", "failed", [message]
         except Exception as exc:

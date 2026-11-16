@@ -106,6 +106,35 @@ def test_sse_id_and_last_event_id_resume_without_replaying(isolated_container):
     assert text.count("data:") == 1
 
 
+def test_snapshot_filters_simulations_before_public_projection(isolated_container):
+    container = isolated_container
+    repository = container.session_repository
+    expected = {}
+    for session_id, turn_id in (("owner", "turn_one"), ("owner", "turn_two"), ("other", "turn_other")):
+        repository.begin_turn(session_id, turn_id, status="running")
+        run = container.run_manager.start(
+            session_id=session_id,
+            turn_id=turn_id,
+            execution_id=turn_id,
+            design_task_id=turn_id,
+            scheme_index=1,
+            design_version=1,
+            kind="cfd",
+        )
+        expected[turn_id] = run.run_id
+    app = create_app({"TESTING": True}, container=container, initialize=False)
+    from engine_agent.web.services.simulation_runs import project_simulation_runs
+
+    services = app.extensions["engine_agent.web_services"]
+    client = app.test_client()
+    snapshot = client.get("/api/progress/owner/snapshot?turn_id=turn_one")
+    assert snapshot.status_code == 200
+    assert [run["run_id"] for run in snapshot.json["simulation_runs"]] == [expected["turn_one"]]
+    all_runs = project_simulation_runs(services, "owner")
+    assert {run["run_id"] for run in all_runs} == {expected["turn_one"], expected["turn_two"]}
+    assert all("turn_id" not in run for run in all_runs)
+
+
 def test_terminal_channels_expire_without_touching_live_subscribers():
     now = [0.0]
     broker = ProgressBroker(clock=lambda: now[0])

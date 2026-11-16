@@ -624,6 +624,7 @@ def test_factories_have_isolated_web_state_and_progress_brokers(tmp_path):
 def test_main_stop_api_accepts_only_when_a_running_solver_handle_matches(
     tmp_path,
     monkeypatch,
+    request,
     kind,
 ):
     from engine_agent.web.blueprints import simulation as simulation_blueprint
@@ -644,6 +645,10 @@ def test_main_stop_api_accepts_only_when_a_running_solver_handle_matches(
         kind=kind,
     )
     services.state.active_job_session_id = session_id
+    def finish_mock_job():
+        services.state.active_job_session_id = None
+        services.close()
+    request.addfinalizer(finish_mock_job)
     stop_requests = []
 
     def request_stop(**kwargs):
@@ -834,7 +839,7 @@ def test_main_stop_api_reports_idle_without_a_matched_handle(tmp_path, monkeypat
     }
 
 
-def test_main_stop_api_rejects_removed_force_even_for_exact_run(tmp_path, monkeypatch):
+def test_main_stop_api_rejects_removed_force_even_for_exact_run(tmp_path, monkeypatch, request):
     from engine_agent.web.blueprints import simulation as simulation_blueprint
 
     container = _container(tmp_path)
@@ -853,6 +858,10 @@ def test_main_stop_api_rejects_removed_force_even_for_exact_run(tmp_path, monkey
         kind="cfd",
     )
     services.state.active_job_session_id = session_id
+    def finish_mock_job():
+        services.state.active_job_session_id = None
+        services.close()
+    request.addfinalizer(finish_mock_job)
     received = []
 
     def request_stop(**kwargs):

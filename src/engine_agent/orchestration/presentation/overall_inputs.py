@@ -23,6 +23,10 @@ def bind_overall_inputs(component, tool_name, payload, input_refs, facts):
     targets = dict(bridge.get(component) or {})
     boundaries = dict(bridge.get("component_simulation_boundaries", {}).get(component) or {})
     controls = dict(bridge.get("component_simulation_controls", {}).get(component) or {})
+    if component == "combustion":
+        # 已发布候选可能在更新固定CFD参数后遗漏派生controls；只读修正候选自身的值。
+        fixed = bridge.get("combustion_fixed_cfd") or {}
+        controls.update({key: fixed[key] for key in ("cores", "iterations") if key in fixed})
     refs["overall_design_requirements"] = targets
     refs["overall_simulation_boundaries"] = boundaries
     refs["overall_simulation_controls"] = controls

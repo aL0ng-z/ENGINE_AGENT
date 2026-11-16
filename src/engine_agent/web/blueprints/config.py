@@ -18,6 +18,9 @@ def _begin_update(services):
     runtime = services.runtime_config
     if not runtime.lifecycle_lock.acquire(blocking=False):
         return False
+    if runtime.closing:
+        runtime.lifecycle_lock.release()
+        return False
     if not services.state.begin_exclusive():
         runtime.lifecycle_lock.release()
         return False

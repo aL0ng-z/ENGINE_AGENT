@@ -359,8 +359,13 @@ def optimize_geometry_for_performance(
     best_performance = best_row["predicted_performance"]
     history = _history_from_result(problem, result)
     population = _population_rows(problem, result)
+    success = problem.constraint_mode != "hard" or best_row["constraint_violation"]["feasible"]
     return {
-        "success": True,
+        "success": success,
+        **(
+            {"message": "硬约束优化未找到可行解；候选仅供诊断，不能继续工程流水线。"}
+            if not success else {}
+        ),
         "params_66d": best_row["params_66d"],
         "predicted_performance": best_performance,
         "mass_flow": float(best_performance["mass_flow"]),

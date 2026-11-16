@@ -71,6 +71,16 @@ namespaces = false
 "engine_agent.viewer" = ["templates/*.html", "static/**/*"]
 "engine_agent.engineering.compressor.contracts" = ["*.csv"]
 "engine_agent.engineering.performance" = ["resources/maps/**/*.data", "resources/maps/**/*.csv"]
+"engine_agent.engineering.turbine" = [
+    "resources/configs/**/*.json",
+    "resources/configs/**/*.geomTurbo",
+    "resources/examples/*.csv",
+    "resources/templates/**/*.ccl",
+    "resources/templates/**/*.pre",
+    "resources/templates/**/*.cst",
+    "resources/templates/**/*.cse.in",
+    "resources/templates/**/README.md",
+]
 
 [tool.black]
 line-length = 100

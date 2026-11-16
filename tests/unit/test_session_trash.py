@@ -58,6 +58,8 @@ def test_session_trash_moves_manifest_and_run_recoverably(tmp_path):
         include_trashed=True,
     )[0]
     assert summary['status'] == 'trashed'
+    assert summary['artifact_bytes'] == 0
+    assert summary['total_artifact_bytes'] == 4
     artifact = repository.get_artifact(records[0].artifact_id)
     assert artifact['status'] == 'trashed'
     assert artifact['relative_path'].startswith('trash/session_1/runs/')
@@ -66,6 +68,9 @@ def test_session_trash_moves_manifest_and_run_recoverably(tmp_path):
     assert sentinel.read_bytes() == b'asset'
 
     assert manager.untrash('session_1') is True
+
+    restored_summary = repository.get_session_summary('session_1')
+    assert restored_summary['artifact_bytes'] == restored_summary['total_artifact_bytes'] == 4
 
     restored = repository.get_artifact(records[0].artifact_id)
     assert restored['status'] == 'ready'
@@ -101,17 +106,24 @@ def test_session_trash_purge_removes_exact_trash_and_database_cascade(tmp_path):
     sentinel = assets / 'keep.bin'
     sentinel.write_bytes(b'asset')
     manager = SessionTrashManager(runtime, repository)
+    (runtime.run_dir(context.run_id) / 'logs' / 'unregistered.log').write_bytes(b'logs')
     manager.trash('session_1')
     summary = repository.list_sessions(
         include_archived=True,
         include_trashed=True,
     )[0]
+    actual_bytes = sum(
+        path.stat().st_size
+        for path in (runtime.trash_dir / 'session_1').rglob('*')
+        if path.is_file()
+    )
+    assert actual_bytes > summary['total_artifact_bytes']
 
     result = manager.purge('session_1')
 
     assert result == {
         'session_id': 'session_1',
-        'reclaimed_bytes': summary['total_artifact_bytes'],
+        'reclaimed_bytes': actual_bytes,
         'warning': '',
     }
     assert repository.list_sessions(
@@ -122,6 +134,37 @@ def test_session_trash_purge_removes_exact_trash_and_database_cascade(tmp_path):
     assert repository.get_artifact(records[0].artifact_id) is None
     assert not (runtime.trash_dir / 'session_1').exists()
     assert sentinel.read_bytes() == b'asset'
+
+
+def test_purge_missing_trash_directory_reports_zero_bytes(tmp_path):
+    runtime = RuntimePaths(tmp_path, tmp_path / 'var' / 'runtime')
+    runtime.ensure_layout()
+    repository = SqliteSessionRepository(runtime.state_db, runtime_root=runtime.data_dir)
+    repository.save_artifact(
+        artifact_id='a_0000000000000001', session_id='session_missing',
+        execution_id='exec_missing', role='result', kind='missing', name='missing.csv',
+        relative_path='runs/r_0000000000000001/result/missing.csv', size_bytes=1024,
+    )
+    manager = SessionTrashManager(runtime, repository)
+    manager.trash('session_missing')
+    assert repository.get_session_summary('session_missing')['total_artifact_bytes'] == 1024
+    assert manager.purge('session_missing')['reclaimed_bytes'] == 0
+
+
+def test_purge_cleanup_failure_keeps_warning_and_zero_reclaimed_bytes(tmp_path, monkeypatch):
+    runtime, repository, _, _ = _published_session(tmp_path)
+    manager = SessionTrashManager(runtime, repository)
+    manager.trash('session_1')
+
+    def fail_remove(_path):
+        raise PermissionError('file still open')
+
+    monkeypatch.setattr(manager, '_remove', fail_remove)
+    result = manager.purge('session_1')
+    assert result['reclaimed_bytes'] == 0
+    assert 'PermissionError' in result['warning']
+    assert repository.get_session_metadata('session_1') is None
+    assert list(runtime.trash_dir.glob('.purging-*'))
 
 
 def test_session_trash_purge_rejects_reparse_descendant_before_database_delete(

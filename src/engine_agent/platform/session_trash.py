@@ -98,15 +98,16 @@ class SessionTrashManager:
         else:
             safe.unlink()
 
-    def _validate_tree(self, path: Path) -> None:
+    def _validate_tree(self, path: Path) -> int:
+        """拒绝链接，并统计这次实际删除树的文件字节（含未登记日志）。"""
         safe = self._contained(path)
         if not os.path.lexists(safe):
-            return
+            return 0
         if self._is_reparse(safe):
             raise SessionTrashError("trash cleanup refuses symlink/reparse points")
         if safe.is_dir():
-            for child in list(safe.iterdir()):
-                self._validate_tree(child)
+            return sum(self._validate_tree(child) for child in safe.iterdir())
+        return safe.stat().st_size
 
     def trash(self, session_id: str) -> bool:
         safe_session = validate_session_id(session_id)
@@ -248,9 +249,8 @@ class SessionTrashManager:
         if summary is None or summary.get("status") != "trashed":
             raise SessionTrashError(f"session is not trashed: {safe_session}")
 
-        reclaimed_bytes = max(0, int(summary.get("total_artifact_bytes") or 0))
         trash_root = self._contained(self.runtime_paths.trash_dir / safe_session)
-        self._validate_tree(trash_root)
+        reclaimed_bytes = self._validate_tree(trash_root)
         staging = self._contained(
             self.runtime_paths.trash_dir / f".purging-{safe_session}-{uuid.uuid4().hex}"
         )

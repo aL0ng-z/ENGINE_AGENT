@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import atexit
+from threading import RLock
 
 from flask import current_app
 
@@ -32,6 +33,44 @@ class WebServices:
     callbacks: EngineeringCallbackBinder
     max_user_message_chars: int
     background_tasks: object = None
+    _close_lock: object = field(default_factory=RLock, init=False, repr=False)
+    _closed: bool = field(default=False, init=False, repr=False)
+
+    def close(self):
+        """所有写入者退出后才关闭资源和释放目录所有权；允许重复调用。"""
+        from .simulation_stop import STOP_TOOLS, request_solve_stop
+
+        with self._close_lock:
+            if self._closed:
+                return
+            self.runtime_config.begin_close()
+            active_session = self.state.active_job_session_id
+            sessions = self.background_tasks.request_shutdown()
+            if active_session is not None:
+                sessions.add(active_session)
+            workflow = self.runtime_config.workflow
+            if callable(getattr(workflow, "request_shutdown", None)):
+                workflow.request_shutdown()
+            stop_errors = []
+            for session_id in sessions:
+                for run in self.container.session_repository.list_runs(
+                    session_id=session_id, status="running"
+                ):
+                    if run["kind"] not in STOP_TOOLS:
+                        continue
+                    try:
+                        request_solve_stop(self, session_id=session_id, run_id=run["run_id"])
+                    except Exception as exc:
+                        stop_errors.append(exc)
+            # 不持有生命周期锁或任务锁，避免阻止worker和请求的finally收尾。
+            self.background_tasks.close()
+            self.runtime_config.wait_for_requests()
+            if stop_errors:
+                raise RuntimeError("工程停止请求失败，运行目录所有权尚未释放") from stop_errors[0]
+            self.runtime_config.close_workflow()
+            self.container.close()
+            self._closed = True
+            atexit.unregister(self.close)
 
     @classmethod
     def from_container(cls, container: ApplicationContainer) -> "WebServices":
@@ -76,7 +115,7 @@ class WebServices:
         from .background_tasks import BackgroundTaskService
 
         services.background_tasks = BackgroundTaskService(services)
-        atexit.register(services.background_tasks.close)
+        atexit.register(services.close)
         return services
 
 
