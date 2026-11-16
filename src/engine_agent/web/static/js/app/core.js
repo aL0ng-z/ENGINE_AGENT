@@ -313,10 +313,17 @@ function fullAccessModeStorageKey(targetSessionId = sessionId) {
 
 let fullAccessMode = sessionStorage.getItem(fullAccessModeStorageKey()) === 'true';
 let fullAccessModeUpdateVersion = 0;
+let fullAccessModeSave = null;
+
+function isFullAccessModeSaving() {
+    return fullAccessModeSave !== null && fullAccessModeSave.sessionId === sessionId;
+}
 
 function syncFullAccessModeControl() {
+    sendButton.disabled = isProcessing || isFullAccessModeSaving();
     const button = document.getElementById('fullAccessModeButton');
     if (!button) return;
+    button.disabled = isFullAccessModeSaving();
     const titleKey = fullAccessMode
         ? 'full_access_mode_on_title'
         : 'full_access_mode_off_title';
@@ -329,15 +336,24 @@ function syncFullAccessModeControl() {
 }
 
 async function setFullAccessMode(enabled, options = {}) {
+    const next = Boolean(enabled);
+    if (options.persist === false) {
+        // 恢复/新建会话的权威状态使所有旧响应失效。
+        fullAccessModeUpdateVersion++;
+        fullAccessModeSave = null;
+        fullAccessMode = next;
+        sessionStorage.setItem(fullAccessModeStorageKey(), String(next));
+        syncFullAccessModeControl();
+        return true;
+    }
+    if (isFullAccessModeSaving()) return false;
+    if (fullAccessMode === next) return true;
+
     const ownerSession = sessionId;
     const updateVersion = ++fullAccessModeUpdateVersion;
-    const next = Boolean(enabled);
-    const previous = fullAccessMode;
-    fullAccessMode = next;
-    sessionStorage.setItem(fullAccessModeStorageKey(), String(next));
+    const current = () => sessionId === ownerSession && fullAccessModeUpdateVersion === updateVersion;
+    fullAccessModeSave = {sessionId: ownerSession, updateVersion};
     syncFullAccessModeControl();
-
-    if (options.persist === false || previous === next) return true;
     try {
         const response = await fetch('/api/sessions/save', {
             method: 'POST',
@@ -351,17 +367,23 @@ async function setFullAccessMode(enabled, options = {}) {
         if (!response.ok || data.status !== 'success') {
             throw new Error(data.message || `HTTP ${response.status}`);
         }
+        if (!current()) return false;
+        // 只有确认成功的模式能进入下一条工程请求。
+        fullAccessMode = Boolean(data.full_access_mode);
+        sessionStorage.setItem(fullAccessModeStorageKey(ownerSession), String(fullAccessMode));
         return true;
     } catch (error) {
-        if (sessionId !== ownerSession || fullAccessModeUpdateVersion !== updateVersion) return false;
-        fullAccessMode = previous;
-        sessionStorage.setItem(fullAccessModeStorageKey(ownerSession), String(previous));
-        syncFullAccessModeControl();
+        if (!current()) return false;
         const isEn = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
         alert(isEn
             ? `Unable to change full-access mode: ${error.message}`
             : `无法切换完全访问模式：${error.message}`);
         return false;
+    } finally {
+        if (current()) {
+            fullAccessModeSave = null;
+            syncFullAccessModeControl();
+        }
     }
 }
 

@@ -67,6 +67,89 @@ vm.runInContext(progress.slice(progress.indexOf('async function sendMessage('),p
 """)
 
 
+def test_full_access_save_requires_confirmation_and_preserves_current_request(node_executable):
+    _run_node(node_executable, r"""
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert/strict');
+const core=fs.readFileSync(path.join(process.argv[1],'core.js'),'utf8');
+const progress=fs.readFileSync(path.join(process.argv[1],'progress.js'),'utf8');
+const saved=new Map(),pending=[],posts=[],alerts=[];
+const button={disabled:false,classList:{toggle(){}},setAttribute(){}};
+const context=vm.createContext({sessionId:'s',isConfigured:true,isProcessing:false,
+  activeProgressTurnId:null,activeComponentId:'performance',planningMode:'fast',console,
+  sessionStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
+  document:{getElementById:id=>id==='fullAccessModeButton'?button:null},
+  alert:m=>alerts.push(m),userInput:{value:'保留草稿'},sendButton:{disabled:false},
+  statusIndicator:{},statusText:{},flushTaskResultReveals(){},finalizeAgentUpdateGroup(){},
+  addMessage(){},closeProgressStream(){},connectProgressStream(){},createProgressTurnId:()=> 'turn',
+  fetch:(url,options)=>{
+    posts.push({url,body:JSON.parse(options.body)});
+    if(url==='/api/conversation')return Promise.resolve({ok:false,status:503,json:async()=>({})});
+    return new Promise((resolve,reject)=>pending.push({resolve,reject}));
+  }
+});
+const end=core.indexOf('\nsyncFullAccessModeControl();',core.indexOf('async function toggleFullAccessMode('));
+vm.runInContext(core.slice(core.indexOf('function fullAccessModeStorageKey('),end),context);
+vm.runInContext(progress.slice(progress.indexOf('async function sendMessage('),progress.indexOf('// 在 sendMessage 定义后绑定发送事件')),context);
+const mode=()=>vm.runInContext('fullAccessMode',context);
+const succeed=(request,value)=>request.resolve({ok:true,json:async()=>({status:'success',full_access_mode:value})});
+(async()=>{
+  await context.setFullAccessMode(false,{persist:false});
+  // 409与网络错误都不能发布尚未确认的开启状态；重复点击不能发起第二次保存。
+  for(const failure of ['409','network']){
+    const saving=context.toggleFullAccessMode();
+    assert.equal(mode(),false);
+    assert.equal(saved.get('engine_agent_full_access_mode_s'),'false');
+    assert.equal(button.disabled,true);assert.equal(context.sendButton.disabled,true);
+    const before=posts.length;
+    await context.toggleFullAccessMode();
+    await context.setFullAccessMode(false);
+    await context.sendMessage();
+    assert.equal(posts.length,before);assert.equal(context.userInput.value,'保留草稿');
+    const request=pending.shift();
+    if(failure==='409')request.resolve({ok:false,status:409,json:async()=>({status:'error'})});
+    else request.reject(Error('Failed to fetch'));
+    await saving;
+    assert.equal(mode(),false);assert.equal(button.disabled,false);
+    assert.equal(context.sendButton.disabled,false);
+  }
+  await context.sendMessage();
+  assert.equal(posts.at(-1).body.full_access_mode,false);
+  context.userInput.value='成功后发送';
+  const enabling=context.toggleFullAccessMode();
+  succeed(pending.shift(),true);await enabling;
+  assert.equal(mode(),true);assert.equal(saved.get('engine_agent_full_access_mode_s'),'true');
+  await context.sendMessage();assert.equal(posts.at(-1).body.full_access_mode,true);
+  context.userInput.value='成功后发送';
+  const disabling=context.toggleFullAccessMode();
+  const before=posts.length;await context.sendMessage();
+  assert.equal(posts.length,before);assert.equal(context.userInput.value,'成功后发送');
+  succeed(pending.shift(),false);await disabling;
+  await context.sendMessage();assert.equal(posts.at(-1).body.full_access_mode,false);
+  // 旧请求成功/失败均不能覆盖新会话或同会话恢复，也不能解除新请求的保存状态。
+  for(const switchSession of [false,true])for(const lateSuccess of [false,true]){
+    await context.setFullAccessMode(false,{persist:false});
+    const old=context.setFullAccessMode(true),oldRequest=pending.shift();
+    if(switchSession)context.sessionId+='new';
+    await context.setFullAccessMode(false,{persist:false});
+    const current=context.setFullAccessMode(true),currentRequest=pending.shift();
+    const alertsBefore=alerts.length;
+    if(lateSuccess)succeed(oldRequest,true);else oldRequest.reject(Error('late'));
+    await old;
+    assert.equal(alerts.length,alertsBefore);assert.equal(mode(),false);
+    assert.equal(context.sendButton.disabled,true);assert.equal(button.disabled,true);
+    succeed(currentRequest,true);await current;
+    assert.equal(mode(),true);assert.equal(context.sendButton.disabled,false);
+  }
+  // 保存结束时不能解除另一个正在处理的聊天所持有的禁用状态。
+  const saving=context.setFullAccessMode(false);
+  context.isProcessing=true;
+  pending.shift().reject(Error('busy'));await saving;
+  assert.equal(context.sendButton.disabled,true);
+  console.log('verified');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+
 def test_history_rebuild_keeps_messages_and_notification_dedup(node_executable):
     _run_node(node_executable, r"""
 const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert/strict');

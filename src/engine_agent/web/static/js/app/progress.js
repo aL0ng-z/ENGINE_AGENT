@@ -502,7 +502,7 @@ async function recoverProgressSnapshot(recovery) {
             hideProgress();
             if (recovery.requestInterrupted) {
                 isProcessing = false;
-                sendButton.disabled = false;
+                sendButton.disabled = typeof isFullAccessModeSaving === 'function' && isFullAccessModeSaving();
                 sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
                 statusIndicator.className = 'status-indicator ready';
                 statusText.textContent = '尚未确认该轮请求已接收；请查看历史后决定是否重新提交。';
@@ -543,11 +543,13 @@ async function recoverProgressSnapshot(recovery) {
             hideProgress();
             if (recovery.requestInterrupted) {
                 isProcessing = false;
-                sendButton.disabled = false;
+                sendButton.disabled = typeof isFullAccessModeSaving === 'function' && isFullAccessModeSaving();
                 sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
                 statusText.textContent = snapshot.turn_status === 'waiting' ? '等待您的回答...' : '任务状态已恢复，可以继续提问';
                 statusIndicator.className = snapshot.turn_status === 'waiting' ? 'status-indicator waiting' : 'status-indicator ready';
             }
+            if (typeof flushBackgroundTaskPresentation === 'function') flushBackgroundTaskPresentation();
+            if (typeof pollBackgroundTasks === 'function') pollBackgroundTasks();
         } else {
             if (typeof streamOutputCompleted !== 'undefined') streamOutputCompleted = false;
             if (typeof showAgentUpdateMessage === 'function') {
@@ -1521,7 +1523,8 @@ async function sendMessage() {
     }
 
     const message = userInput.value.trim();
-    if (!message || isProcessing) return;
+    if (!message || isProcessing
+        || (typeof isFullAccessModeSaving === 'function' && isFullAccessModeSaving())) return;
     let keepWaitingStatus = false;
     let recoveringRequest = false;
     let responseBodyInterrupted = false;
@@ -1799,7 +1802,7 @@ async function sendMessage() {
         if (!recoveringRequest && sessionId === requestSessionId
             && (!activeProgressTurnId || activeProgressTurnId === turnId)) {
             isProcessing = false;
-            sendButton.disabled = false;
+            sendButton.disabled = typeof isFullAccessModeSaving === 'function' && isFullAccessModeSaving();
             sendButton.textContent = typeof t === 'function' ? t('btn_send') : '发送';
             if (!keepWaitingStatus) statusIndicator.className = 'status-indicator ready';
             if (typeof flushBackgroundTaskPresentation === 'function') flushBackgroundTaskPresentation();

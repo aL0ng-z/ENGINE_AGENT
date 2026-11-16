@@ -20,6 +20,16 @@ def bind_preflight_inputs(context, *, spec, payload, input_refs):
 
 
 def preflight_handler(payload, context, runtime):
+    settings = context.metadata.get("settings") or runtime.settings
+    defaults = {
+        "cores": settings.fluent_solve_cores,
+        "iterations": settings.fluent_iterations,
+    }
+    payload = payload.model_copy(
+        update={
+            key: value for key, value in defaults.items() if key not in payload.model_fields_set
+        }
+    )
     checks = {}
     paths = runtime.paths
     for name, path in (
@@ -63,8 +73,7 @@ def preflight_handler(payload, context, runtime):
             t_f=payload.fuel_temperature_k,
             t_a=payload.air_temperature_k,
             fuel_lhv=payload.fuel_lower_heating_value_j_kg,
-            iterations=(payload.iterations if "iterations" in payload.model_fields_set else
-                        (context.metadata.get("settings") or runtime.settings).fluent_iterations),
+            iterations=payload.iterations,
             out="preflight",
         )
         render_journal(load_template(paths.journal_template), case, paths)

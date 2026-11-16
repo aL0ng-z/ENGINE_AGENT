@@ -1,3 +1,97 @@
+# 三项新增审查缺陷修复验收（2026-11-16）
+
+## 当前状态
+
+用户随后批准实施三项修复。**CR3-01～03 均为 FIXED**，下方 OPEN、旧行号和探针输出保留为修复前证据，当前状态以本节为准。前两轮10项修复保持不变；本次未扩入原有22项测试失败。
+
+| 编号 | 修复行为 | 验收证据 |
+| --- | --- | --- |
+| CR3-20261116-01 / P1 | 完全访问模式保存成功后才更新内存、sessionStorage和图标；同会话保存串行，期间禁用切换与发送并保留草稿；恢复状态使旧响应失效，finally不误解禁新会话或运行中聊天 | 真实JS验证409/网络失败、重复点击、成功开启/关闭后的请求值、同会话恢复与跨会话迟到成功/失败；既有跨会话回归及真实保存API合同通过 |
+| CR3-20261116-02 / P2 | 有效快照恢复终态后调用现有后台展示刷新与pollBackgroundTasks，沿用既有轮询并发保护/重试/停止规则 | 真实progress.js与background_tasks.js联合执行：初始空任务、POST断网、直接终态及running→终态；运行卡、等待确认/reply及完成结果可见；无重复主POST/并行查询/多余计时器，旧会话和404保持隔离，模式保存期间不解禁发送 |
+| CR3-20261116-03 / P2 | 预检按请求Settings优先runtime，仅补齐未显式提供的cores/iterations；Journal与effective_inputs消费同一payload | 6场景覆盖runtime12/80、请求8/60、显式4/20、单字段覆盖及显式旧默认24/10；真实Journal参数一致，禁止写文件、创建Run及启动进程 |
+
+## 验证结果
+
+- 新增9个回归用例均通过；先在修复前确认对应失败，再验证修复。定向批次为前端4 passed、恢复/任务面板8 passed、预检14 passed；补入成功发送断言及保存API合同后2 passed（其中1项与前端批次重叠，不累加为独立用例）。
+- 最终仅执行一次非外部全仓：`turbo-agent python -B -X utf8 -m pytest -q`，**2128 passed、22 failed、6 skipped、3 deselected、1 warning，186.88秒**。与修复前2119 passed相比新增9项通过；逐项比较失败nodeid，22项完全相同，无新增失败。
+- 6项跳过仍为本Windows账户符号链接权限限制；warning仍为trustcall的LangGraph Send弃用导入。未修改旧测试合同、数值golden或本机output目录。
+- 全仓日志保存在忽略目录 `tmp/review-977514a/fixes-pytest.txt`，修复前失败清单为同目录 `baseline-summary.txt`。全仓后只更新文档，没有再改业务代码或重复全仓测试。
+- 独立只读diff复核未发现新增显著问题。未进行真实浏览器断网、真实LLM、模型权重或商业求解器端到端验收；未读取真实.env/var、重启服务或commit/push。
+
+---
+
+# 修复前审查记录（2026-11-16，977514a）
+
+## 结论与范围
+
+- 基线：`977514a`（`fix: 修复两轮审查发现的十项问题`），开始时工作区干净。按用户明确选择，本轮仅审查、复现和记录，不修改业务代码或测试。
+- 新确认 **3 项显著问题：1 项 P1、2 项 P2，均为 OPEN**。以下为当前待修复项；下方前两轮的 10 项已修复问题仍维持 FIXED，不重复计数。
+- 并行审查覆盖 Web 前后端、后台任务/会话/权限/SSE 恢复、Native 图与计划执行、来源绑定/参数继承/上下文、四部件工程接口、存储/发布/回收/进程/Viewer/打包边界。针对新发现的相邻路径继续核查后，没有确认其他新增显著问题。此结论不等于当前代码已无问题。
+- 使用 `turbo-agent` Python 3.11、Node、隔离临时资产和真实本地组件。未调用真实 LLM、模型权重或商业求解器，未读取真实 `.env`/`var` 数据，未重启服务、commit 或 push。
+
+## 新发现（OPEN）
+
+### CR3-20261116-01 / P1 / Web：连续保存失败会错误开启完全访问模式
+
+- 定位：`src/engine_agent/web/static/js/app/core.js:355-358`；入口 `:368-376`、`web/templates/index_multi_agent.html:73`；保存锁 `web/blueprints/sessions.py:1050`；求解确认 `orchestration/adapters/langgraph/native_graph.py:643`。
+- 触发：初始完全访问模式关闭，后台工程任务仍在运行；用户快速点击开启、再关闭，两次保存尚未完成。后台执行持有 `execution_lock`，两个保存请求都返回 409；前台受理后 `isProcessing=false`，按钮允许继续点击，也没有保存中的禁用状态。
+- 根因：第二次请求的 `previous=true` 来自第一次尚未保存的乐观状态。第一次失败被更新代次检查忽略，第二次失败则回滚到这个未经确认的 true。现有跨会话/代次保护不能确保回滚值已经成功保存。
+- 证据：Node 加载真实 `core.js` 和 `progress.js` 中的函数，以受控 fetch 返回双 409，再调用真实 `sendMessage()`：
+
+```json
+{"saveRequests":[{"full_access_mode":true},{"full_access_mode":false}],"finalMode":true,"nextChat":{"url":"/api/conversation","full_access_mode":true}}
+```
+
+- 影响：界面、sessionStorage 和下一条请求都恢复为开启，违背用户最后关闭的选择。在委派仍允许求解的前提下，Native 会跳过逐次求解确认；本轮未实际启动任何求解器，不代表任意工具均可无条件执行。
+- 建议：串行化保存期间的切换，或将失败回滚基准改为最后成功确认的值，保留已有跨会话保护。
+
+### CR3-20261116-02 / P2 / Web：请求断线恢复后遗漏后台任务轮询
+
+- 定位：`src/engine_agent/web/static/js/app/progress.js:544-550`；关联 `:1782-1789`、`:1799-1806` 和 `background_tasks.js:301-316`。
+- 触发：页面初次查询没有任务，轮询已经停止；首次工程请求在服务端已提交后台任务，但 `/api/conversation` 响应网络中断。随后快照成功恢复主对话轮次终态。
+- 根因：异常分支设置 `recoveringRequest=true`，跳过 finally 中的 `pollBackgroundTasks()`。快照终态分支只恢复聊天、输入框并关闭 SSE，也未启动后台任务刷新。后台任务使用独立 turn_id，主对话 succeeded 不代表工程完成，主轮次 SSE 不会继续交付后台事件。
+- 证据：执行真实完整 `progress.js`，模拟 POST 断线、快照 running→succeeded，以计数器观察轮询调用与定时器；请求没有重复提交，但任务轮询从未启动：
+
+```json
+{"postCount":1,"taskPolls":0,"remainingTimers":0,"sendDisabled":false,"terminalStates":["completed","completed"]}
+```
+
+- 影响：任务仍可在后端运行或等待确认，界面却不出现任务卡、回答入口和完成结果，直到用户重新聚焦窗口、再次发消息或刷新。限定于没有既有活动轮询的路径；不是后台数据丢失。
+- 建议：断线恢复终态后同步恢复后台任务刷新，与正常请求完成时一致，并保持不重复提交工程请求。
+
+### CR3-20261116-03 / P2 / 燃烧室：预检有效参数与实际仿真不一致
+
+- 定位：`src/engine_agent/engineering/combustion/application/preflight.py:94-95`；内部 Journal 参数 `:66-67`；实际默认值解析 `application/simulate.py:56-63`。
+- 触发：系统 Fluent 配置改为 8 核、60 次迭代，调用 `combustion_preflight_tool({"geometry_id":"scheme_01"})`，不显式覆盖 cores/iterations。
+- 根因：预检渲染 Journal 时采用请求 Settings 的迭代次数，但 `effective_inputs` 直接展开输入模型，仍带 24 核、10 次旧默认值；正式仿真入口则对未显式提供字段补入 8/60。
+- 证据：复用现有 `test_engineering_preflight.py` 的临时资产 fixture，执行真实 ToolSpec、资产校验与 Journal 渲染，包装渲染函数捕获迭代数，并禁止 `subprocess.Popen`：
+
+```json
+{"settings":{"cores":8,"iterations":60},"status":"success","static_ready":true,"validated_journal_iterations":[60],"effective_inputs":{"cores":24,"iterations":10},"run_directory_created":false}
+```
+
+- 影响：用户依据预检核对运行条件时看到错误的有效参数，与实际执行不一致。本项与之前总体候选 controls 未同步的缺陷不同，那个缺陷已修复。
+- 建议：预检采用与仿真一致的默认参数解析，供内部检查和对外 effective_inputs 共同使用，显式参数仍保持优先。
+
+## 验证与复现证据
+
+- 全仓非外部基线仅执行一次：`C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe -B -m pytest -q`，结果 **2119 passed、22 failed、6 skipped、3 deselected、1 warning，191.82 秒**。
+- 22 个失败与已有基线逐项一致，没有新增失败；历史测试失败分类见下方第一轮记录。6 项跳过均涉及本 Windows 账户不能创建符号链接；warning 为 trustcall 的 LangGraph Send 弃用导入。
+- 特别核查数值 golden：历史 `ga.py`/`pso.py` 在 `2a76ee6` 从 MT19937 全局接口切到 PCG64 `default_rng(seed)`，同 seed 轨迹变化并非数值等价。正式优化服务使用 pymoo，不能据此认定正式 Web 优化输出错误，也不应未经合同判断直接刷新 golden。
+- 新缺陷证据是受控真实 JS / 工具执行；未进行真实浏览器网络断连、LLM 供应商、模型精度或商业工程链端到端验收。Web 两项另经独立源码交叉核对生产调用链，未重复运行已通过的探针。
+- 本地可执行证据保存在忽略目录 `tmp/review-977514a/`，不属于产品测试或发布内容。下面从仓库根目录执行；第一个脚本绑定本机仓库绝对路径，第二个脚本须以 `node -e` 调用以保持 argv 位置：
+
+```powershell
+node .\tmp\review-977514a\full-access.js
+& 'C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe' -B -c "from pathlib import Path; import subprocess; s=Path('tmp/review-977514a/interrupted-task.js').read_text(encoding='utf-8'); raise SystemExit(subprocess.run(['node','-e',s,str(Path('src/engine_agent/web/static/js/app/progress.js').resolve()),'succeeded']).returncode)"
+& 'C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe' -B .\tmp\review-977514a\combustion-preflight.py
+```
+
+- 已排除但不列为缺陷的具体疑点包括：首个 checkpoint 前取消丢失恢复状态、托管多产物发布冲突、结构几何误选、CFD/特性线条件复用与既有跨会话权限回滚。未证实的假设不计入问题总数。
+- 本轮止于审查报告交付；3 项 OPEN 和既有 22 项测试失败均保留，按用户要求未实施修复。
+
+---
+
 # 两轮审查问题修复验收（2026-11-16）
 
 ## 当前状态

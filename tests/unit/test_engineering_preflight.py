@@ -56,6 +56,7 @@ def prohibit_writes(monkeypatch):
     monkeypatch.setattr(Path, "mkdir", denied)
     monkeypatch.setattr(Path, "write_text", denied)
     monkeypatch.setattr(Path, "write_bytes", denied)
+    monkeypatch.setattr("subprocess.Popen", denied)
     from engine_agent.platform.process import CommandRunner
 
     monkeypatch.setattr(CommandRunner, "run", denied)
@@ -126,11 +127,13 @@ def test_compressor_preflight_uses_inherited_boundaries_and_explicit_material(tm
     assert effective["structural"]["material_mode"] == "override"
 
 
-def combustion(tmp_path):
+def combustion(tmp_path, *, environment=None):
     executable = tmp_path / "fluent.exe"
     write(executable)
     settings = Settings.from_env(
-        {"ENGINE_AGENT_FLUENT_EXE": str(executable)}, project_root=tmp_path, warn_legacy=False
+        {"ENGINE_AGENT_FLUENT_EXE": str(executable), **(environment or {})},
+        project_root=tmp_path,
+        warn_legacy=False,
     )
     component = build_combustion_component(settings, RuntimePaths.from_settings(settings))
     paths = component.runtime.paths
@@ -171,6 +174,63 @@ def test_fluent_preflight_checks_fixed_assets_and_sector_without_running(tmp_pat
     assert result.data["effective_inputs"]["air_mass_flow_kg_s"] == 0.176
     assert not starts_solver("combustion", tool.name, {})
     assert not paths.simulation_outputs.exists()
+
+
+@pytest.mark.parametrize(
+    "request_defaults, overrides, expected",
+    [
+        (None, {}, (12, 80)),
+        ((8, 60), {}, (8, 60)),
+        ((8, 60), {"cores": 4, "iterations": 20}, (4, 20)),
+        ((8, 60), {"cores": 4}, (4, 60)),
+        ((8, 60), {"iterations": 20}, (8, 20)),
+        ((8, 60), {"cores": 24, "iterations": 10}, (24, 10)),
+    ],
+)
+def test_fluent_preflight_reports_the_controls_validated_for_execution(
+    tmp_path, monkeypatch, request_defaults, overrides, expected
+):
+    from engine_agent.engineering.combustion.application import preflight
+
+    paths, tool = combustion(
+        tmp_path,
+        environment={
+            "ENGINE_AGENT_FLUENT_SOLVE_CORES": "12",
+            "ENGINE_AGENT_FLUENT_ITERATIONS": "80",
+        },
+    )
+    metadata = {}
+    if request_defaults is not None:
+        metadata["settings"] = Settings.from_env(
+            {
+                "ENGINE_AGENT_FLUENT_SOLVE_CORES": str(request_defaults[0]),
+                "ENGINE_AGENT_FLUENT_ITERATIONS": str(request_defaults[1]),
+            },
+            project_root=tmp_path,
+            warn_legacy=False,
+        )
+    journal_iterations = []
+    render = preflight.render_journal
+
+    def capture_journal(template, case, project_paths):
+        journal_iterations.append(case.iterations)
+        return render(template, case, project_paths)
+
+    monkeypatch.setattr(preflight, "render_journal", capture_journal)
+    prohibit_writes(monkeypatch)
+    result = tool.invoke(
+        {"geometry_id": "scheme_01", **overrides},
+        ExecutionContext(session_id="test", task_id="preflight", metadata=metadata),
+    )
+
+    assert result.status == TaskStatus.SUCCESS
+    assert result.data["static_ready"] is True
+    effective = result.data["effective_inputs"]
+    assert (effective["cores"], effective["iterations"]) == expected
+    assert journal_iterations == [expected[1]]
+    assert result.data["solver_started"] is False
+    assert not paths.simulation_outputs.exists()
+    assert not (tmp_path / "var" / "runtime").exists()
 
 
 @pytest.mark.parametrize("missing", ["design_point_case", "journal_template"])
