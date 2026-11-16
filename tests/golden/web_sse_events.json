@@ -60,6 +60,7 @@
     "task_id": "string",
     "task_type": "string",
     "thinking_type": "string",
+    "timestamp": "string",
     "token_usage": "object",
     "tool": "string",
     "total_schemes": "integer",

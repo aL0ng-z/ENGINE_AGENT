@@ -29,6 +29,11 @@ class _Input(BaseModel):
     value: int = 1
 
 
+class _StructuralInput(_Input):
+    # 结构入口在运行创建前解析转速来源；发布测试仍须提供此输入合同。
+    rotation_speed: float | None = None
+
+
 def _design_values(variant: int = 0) -> list[float]:
     """Return a distinct, in-bounds centrifugal 22D design for lifecycle tests."""
 
@@ -68,7 +73,7 @@ def _spec(name: str, handler) -> ToolSpec:
         name=name,
         component="compressor",
         capability="design" if name == "blade_design_tool" else "simulation",
-        input_model=_Input,
+        input_model=_StructuralInput if name == "structural_simulation_tool" else _Input,
         handler=handler,
     )
 

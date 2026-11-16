@@ -55,45 +55,12 @@ def _command_record(spec: Any) -> dict[str, Any]:
     }
 
 
-def test_optimization_math_and_seeded_search_match_golden(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_optimization_math_matches_golden() -> None:
     from engine_agent.engineering.compressor.optimization import objective as objective_module
-    from engine_agent.engineering.compressor.optimization.ga import run_ga
-    from engine_agent.engineering.compressor.optimization.pso import run_pso
 
     contract = _golden("optimization")
     inputs = contract["input"]
     unit_parameters = objective_module.params_to_unit(inputs["actual_parameters"])
-    search = inputs["search"]
-    target = np.asarray(search["target_unit"])
-    initial = np.asarray(search["initial_unit"])
-
-    def objective(parameters: np.ndarray) -> float:
-        return float(np.square(parameters - target).sum())
-
-    def run_search(function: Any, seed: int) -> dict[str, Any]:
-        best, reward, evaluation_count, history = function(
-            objective,
-            initial,
-            max_gen=search["generations"],
-            pop_size=search["population_size"],
-            verbose=False,
-            seed=seed,
-            evaluator=lambda parameters: {
-                "synthetic_objective": objective(parameters)
-            },
-        )
-        return {
-            "best_objective": objective(best),
-            "best_params_sha256": _canonical_sha256(best),
-            "evaluation_count": evaluation_count,
-            "history_best_params_sha256": [
-                _canonical_sha256(item["best_params"]) for item in history
-            ],
-            "history_best_rewards": [item["best_reward"] for item in history],
-            "returned_reward": reward,
-        }
 
     actual = {
         "unit_parameters": unit_parameters,
@@ -107,10 +74,6 @@ def test_optimization_math_and_seeded_search_match_golden(
             inputs["objectives"],
             inputs["constraints"],
         ),
-        "search": {
-            "ga": run_search(run_ga, search["ga_seed"]),
-            "pso": run_search(run_pso, search["pso_seed"]),
-        },
     }
 
     assert _clean(actual) == contract["expected"]

@@ -37,14 +37,18 @@ def test_busy_restore_does_not_replace_running_turn_memory(isolated_container):
             assert started.wait(10)
             before = memory.snapshot()
             checkpoint = isolated_container.session_repository.get_checkpoint("restore-race")
+            running_turn = isolated_container.session_repository.get_turn("race-turn")
             response = app.test_client().post("/api/sessions/restore-race/restore")
-            assert response.status_code == 409
-            assert response.headers["Retry-After"] == "5"
+            assert response.status_code == 200
+            assert response.json["status"] == "success"
+            assert response.json["conversation_history"] == before["conversation_history"]
+            assert response.json["last_turn_status"] == "running"
             assert registry.get("restore-race") is memory
             assert memory.snapshot() == before
             assert (
                 isolated_container.session_repository.get_checkpoint("restore-race") == checkpoint
             )
+            assert isolated_container.session_repository.get_turn("race-turn") == running_turn
         finally:
             finish.set()
         assert turn.result(timeout=10).status_code == 200

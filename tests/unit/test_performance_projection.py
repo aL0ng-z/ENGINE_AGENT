@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -93,7 +94,9 @@ def test_projection_requires_complete_raw_post_and_targets() -> None:
     )
 
 
-def test_compressor_post_result_uses_projection_and_preserves_raw(monkeypatch) -> None:
+def test_compressor_post_result_uses_projection_and_preserves_raw(
+    monkeypatch, isolated_container
+) -> None:
     raw = {"MassOut": 1.224, "PressRatio": 4.362, "IsEff2": 0.7135}
     monkeypatch.setattr(
         stage,
@@ -107,7 +110,8 @@ def test_compressor_post_result_uses_projection_and_preserves_raw(monkeypatch) -
         service,
         "current_compressor_runtime",
         lambda: SimpleNamespace(
-            settings=SimpleNamespace(
+            settings=replace(
+                isolated_container.settings,
                 cfx_solve_partitions=30,
                 cfx_min_iterations=100,
                 cfx_max_iterations=10,

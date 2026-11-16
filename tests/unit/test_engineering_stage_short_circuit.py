@@ -65,7 +65,9 @@ def test_cfd_failure_stops_all_downstream_steps():
     assert calls == ["geometry", "mesh"]
     assert result["status"] == "error"
     assert result["completed_steps"] == ["geometry"]
-    assert list(result["results"]) == ["geometry"]
+    # 失败阶段保留诊断，但不得计入完成列表或继续执行 solve/post。
+    assert list(result["results"]) == ["geometry", "mesh_pre"]
+    assert result["results"]["mesh_pre"] == {"status": "error", "message": "mesh failed"}
 
 
 def test_cfd_stopped_solve_does_not_run_post_processing():

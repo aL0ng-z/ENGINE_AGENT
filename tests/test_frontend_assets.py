@@ -81,17 +81,20 @@ def test_live_workspace_switch_preserves_sse_and_collaboration_state():
         "function syncRoutedComponent", 1
     )[0]
     assert "请等待当前任务结束后再切换部件" not in switch_body
-    assert "resetWorkspaceBoundView({preserveLiveProgress})" in switch_body
+    # 切部件始终保留共享对话的进度及协作历史，清空只发生在切会话时。
+    # 行为由 test_background_tasks_frontend 的真实 JS 场景覆盖。
+    assert "resetWorkspaceBoundView({preserveLiveProgress: true})" in switch_body
     assert "workspaceAlreadyReset: true" in switch_body
     assert "workspaceSelectionPinned = true" in switch_body
-    assert "if (isProcessing && workspaceSelectionPinned) return false" in core
+    assert "if (preserveLiveProgress && workspaceSelectionPinned) return false" in core
 
     preserve_branch = sessions.split("function resetWorkspaceBoundView", 1)[1].split(
         "function resetSessionBoundView", 1
     )[0]
     assert "if (!preserveLiveProgress)" in preserve_branch
     assert "closeProgressStream()" in preserve_branch
-    assert "resetAgentStatus()" in preserve_branch
+    assert "resetCollaborationHistory()" not in preserve_branch
+    assert "resetAgentStatus()" not in preserve_branch
     assert "rememberLiveComponentWorkspace(routedComponent, workspaceUpdate)" in progress
     assert "结果已缓存，保留用户当前查看的工作区" in progress
     assert "ensureCollaborationStatusFromResponse" in collaboration

@@ -19,6 +19,7 @@ def _followup_state(user_input: str) -> dict:
     question = "请选择要继续评估的方案"
     return {
         "component_id": "compressor",
+        "planning_mode": "deep",  # 本组验证 LLM 分类；快速模式用例显式覆盖。
         "component_state": {},
         "turn_id": "turn-current",
         "session_id": "session-current",
@@ -93,13 +94,17 @@ def test_followup_switch_llm_error_continues_original_task(monkeypatch) -> None:
     monkeypatch.setattr(coordinator, "get_memory", lambda: _Memory())
     monkeypatch.setattr(coordinator, "create_llm", lambda *_args, **_kwargs: object())
 
+    calls = []
+
     def _raise(*_args, **_kwargs):
+        calls.append("classify")
         raise RuntimeError("分类模型不可用")
 
     monkeypatch.setattr(coordinator, "track_llm_call", _raise)
 
     result = coordinator.coordinator_node(state)
 
+    assert calls == ["classify"]
     assert result["target_agent"] == AgentNames.EVALUATION_EXPERT
     assert result["next_action"] == EdgeConditions.TO_EVALUATION
     assert result["pending_agent"] == AgentNames.EVALUATION_EXPERT
@@ -117,6 +122,7 @@ def test_valid_followup_cancel_clears_both_pending_fields(monkeypatch) -> None:
 
     result = coordinator.coordinator_node(state)
 
+    assert len(prompts) == 1
     assert result["pending_agent"] is None
     assert result["pending_interaction"] is None
     assert result["next_action"] == EdgeConditions.TO_END
@@ -160,6 +166,7 @@ def test_valid_followup_task_switch_clears_both_pending_fields(monkeypatch) -> N
 
     result = coordinator.coordinator_node(state)
 
+    assert len(prompts) == 1
     assert result["pending_agent"] is None
     assert result["pending_interaction"] is None
 

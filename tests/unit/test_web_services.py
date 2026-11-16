@@ -330,7 +330,13 @@ def test_factory_registers_six_real_blueprints_and_injected_extensions(tmp_path)
         "engine_agent_sessions",
         "engine_agent_simulation",
     }
-    assert len(list(application.url_map.iter_rules())) == 30
+    # 验证新增配置入口的归属和读写方法，不以路由总数代替公开接口合同。
+    runtime_routes = [
+        rule for rule in application.url_map.iter_rules() if rule.rule == "/api/config/runtime"
+    ]
+    assert len(runtime_routes) == 1
+    assert runtime_routes[0].endpoint == "engine_agent_config.runtime_settings"
+    assert runtime_routes[0].methods - {"HEAD", "OPTIONS"} == {"GET", "PATCH"}
     assert "/api/progress/<session_id>/snapshot" in {
         rule.rule for rule in application.url_map.iter_rules()
     }
@@ -2097,12 +2103,17 @@ def test_chat_persists_user_and_accepted_checkpoint_before_workflow_failure(tmp_
 
     restarted = create_application_container(settings)
     restored_app = create_app({"TESTING": True}, container=restarted, initialize=False)
+    restored_memory = restarted.session_registry.get("durable-failure")
+    before_restore = restored_memory.snapshot()
     restored = restored_app.test_client().post("/api/sessions/durable-failure/restore")
     assert restored.status_code == 200
     assert restored.get_json()["conversation_history"][0]["content"] == ("persist before the LLM")
-    restored_state = restored_app.extensions["engine_agent.web_services"].state.sessions[
-        "durable-failure"
-    ]["state"]
+    # 冷启动从持久 checkpoint 恢复；只读接口不得改写它或会话内容。
+    restored_checkpoint = restarted.session_repository.get_checkpoint("durable-failure")
+    assert restored_checkpoint == terminal_checkpoint
+    assert restored_memory.snapshot() == before_restore
+    assert restarted.session_repository.get_turn(turn_id) == terminal_turn
+    restored_state = restored_checkpoint["state"]
     assert restored_state["turn_id"] == turn_id
     assert restored_state["user_input"] == "persist before the LLM"
 
@@ -2146,6 +2157,8 @@ def test_waiting_checkpoint_survives_application_restart(tmp_path):
 
     restarted = create_application_container(settings)
     restored_app = create_app({"TESTING": True}, container=restarted, initialize=False)
+    restored_memory = restarted.session_registry.get("durable-waiting")
+    before_restore = restored_memory.snapshot()
     restored = restored_app.test_client().post("/api/sessions/durable-waiting/restore")
     assert restored.status_code == 200
     continuation = restored.get_json()["continuation"]
@@ -2153,9 +2166,11 @@ def test_waiting_checkpoint_survives_application_restart(tmp_path):
     assert continuation["resumable"] is True
     assert continuation["pending_agent"] == "design_expert"
     assert continuation["user_question"] == "Which pressure ratio?"
-    restored_state = restored_app.extensions["engine_agent.web_services"].state.sessions[
-        "durable-waiting"
-    ]["state"]
+    restored_checkpoint = restarted.session_repository.get_checkpoint("durable-waiting")
+    assert restored_checkpoint == checkpoint
+    assert restored_memory.snapshot() == before_restore
+    assert restarted.session_repository.get_turn(turn_id)["status"] == "waiting"
+    restored_state = restored_checkpoint["state"]
     assert restored_state["waiting_for_user"] is True
     assert restored_state["pending_agent"] == "design_expert"
 

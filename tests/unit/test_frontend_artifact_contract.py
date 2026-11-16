@@ -53,7 +53,11 @@ def test_session_switch_uses_one_reset_boundary_and_invalidates_stale_views():
     assert sessions.count("resetSessionBoundView();") == 2
     assert "activeProgressTurnId = null" in sessions
     assert "resetVisualizationState()" in sessions
-    assert "resetAgentStatus()" in sessions
+    session_reset = sessions.split("function resetSessionBoundView()", 1)[1].split(
+        "async function persistedSessionExists", 1
+    )[0]
+    assert "resetCollaborationHistory()" in session_reset
+    assert "resetDisplayedMessages()" in session_reset
     assert "isCurrentSessionView(savedSessionId, restoredEpoch)" in sessions
     assert "options.skipExistenceCheck === true" in sessions
     assert "skipExistenceCheck: true" in _asset("core.js")

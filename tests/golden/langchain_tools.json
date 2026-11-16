@@ -566,7 +566,7 @@
     },
     {
       "input_schema": {
-        "description": "检查指定方案的CFD仿真文件状态\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划仿真执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（可选，用于确定方案总数）\n- task_id (str): 设计任务ID（可选，与 version 一起精确查询）\n- version (int): 设计版本号（可选）\n\n返回值：\n包含文件状态和可执行任务的字典",
+        "description": "检查指定方案已有CFD文件状态；不代表环境预检，环境检查请用compressor_preflight_tool。\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划仿真执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- csv_path (str): CSV文件路径（可选，用于确定方案总数）\n- task_id (str): 设计任务ID（可选，与 version 一起精确查询）\n- version (int): 设计版本号（可选）\n\n返回值：\n包含文件状态和可执行任务的字典",
         "properties": {
           "csv_path": {
             "default": null,
@@ -841,7 +841,7 @@
     },
     {
       "input_schema": {
-        "description": "检查指定方案的结构强度分析文件状态\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划结构强度分析执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- task_id (str): 设计任务ID（可选，与 version 一起精确查询）\n- version (int): 设计版本号（可选）\n\n返回值：\n包含文件状态和可执行任务的字典",
+        "description": "检查已有结构强度分析文件状态；不代表环境预检，环境检查请用compressor_preflight_tool。\n\n**功能说明**：\n- 检测方案的各阶段文件是否存在\n- 判断可以从哪个阶段开始执行\n- 用于智能规划结构强度分析执行路径\n\n参数说明：\n- scheme_index (int): 方案索引（1-indexed，默认1）\n- task_id (str): 设计任务ID（可选，与 version 一起精确查询）\n- version (int): 设计版本号（可选）\n\n返回值：\n包含文件状态和可执行任务的字典",
         "properties": {
           "scheme_index": {
             "default": 1,

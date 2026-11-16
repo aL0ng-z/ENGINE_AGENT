@@ -1,3 +1,35 @@
+# 既有测试失败清理验收（2026-11-16）
+
+本轮按用户要求修复测试替身和过时断言，并移除GA/PSO固定种子搜索快照。没有修改业务实现，也没有通过新增skip/xfail绕过断言。下方原有22项失败的记录属于历史基线，当前状态以本节为准。
+
+| 原失败数 | 范围 | 当前验证要求与处理 |
+| --- | --- | --- |
+| 4 | 结构发布3项、性能投影1项 | 结构替身补可选rotation_speed，实际执行发布成功/发布失败恢复/结果落位检查；性能投影使用完整Settings，仍要求CFD原始数据不被演示投影覆盖 |
+| 2 | 涡轮默认值、优化目标 | 未指定核数/迭代数由请求配置提供，既有真实入口测试验证显式参数优先；效率为单侧下限且继续最大化，流量/膨胀比为双侧约束，并验证偏离目标的反例 |
+| 2 | 批处理上下文 | 子线程继承本次实际绑定的runtime与execution，使用请求Settings；离开绑定后ContextVar复位 |
+| 1 | CFD失败短路 | 网格失败保留诊断，不计入完成步骤，solve/post不得被调用 |
+| 3 | 非法追问分类 | 显式deep模式，真实执行分类结果校验，非法JSON/非布尔值继续原任务；相邻模型异常/取消/切任务测试也要求确实调用替身模型，fast模式仍禁止调用模型 |
+| 2 | 前端切工作区/切会话 | 切部件保留共享对话SSE与协作历史，切会话清理；同步静态边界断言，并加强既有真实JS场景中的SSE、消息清理及视图重置检查 |
+| 1 | 运行中恢复 | 支持只读200响应，恢复前后内存对象、会话内容、checkpoint和运行轮次不得改变 |
+| 2 | 重启恢复 | 验证冷启动读取持久checkpoint与会话，返回正确历史和等待续接信息；读操作不改变checkpoint、轮次或会话内容，不再依赖立即创建内部Web缓存 |
+| 1 | Web路由 | 验证六个蓝图与注入对象，新增配置入口的归属和GET/PATCH方法；完整路由集合继续由既有route golden检查 |
+| 2 | 工具schema与SSE golden | 工具仅同步两处“文件检查不等于环境预检”的说明，参数结构未变；SSE补timestamp且验证真实传输保留生产者时间 |
+| 1 | GA/PSO seeded golden | 按用户要求移除搜索轨迹断言及对应数据，保留同一用例中的参数往返、指标归一化与奖励数学golden；算法实现未改 |
+| 1 | 根目录白名单 | 保留检查；工作区已有output/playwright目录，不在允许根目录集合内，本次未删除目录或放宽白名单 |
+
+验证过程：定向48个不同用例通过；中间修正一次测试配置参数错误。首次全仓尝试发现两份JSON的CRLF格式问题，已中止该轮并改为仓库要求的LF，canonical JSON定向1项通过，随后重新执行完整非外部全仓。
+
+最终完整运行命令为 `C:\Users\DTRC-ZXL\miniconda3\envs\turbo-agent\python.exe -B -X utf8 -m pytest -q`，结果：**2149 passed、1 failed、6 skipped、3 deselected、1 warning，192.90秒**。相较原2128通过的基线，20项测试维护问题已通过，原GA/PSO混合用例保留的数学部分也通过；未新增测试用例或跳过标记。
+
+- 唯一失败：`tests/contract/test_release_boundaries.py::test_checkout_root_contains_no_cache_legacy_or_machine_local_assets`。本地根目录已有 `output/`，其下为一个空的 `playwright/` 子目录；该顶层名称不在白名单。未删除本地目录，也未改变测试边界。
+- 6项跳过：设计发布链接目录保护1项、RunManager发布链接产物保护1项、runtime/legacy目录越界保护2项、会话文件链接保护1项、存储清理链接保护1项。均在创建符号链接时因本Windows账户权限不足跳过，包含WinError 1314；这些场景仍属未完成验证。
+- 3项deselected：入口主动排除external_assets；`tests/external`目录本来不纳入本次非外部基线，不将这些项目计入6项跳过。1项warning来自trustcall对LangGraph Send的弃用导入。
+- 完整日志：`tmp/test-contract-refresh-20261116/full-pytest.txt`；中止尝试：同目录 `interrupted-pytest.txt`。全仓后仅更新文档，未改代码或再跑完整全仓。
+
+边界：仅使用turbo-agent、临时数据、受控替身及真实本地Python/JS组件；不执行真实LLM、模型权重或商业求解器。Windows符号链接权限用例仍保留，未通过修改账户权限或跳过条件回避验证。
+
+---
+
 # 三项新增审查缺陷修复验收（2026-11-16）
 
 ## 当前状态

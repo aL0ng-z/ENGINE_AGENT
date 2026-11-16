@@ -3009,9 +3009,11 @@ def test_turbine_simulation_contract_defaults_to_selected_design_without_optimiz
 
     assert payload.run_optimization is False
     assert payload.params_66d == params
-    assert payload.cores == 40
-    assert payload.maximum_iterations == 30
-    pipeline_settings = PipelineSettings(_env_file=tmp_path / ".env")
+    # 未指定的求解控制值在执行时取请求 Settings，不冻结为旧的 40 核。
+    # test_runtime_settings 的真实入口合同另验证配置继承及显式参数优先。
+    assert payload.cores is None
+    assert payload.maximum_iterations is None
+    pipeline_settings = PipelineSettings(_env_file=tmp_path / ".env", _environment={})
     assert pipeline_settings.minimum_iterations == 30
     assert pipeline_settings.maximum_iterations == 30
 
@@ -3581,7 +3583,7 @@ def test_whole_engine_conditional_optimization_uses_overall_targets_and_updates_
     ] == optimized_turbine_params
 
 
-def test_turbine_optimization_objective_matches_all_three_overall_targets() -> None:
+def test_turbine_optimization_matches_flow_ratio_and_maximizes_efficiency() -> None:
     from engine_agent.engineering.turbine.optimization.problem import (
         TurbineDesignProblem,
     )
@@ -3601,12 +3603,32 @@ def test_turbine_optimization_objective_matches_all_three_overall_targets() -> N
         "expansion_ratio": 2.1,
         "efficiency": 0.87,
     }
-    efficiency_too_high = {**exact, "efficiency": 0.95}
+    higher_efficiency = {**exact, "efficiency": 0.95}
+    exact_details = problem.objective_details(exact)
+    improved_details = problem.objective_details(higher_efficiency)
 
-    assert problem.objective_details(exact)["objective"] == pytest.approx(0.0)
+    # 效率目标是单侧下限；超过目标应继续获得收益，不能被罚为不可行。
+    assert exact_details["objective"] == pytest.approx(-0.87)
+    assert exact_details["penalty"] == 0.0
     assert problem.constraint_violation(exact)["feasible"] is True
-    assert problem.objective_details(efficiency_too_high)["objective"] > 0.0
-    assert problem.constraint_violation(efficiency_too_high)["feasible"] is False
+    assert improved_details["objective"] < exact_details["objective"]
+    assert improved_details["efficiency_relative_error"] == 0.0
+    assert improved_details["penalty"] == 0.0
+    assert problem.constraint_violation(higher_efficiency)["feasible"] is True
+
+    # 流量和膨胀比仍为双侧目标；效率低于容差也必须受到约束。
+    for changed in (
+        {"mass_flow": 0.80},
+        {"mass_flow": 0.96},
+        {"expansion_ratio": 1.9},
+        {"expansion_ratio": 2.3},
+        {"efficiency": 0.80},
+    ):
+        off_target = {**exact, **changed}
+        assert problem.constraint_violation(off_target)["feasible"] is False
+        details = problem.objective_details(off_target)
+        assert details["penalty"] > 0.0
+        assert details["objective"] > exact_details["objective"]
 
 
 def test_unambiguous_component_deep_mode_uses_validated_local_plan(monkeypatch) -> None:

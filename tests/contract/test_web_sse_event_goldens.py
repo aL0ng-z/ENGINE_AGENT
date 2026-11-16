@@ -125,6 +125,7 @@ ENGINEERING_SAMPLES = {
         "thinking_type": "info",
         "token_usage": {"total": 3},
         "total_schemes": 3,
+        "timestamp": "2026-11-16T09:30:00+08:00",
         "version": 2,
         "viz_type": "cfd",
         "visualization_url": "http://127.0.0.1:5002/?artifact_id=a_1111111111111111",
@@ -308,6 +309,9 @@ def test_engineering_event_schema_through_real_progress_sse(schema_id, tmp_path)
             assert response.headers[name] == expected
         event = _sse_events(response)[0]
         _assert_schema(event, schema_id)
+        if "timestamp" in ENGINEERING_SAMPLES[schema_id]:
+            # 续传/恢复使用生产者时间；经过 SSE 适配不能重写或丢弃。
+            assert event["timestamp"] == ENGINEERING_SAMPLES[schema_id]["timestamp"]
     finally:
         response.close()
         services.progress.remove(session_id)

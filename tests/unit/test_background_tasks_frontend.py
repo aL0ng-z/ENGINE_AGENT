@@ -312,13 +312,15 @@ const nodes = new Map(['backgroundTasks','backgroundTaskList','collaborationTime
     'currentTaskDisplay','componentSelector'].map(id=>[id,new Element()]));
 let task = {task_id:'task_A',status:'running',goal:'工程任务',updated_at:'v1',
     agent_event:{sequence:1,active_agent:'compressor.geometry'}};
+let closedStreams=0, clearedMessages=0, resetViews=0;
 const context = vm.createContext({
     sessionId:'owner',isProcessing:false,activeComponentId:'performance',workspaceSelectionPinned:false,
     COMPONENT_CONFIG:{performance:{},compressor:{},turbine:{},combustion:{}},
     activeProgressTurnId:'turn_main',liveComponentWorkspaceCache:new Map(),console,Date,
     sessionStorage:{setItem(){}},persistActiveSession(){},updateComponentWorkspace(){},
     renderLiveComponentWorkspace(){return true;},replaceLiveComponentWorkspaces(){return [];},
-    resetVisualizationState(){},renderMarkdownSafe:x=>x,addMessage(){},
+    closeProgressStream(){closedStreams++;},resetDisplayedMessages(){clearedMessages++;},
+    resetVisualizationState(){resetViews++;},renderMarkdownSafe:x=>x,addMessage(){},
     tryRestoreSession:async(_sid,options)=>{assert.equal(options.preserveLiveProgress,true);return true;},
     handleNativeAgentStatus(){nodes.get('collaborationTimeline').innerHTML='正在生成几何';},
     finalizeAgentWorkflowStatus(){},
@@ -341,6 +343,7 @@ vm.runInContext(sessions.slice(resetStart,resetEnd),context);
 (async()=>{
     // 同一事件序号不会再次补绘，必须在切部件时保留原进度。
     for (const [index,status] of ['running','waiting','queued','stopping','completed','partial'].entries()) {
+        context.isProcessing=index%2===0;
         task={...task,status,updated_at:status};
         await context.pollBackgroundTasks();
         const before=nodes.get('collaborationTimeline').innerHTML;
@@ -349,8 +352,15 @@ vm.runInContext(sessions.slice(resetStart,resetEnd),context);
         await context.pollBackgroundTasks();
         assert.equal(nodes.get('collaborationTimeline').innerHTML,before);
         assert.equal(nodes.get('currentTaskDisplay').style.display,undefined);
-        if (context.hasActiveBackgroundTasks()) assert.equal(context.syncRoutedComponent('combustion'),false);
+        if (context.isProcessing || context.hasActiveBackgroundTasks()) {
+            assert.equal(context.syncRoutedComponent('combustion'),false);
+        }
         assert.equal(context.activeComponentId,next);
+        assert.equal(context.sessionId,'owner');
+        assert.equal(context.activeProgressTurnId,'turn_main');
+        assert.equal(closedStreams,0);
+        assert.equal(clearedMessages,0);
+        assert.equal(resetViews,index+1);
     }
     context.sessionId='another';
     assert.equal(context.hasActiveBackgroundTasks(),false);
@@ -358,6 +368,9 @@ vm.runInContext(sessions.slice(resetStart,resetEnd),context);
     assert.equal(nodes.get('collaborationTimeline').innerHTML,'');
     assert.equal(nodes.get('currentTaskDisplay').style.display,'none');
     assert.equal(context.activeProgressTurnId,null);
+    assert.equal(closedStreams,1);
+    assert.equal(clearedMessages,1);
+    assert.equal(resetViews,7);
     console.log('component-switch-verified');
 })().catch(error=>{console.error(error);process.exitCode=1});
 """

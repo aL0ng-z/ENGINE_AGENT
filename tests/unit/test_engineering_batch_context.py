@@ -42,7 +42,7 @@ def test_cfd_batch_workers_inherit_bound_runtime_and_execution(monkeypatch, tmp_
             )
 
     monkeypatch.setattr(cfd_batch, "run_single_case", fake_worker)
-    with runtime.bind(execution):
+    with runtime.bind(execution) as bound:
         cfd_batch.run_in_batches(
             1,
             3,
@@ -52,8 +52,10 @@ def test_cfd_batch_workers_inherit_bound_runtime_and_execution(monkeypatch, tmp_
         )
 
     assert {item[0] for item in observations} == {1, 2}
-    assert all(item[1] is runtime for item in observations)
+    assert bound.runtime.settings is execution.metadata["settings"]
+    assert all(item[1] is bound.runtime for item in observations)
     assert all(item[2] is execution for item in observations)
+    assert current_engineering_context(required=False) is None
 
 
 def test_structural_batch_workers_inherit_bound_runtime_and_execution(
@@ -82,7 +84,7 @@ def test_structural_batch_workers_inherit_bound_runtime_and_execution(
         return {"status": "success"}
 
     monkeypatch.setattr(structural_step, "run_single_structural_case", fake_worker)
-    with runtime.bind(execution):
+    with runtime.bind(execution) as bound:
         result = structural_step.run_structural_batch(
             [1, 2],
             "20260720_190000",
@@ -91,5 +93,7 @@ def test_structural_batch_workers_inherit_bound_runtime_and_execution(
 
     assert result == {1: {"status": "success"}, 2: {"status": "success"}}
     assert {item[0] for item in observations} == {1, 2}
-    assert all(item[1] is runtime for item in observations)
+    assert bound.runtime.settings is execution.metadata["settings"]
+    assert all(item[1] is bound.runtime for item in observations)
     assert all(item[2] is execution for item in observations)
+    assert current_engineering_context(required=False) is None

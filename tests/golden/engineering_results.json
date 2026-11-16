@@ -327,44 +327,6 @@
         5.3052267974,
         -0.01471000162
       ],
-      "search": {
-        "ga": {
-          "best_objective": 1.938639372397,
-          "best_params_sha256": "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
-          "evaluation_count": 24,
-          "history_best_params_sha256": [
-            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
-            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
-            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb",
-            "865f41e9c1c7b56d6c707efd6d45a4e2d6f90f99c76e3fd09c0ca02a9dbe7adb"
-          ],
-          "history_best_rewards": [
-            -1.938639372397,
-            -1.938639372397,
-            -1.938639372397,
-            -1.938639372397
-          ],
-          "returned_reward": -1.938639372397
-        },
-        "pso": {
-          "best_objective": 1.565624721433,
-          "best_params_sha256": "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a",
-          "evaluation_count": 24,
-          "history_best_params_sha256": [
-            "87378b701b27d895022c66175527754dbcd6f460e8845790b9ee73d3f528a56c",
-            "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a",
-            "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a",
-            "62bf2fca75a69130ef624d928f947d88a9e6f38097d8f7cf5c9ee7ae2fbe3c0a"
-          ],
-          "history_best_rewards": [
-            -2.127423383391,
-            -1.565624721433,
-            -1.565624721433,
-            -1.565624721433
-          ],
-          "returned_reward": -1.565624721433
-        }
-      },
       "unit_parameters": [
         0.49992520642,
         0.499797593312,
@@ -446,60 +408,6 @@
         "IsEff2": 0.86,
         "MassOut": 0.84,
         "PressRatio": 4.7
-      },
-      "search": {
-        "ga_seed": 17,
-        "generations": 3,
-        "initial_unit": [
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9,
-          0.9
-        ],
-        "population_size": 6,
-        "pso_seed": 23,
-        "target_unit": [
-          0.1,
-          0.14,
-          0.18,
-          0.22,
-          0.26,
-          0.3,
-          0.34,
-          0.38,
-          0.42,
-          0.46,
-          0.5,
-          0.54,
-          0.58,
-          0.62,
-          0.66,
-          0.7,
-          0.74,
-          0.78,
-          0.82,
-          0.86,
-          0.9,
-          0.94
-        ]
       }
     }
   },
