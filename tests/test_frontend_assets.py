@@ -201,7 +201,7 @@ def test_shared_planning_mode_control_is_sent_and_restored_per_session():
     assert "setPlanningMode('deep');" not in sessions
 
 
-def test_full_access_mode_button_is_session_scoped_sent_and_restored():
+def test_full_access_mode_button_is_session_scoped_saved_and_restored():
     web_root = PROJECT_ROOT / "src" / "engine_agent" / "web"
     template = (web_root / "templates" / "index_multi_agent.html").read_text(
         encoding="utf-8"
@@ -226,8 +226,7 @@ def test_full_access_mode_button_is_session_scoped_sent_and_restored():
     assert "engine_agent_full_access_mode_${targetSessionId}" in core
     assert "async function toggleFullAccessMode()" in core
     assert "'/api/sessions/save'" in core
-    assert "full_access_mode: fullAccessMode" in progress
-    assert "data.full_access_mode" in progress
+    assert "full_access_mode" not in progress
     assert "Boolean(data.full_access_mode)" in sessions
     assert "setFullAccessMode(false, {persist: false})" in sessions
 

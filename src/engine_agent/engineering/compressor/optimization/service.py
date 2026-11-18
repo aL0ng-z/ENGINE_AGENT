@@ -289,6 +289,8 @@ def optimize_blade_simple(
     evaluate_many = _unit_batch_evaluator(runtime, context)
     initial_unit = params_to_unit(actual_initial)
     measured_initial = evaluate_many([initial_unit])[0]
+    if not ObjectivePolicy.is_valid_performance(measured_initial):
+        raise ValueError("initial centrifugal design prediction contains missing or non-finite metrics")
     if initial_performance is not None:
         provided = {field: float(initial_performance[field]) for field in PERFORMANCE_FIELDS}
         if not all(math.isfinite(value) for value in provided.values()):
@@ -372,6 +374,8 @@ def optimize_blade_simple(
                     "constraint_violation": feasibility["total_violation"],
                     "constraint_details": feasibility["constraints"],
                 }
+            if not policy.is_valid_performance(result["performance"]):
+                raise RuntimeError("优化未产生三个性能指标均为有限数值的候选方案")
             result["status"] = "success"
             result["success"] = True
             result["constraint_mode"] = policy.constraint_mode

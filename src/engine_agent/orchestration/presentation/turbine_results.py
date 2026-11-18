@@ -310,16 +310,20 @@ def turbine_summary_message(
             )
         condition = result.get("cfd_design_point")
         if isinstance(condition, Mapping):
+            accepted = condition.get("accepted") and provenance["eligible_for_acceptance"]
+            lines.append(f"- CFD 验收{'通过' if accepted else '未通过'}。")
             convergence = condition.get("convergence")
             if isinstance(convergence, Mapping):
                 lines.append(
-                    f"- CFD验收：{'通过' if condition.get('accepted') and provenance['eligible_for_acceptance'] else '未通过'}；"
-                    f"最终最大 RMS {display_number(convergence.get('final_max_rms'))}，"
+                    f"- 最终最大 RMS {display_number(convergence.get('final_max_rms'))}，"
                     f"质量不平衡率 "
                     f"{display_percent_fraction(convergence.get('mass_imbalance_rel'))}。"
                 )
-                if convergence.get("failure_reason"):
-                    lines.append(f"- 收敛诊断：{convergence['failure_reason']}")
+            reason = condition.get("rejection_reason")
+            if not reason and isinstance(convergence, Mapping):
+                reason = convergence.get("failure_reason")
+            if reason:
+                lines.append(f"- 验收未通过的原因是 {reason}。")
         if source == "surrogate":
             lines.append("- 当前未取得可用CFD性能，以上为代理模型预测值。")
         elif source != "cfd":
@@ -328,6 +332,18 @@ def turbine_summary_message(
         if isinstance(demo, Mapping):
             lines.extend(turbine_performance_lines("演示数据（不参与 CFD 验收）：", demo))
     elif action == "characteristic":
+        if "characteristic_condition_count" in result:
+            accepted = result["characteristic_accepted_count"]
+            total = result["characteristic_condition_count"]
+            lines = [f"涡轮特性线工况通过 CFD 验收 {accepted}/{total} 个。"]
+            condition = result.get("cfd_design_point")
+            if isinstance(condition, Mapping):
+                lines.append(
+                    f"- 设计点{'通过' if condition.get('accepted') else '未通过'} CFD 验收。"
+                )
+            if result.get("execution_status") == "stopped":
+                lines.append("- 仿真已停止，已完成的工况和诊断产物已保留。")
+            return "\n".join(lines)
         return characteristic_summary_message("turbine", result)
     elif action == "visualize":
         schemes = result.get("visualized_scheme_indices")

@@ -14,6 +14,16 @@ from engine_agent.platform.run_manager import RunManager, validate_artifact_id
 _USABLE_ARTIFACT_STATUSES = frozenset({"published", "ready", "available"})
 
 
+def viewer_artifact_type(record) -> str | None:
+    if record.get("is_directory"):
+        kind = str(record.get("kind") or "")
+        if kind in {"cfd", "structural"}:
+            return kind
+        if kind.endswith("_structural_results"):
+            return "structural"
+    return None
+
+
 class ArtifactService:
     def __init__(
         self,
@@ -106,9 +116,8 @@ class ArtifactService:
             return None
         path, record = resolved
         if (
-            not record.get("is_directory")
-            or record.get("session_id") != session_id
-            or record.get("kind") not in {"cfd", "structural"}
+            record.get("session_id") != session_id
+            or viewer_artifact_type(record) is None
         ):
             return None
         try:

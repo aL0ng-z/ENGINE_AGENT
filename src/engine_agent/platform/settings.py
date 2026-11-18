@@ -723,11 +723,34 @@ def load_settings(
     )
 
 
+def load_project_settings(
+    environ: Mapping[str, str] | None = None,
+    *,
+    project_root: str | os.PathLike[str] | None = None,
+) -> Settings:
+    """Load project settings, with process variables taking precedence over .env."""
+    root = (
+        discover_project_root()
+        if project_root is None
+        else Path(project_root).expanduser().resolve()
+    )
+    if environ is None:
+        from dotenv import dotenv_values
+
+        source = dict(os.environ)
+        for name, value in dotenv_values(root / ".env").items():
+            if name not in source and value is not None:
+                source[name] = value
+        environ = source
+    return Settings.from_env(environ, project_root=root)
+
+
 __all__ = [
     "LegacyEnvironmentVariableWarning",
     "Settings",
     "SettingsError",
     "discover_project_root",
+    "load_project_settings",
     "load_settings",
     "resolve_environment_value",
 ]

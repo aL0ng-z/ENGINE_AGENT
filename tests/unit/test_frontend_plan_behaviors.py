@@ -42,6 +42,7 @@ const seen = [];
 let chosenMode = 'deep';
 const context = vm.createContext({
     sessionRestoreRequest: 0, sessionViewEpoch: 0, sessionId: 'restored',
+    fullAccessModeUpdateVersion: 0, isFullAccessModeSaving: () => false,
     activeComponentId: 'compressor', COMPONENT_CONFIG: {compressor: {}},
     PLANNING_MODES: ['fast', 'deep'], SESSION_ID_PATTERN: /^[a-z]+$/,
     sessionStorage: {getItem() { return null; }, setItem() {}},

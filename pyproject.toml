@@ -29,6 +29,7 @@ dependencies = [
     "pymoo==0.6.1.6",
     "scipy==1.17.1",
     "shapely==2.1.2",
+    "geomdl==5.4.0",
     "gmsh==4.15.2",
     "CoolProp==8.0.0",
     "openpyxl==3.1.5",

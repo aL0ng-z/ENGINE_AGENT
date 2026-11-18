@@ -77,7 +77,6 @@ def handle_chat(*, interactive=False):
         language=language,
         workspace_component_id=workspace_component_id,
         planning_mode=planning_mode,
-        full_access_mode=raw_full_access_mode,
     )
     try:
         with services.runtime_config.use_workflow() as workflow:

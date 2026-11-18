@@ -78,7 +78,12 @@ def _design_handler(
     })
     if "seed" not in payload.model_fields_set:
         payload = payload.model_copy(update={"seed": secrets.randbits(32)})
-    run = begin_component_run(context, component_id=COMPONENT_ID, kind="design")
+    run = begin_component_run(
+        context,
+        component_id=COMPONENT_ID,
+        kind="design",
+        metadata={"generation_seed": payload.seed},
+    )
     try:
         context.report(
             type="progress",
@@ -110,6 +115,7 @@ def _design_handler(
             run,
             result_name="turbine_design",
             include_all_files=True,
+            result_metadata={"generation_seed": payload.seed},
         )
         message = f"涡轮目标驱动生成式设计完成，已从 {result.generated_count} 个候选中选定方案。"
         context.report(
@@ -137,6 +143,7 @@ def _design_handler(
                     "candidate_count": payload.candidate_count,
                     "batch_size": max(payload.batch_size, payload.candidate_count),
                     "sampling_steps": payload.sampling_steps,
+                    "seed": payload.seed,
                 },
                 "candidates": candidates,
                 "selected_scheme_index": 1,

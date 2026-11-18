@@ -237,6 +237,7 @@ class Element {
     addEventListener(name, fn) {this.listeners[name] = fn;}
 }
 const panel = new Element(), list = new Element(), timers = new Map(), listeners = {};
+const requests = [];
 let timerId = 0, queries = 0, restored = [], fail = true, tasks = [
     {task_id:'task_A',status:'completed',goal:'geometry',updated_at:'v1',messages:[]}
 ];
@@ -248,7 +249,7 @@ const context = vm.createContext({
     document:{createElement:()=>new Element(),getElementById:id=>id==='backgroundTaskList'?list:panel},
     renderMarkdownSafe:x=>x, addMessage(){}, replaceLiveComponentWorkspaces(){return [];},
     renderLiveComponentWorkspace(){}, artifactUrlFromPayload(){return null;},
-    fetch:async()=>({ok:true,json:async()=>({tasks,component_workspaces:{}})}),
+    fetch:async url=>{requests.push(url);return {ok:true,json:async()=>({tasks,component_workspaces:{}})};},
     fetchPersistedSimulationRuns:async()=>{queries++;if(fail)throw Error('temporary 503');return [{run_id:'current'}];},
     restoreSimulationRuns:runs=>restored.push(runs)
 });
@@ -269,17 +270,41 @@ async function fire(expectedDelay) {
     await context.pollBackgroundTasks();assert.equal(queries,5);
 
     // 活跃任务不受终态三次同步上限限制，产物故障时仍更新任务状态。
-    tasks=[{...tasks[0],status:'running',updated_at:'v2'}];fail=true;
+    tasks=[{...tasks[0],status:'running',updated_at:'v2',revision:2}];fail=true;
     await context.pollBackgroundTasks();
     for(let i=0;i<5;i++)await fire(2000);
     assert.equal(timers.size,1);
-    tasks=[{...tasks[0],status:'completed',updated_at:'v3'}];fail=false;
+    tasks=[{...tasks[0],status:'completed',revision:3,message:'结果已更新'}];fail=false;
     await fire(2000);assert.equal(timers.size,0);
     assert.ok(list.children[0].children[0].textContent.includes('已完成'));
+    assert.ok(list.children[0].children[3].innerHTML.includes('结果已更新'));
+
+    // 空增量保留现有卡片，焦点刷新在增量请求飞行中仍读取完整快照。
+    const completed=tasks;
+    tasks=[];
+    await context.pollBackgroundTasks({restart:false});
+    assert.ok(requests.at(-1).includes('&since=v2'));
+    assert.equal(panel.hidden,false);
+    let resolveDelta;
+    const fetchTasks=context.fetch;
+    context.fetch=url=>{
+        requests.push(url);
+        return new Promise(resolve=>resolveDelta=resolve);
+    };
+    const delta=context.pollBackgroundTasks({restart:false});
+    assert.ok(requests.at(-1).includes('&since=v2'));
+    await listeners.focus();
+    context.fetch=fetchTasks;
+    tasks=completed;
+    resolveDelta({ok:true,json:async()=>({tasks:[],component_workspaces:{}})});
+    await delta;
+    await fire(0);
+    assert.ok(!requests.at(-1).includes('&since='));
+    assert.equal(panel.hidden,false);
 
     // 切会话时旧的终态产物请求尚未完成，不能把旧列表应用到新会话。
     let resolveOld;
-    tasks=[{...tasks[0],updated_at:'v4'}];
+    tasks=[{...tasks[0],updated_at:'v4',revision:4}];
     context.fetchPersistedSimulationRuns=()=>new Promise(resolve=>resolveOld=resolve);
     const pending=context.pollBackgroundTasks();
     await new Promise(resolve=>setImmediate(resolve));

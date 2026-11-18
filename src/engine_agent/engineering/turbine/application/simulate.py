@@ -39,7 +39,7 @@ from engine_agent.engineering.turbine.runtime import (
 from engine_agent.engineering.turbomachinery_characteristics import (
     write_wp100_characteristic,
 )
-from engine_agent.tooling.contracts import ExecutionContext, TaskResult, TaskStatus
+from engine_agent.tooling.contracts import ExecutionCancelled, ExecutionContext, TaskResult, TaskStatus
 from engine_agent.engineering.geometry_references import resolve_geometry_reference
 from engine_agent.engineering.turbine.run_control import TurbineRunControl
 from .source_inputs import parameter_source_metadata
@@ -76,6 +76,14 @@ def _condition_payload(condition: Any | None) -> dict[str, Any] | None:
             else None
         ),
     }
+
+
+def _report_published_result(context: ExecutionContext, task: TaskResult, **event: Any) -> None:
+    try:
+        context.report(**event)
+    except ExecutionCancelled as exc:
+        exc.completed_result = task
+        raise
 
 
 def _reference_characteristic_handler(
@@ -138,42 +146,7 @@ def _reference_characteristic_handler(
     csv_url = artifact_url_for_name(records, outputs.csv_path.name)
     json_url = artifact_url_for_name(records, outputs.json_path.name)
     message = f"涡轮 WP100 内置参考特性图整理完成，共 {len(rows)} 个工况点；未执行当前几何 CFD，不能用于本次 CFD 验收。"
-    context.report(
-        type="simulation_progress",
-        stage="characteristic_progress",
-        event="completed",
-        progress=100,
-        message=message,
-        component_id=COMPONENT_ID,
-        run_id=run.run_id,
-        analysis_type="characteristic",
-        target_task="turbine_characteristic",
-        scheme_index=run.run_context.scheme_index,
-        speed_fraction=1.0,
-        actual_points=len(rows),
-        successful_lines=1,
-        failed_lines=0,
-        partial_lines=0,
-        cancelled_lines=0,
-        status="success",
-        image_path=plot_url,
-        json_path=json_url,
-    )
-    context.report(
-        type="simulation_complete",
-        stage="simulation_complete",
-        progress=100,
-        message=message,
-        component_id=COMPONENT_ID,
-        run_id=run.run_id,
-        analysis_type="characteristic",
-        target_task="turbine_characteristic",
-        speed_fraction=1.0,
-        actual_points=len(rows),
-        image_path=plot_url,
-        json_path=json_url,
-    )
-    return TaskResult(
+    task = TaskResult(
         TaskStatus.SUCCESS,
         message=message,
         data={
@@ -205,6 +178,46 @@ def _reference_characteristic_handler(
             if value
         },
     )
+    _report_published_result(
+        context,
+        task,
+        type="simulation_progress",
+        stage="characteristic_progress",
+        event="completed",
+        progress=100,
+        message=message,
+        component_id=COMPONENT_ID,
+        run_id=run.run_id,
+        analysis_type="characteristic",
+        target_task="turbine_characteristic",
+        scheme_index=run.run_context.scheme_index,
+        speed_fraction=1.0,
+        actual_points=len(rows),
+        successful_lines=1,
+        failed_lines=0,
+        partial_lines=0,
+        cancelled_lines=0,
+        status="success",
+        image_path=plot_url,
+        json_path=json_url,
+    )
+    _report_published_result(
+        context,
+        task,
+        type="simulation_complete",
+        stage="simulation_complete",
+        progress=100,
+        message=message,
+        component_id=COMPONENT_ID,
+        run_id=run.run_id,
+        analysis_type="characteristic",
+        target_task="turbine_characteristic",
+        speed_fraction=1.0,
+        actual_points=len(rows),
+        image_path=plot_url,
+        json_path=json_url,
+    )
+    return task
 
 
 def _simulation_handler(
@@ -553,28 +566,44 @@ def _simulation_handler(
                     "raw_rejection_reason": cfd_condition.get("rejection_reason"),
                 }
             )
-        res_files = [item for item in run.bundle_dir.glob("cfd/**/*.res") if item.stat().st_size]
-        usable = bool(result.success or (res_files and cfd_performance))
-        stopped = result.status == "stopped"
-        status = (
-            TaskStatus.STOPPED
-            if stopped
-            else (
-                TaskStatus.SUCCESS
-                if result.success
-                else (TaskStatus.PARTIAL if usable else TaskStatus.ERROR)
+        design_accepted = bool(cfd_condition and cfd_condition["accepted"])
+        acceptance_counts = {}
+        if run_characteristic:
+            scan_conditions = [
+                item for item in result.conditions if not item.condition.is_design_point
+            ]
+            scan_accepted = sum(item.accepted for item in scan_conditions)
+            acceptance_counts = {
+                "characteristic_condition_count": len(scan_conditions),
+                "characteristic_accepted_count": scan_accepted,
+            }
+            accepted = (
+                design_accepted
+                and bool(scan_conditions)
+                and scan_accepted == len(scan_conditions)
             )
-        )
+            usable = scan_accepted > 0
+        else:
+            accepted = design_accepted
+            usable = bool(cfd_performance) and any(
+                item.is_file() and item.stat().st_size
+                for item in run.bundle_dir.glob("cfd/solve/design_point/**/*.res")
+            )
+        stopped = result.status == "stopped"
+        if stopped:
+            status = TaskStatus.STOPPED
+        elif result.success and accepted and usable:
+            status = TaskStatus.SUCCESS
+        elif result.success or usable:
+            status = TaskStatus.PARTIAL
+        else:
+            status = TaskStatus.ERROR
         records = publish_component_run(
             run,
             result_name=(
                 "turbine_characteristic_line" if run_characteristic else "turbine_simulation"
             ),
-            domain_status=(
-                "stopped"
-                if stopped
-                else "success" if result.success else "partial" if usable else "error"
-            ),
+            domain_status=status.value,
             result_metadata={
                 **source_metadata(
                     "cfd"
@@ -583,7 +612,9 @@ def _simulation_handler(
                 ),
                 "performance": cfd_performance or result.predicted_performance,
                 "cfd_design_point": cfd_condition,
-                "execution_status": "stopped" if stopped else result.status,
+                "execution_status": result.status,
+                "results_usable": usable,
+                **acceptance_counts,
                 **(
                     {
                         "demo_performance": {
@@ -602,32 +633,17 @@ def _simulation_handler(
         result_image_url = _artifact_url_ending_with(records, "performance_history.png")
         if stopped:
             message = "涡轮运行已停止，已完成工况和诊断已保留，后续工况未启动。"
-        elif result.success:
+        elif status is TaskStatus.SUCCESS:
             message = (
-                "涡轮设计点与特性线求解及后处理完成。"
+                "涡轮设计点与特性线求解、后处理及验收完成。"
                 if run_characteristic
-                else "涡轮设计点求解与后处理完成，结果已生成。"
+                else "涡轮设计点求解与后处理完成，结果通过验收。"
             )
-        elif usable:
-            message = "涡轮求解未满足全部验收判据，但已产生可用结果；诊断与后处理产物已保留。"
+        elif status is TaskStatus.PARTIAL:
+            message = "涡轮仿真未通过全部工况验收，诊断与后处理产物已保留。"
         else:
             message = f"涡轮仿真未形成可用结果：{result.message}"
-        context.report(
-            type="simulation_complete" if usable or stopped else "error",
-            stage="simulation_complete" if usable or stopped else "simulation_error",
-            progress=100 if usable or stopped else 0,
-            status=status.value,
-            message=message,
-            component_id=COMPONENT_ID,
-            run_id=run.run_id,
-            json_path=scene_url,
-            analysis_type="characteristic" if run_characteristic else "cfd",
-            performance=cfd_performance or result.predicted_performance or {},
-            target_task=("turbine_characteristic" if run_characteristic else "turbine_cfd"),
-            image_path=result_image_url,
-            label="涡轮 CFD 结果图" if result_image_url else "",
-        )
-        return TaskResult(
+        task = TaskResult(
             status,
             message=message,
             data={
@@ -661,9 +677,10 @@ def _simulation_handler(
                     else {}
                 ),
                 "cfd_design_point": cfd_condition,
+                **acceptance_counts,
                 "results_usable": usable,
                 "pipeline_status": result.status,
-                "execution_status": "stopped" if stopped else result.status,
+                "execution_status": result.status,
                 "solver": {
                     "name": "ANSYS CFX",
                     "version": "21.2",
@@ -689,7 +706,32 @@ def _simulation_handler(
                 if value
             },
         )
+        reported_complete = status is not TaskStatus.ERROR
+        _report_published_result(
+            context,
+            task,
+            type="simulation_complete" if reported_complete else "error",
+            stage="simulation_complete" if reported_complete else "simulation_error",
+            progress=100 if reported_complete else 0,
+            status=status.value,
+            message=message,
+            component_id=COMPONENT_ID,
+            run_id=run.run_id,
+            json_path=scene_url,
+            analysis_type=analysis_type,
+            performance=cfd_performance or result.predicted_performance or {},
+            target_task=target_task,
+            image_path=result_image_url,
+            label="涡轮 CFD 结果图" if result_image_url else "",
+        )
+        return task
+    except ExecutionCancelled:
+        current = run.manager.repository.get_run(run.run_id)
+        if current is not None and current["status"] == "running":
+            run.manager.transition(run.run_id, "cancelled", event_type="cancelled", stage="terminal")
+        raise
     except Exception as exc:
+        fail_component_run(run, exc)
         if monitor_group is not None:
             for monitor_case_id in monitor_cases.values():
                 try:
@@ -710,7 +752,6 @@ def _simulation_handler(
             analysis_type="characteristic" if run_characteristic else "cfd",
             target_task=("turbine_characteristic" if run_characteristic else "turbine_cfd"),
         )
-        fail_component_run(run, exc)
         return TaskResult(
             TaskStatus.ERROR,
             message=f"涡轮仿真失败：{exc}",

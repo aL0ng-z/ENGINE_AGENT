@@ -1062,9 +1062,13 @@ function connectProgressStream(turnId = null, resume = false) {
                             ['image_artifact_id'],
                             ['result_image_path', 'image_path']
                         );
+                        const computationStatus = {
+                            partial: 'partial',
+                            stopped: 'cancelled'
+                        }[data.status] || 'completed';
                         upsertSimulationRun(data, {
                             analysisType: data.analysis_type || 'cfd',
-                            computationStatus: 'completed',
+                            computationStatus,
                             resultImageUrl,
                             resultImageLabel: data.label || (
                                 data.analysis_type === 'characteristic'
@@ -1366,7 +1370,9 @@ function connectProgressStream(turnId = null, resume = false) {
                         failed: 'Failed'
                     };
                     const phaseLabels = isEn ? phaseLabelsEn : phaseLabelsZh;
-                    const phaseText = phaseLabels[taskPhase] || phaseLabels.failed;
+                    const phaseText = taskPhase === 'partial' && data.component_id === 'turbine'
+                        ? (isEn ? 'Partially complete' : '部分完成')
+                        : phaseLabels[taskPhase] || phaseLabels.failed;
                     const isCompletedPhase = taskPhase === 'completed';
                     let resultMessage = `**${taskLabel}** (${data.task_index}/${data.total_tasks}) ${phaseText}\n\n`;
                     resultMessage += data.result;
@@ -1568,8 +1574,7 @@ async function sendMessage() {
                 turn_id: turnId,
                 language: currentLanguage,
                 component_id: activeComponentId,
-                planning_mode: planningMode,
-                full_access_mode: fullAccessMode
+                planning_mode: planningMode
             })
         });
 
@@ -1590,9 +1595,6 @@ async function sendMessage() {
             );
         }
         if (data.planning_mode) setPlanningMode(data.planning_mode);
-        if (typeof data.full_access_mode === 'boolean') {
-            await setFullAccessMode(data.full_access_mode, {persist: false});
-        }
         if (data.component_id && typeof syncRoutedComponent === 'function') {
             syncRoutedComponent(data.component_id);
         }

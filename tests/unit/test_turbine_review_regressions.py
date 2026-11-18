@@ -412,3 +412,166 @@ def test_stopped_pipeline_publishes_diagnostics_and_releases_control(
         for event in c.session_repository.list_run_events(record["run_id"])
     )
     assert not runtime.run_controls
+
+
+@pytest.mark.parametrize("cancel_after_publication", [False, True])
+def test_cancel_reference_characteristic_preserves_correct_run_state(
+    isolated_container, cancel_after_publication
+):
+    container = isolated_container
+    initial_context = context(container)
+    token = CancellationToken()
+    run_ids = []
+    cancel_stage = "characteristic_progress" if cancel_after_publication else "simulation_start"
+
+    class Progress:
+        def emit(self, event):
+            if event["stage"] == cancel_stage and (
+                not cancel_after_publication or event.get("event") == "completed"
+            ):
+                run_ids.append(event["run_id"])
+                token.cancel()
+
+    execution = container.execution_context(
+        session_id=initial_context.session_id,
+        execution_id=initial_context.execution_id,
+        cancellation_token=token,
+        progress_sink=Progress(),
+    )
+    with pytest.raises(ExecutionCancelled) as caught:
+        container.invoke_registered_tool(
+            "turbine", "turbine_characteristic_line_tool",
+            {"reference_map_only": True}, context=execution,
+        )
+
+    (run_id,) = run_ids
+    run = container.session_repository.get_run(run_id)
+    assert run["status"] == ("succeeded" if cancel_after_publication else "cancelled")
+    assert not container.component_runtime("turbine").run_controls
+    if cancel_after_publication:
+        completed = caught.value.completed_result
+        assert completed.data["run_id"] == run_id
+        assert completed.data["eligible_for_acceptance"] is False
+        assert completed.artifacts["characteristic_plot"]
+    else:
+        assert container.session_repository.list_artifacts(run_id=run_id) == []
+        status = container.invoke_registered_tool(
+            "turbine", "turbine_status_check_tool", {"run_id": run_id},
+            context=context(container, execution="status"),
+        )
+        assert status.status is TaskStatus.STOPPED
+        assert status.data["active"] is False
+
+
+@pytest.mark.parametrize(
+    "design_accepted,scan,expected,usable",
+    [
+        (False, None, TaskStatus.PARTIAL, True),
+        (True, None, TaskStatus.SUCCESS, True),
+        (True, [False, False], TaskStatus.PARTIAL, False),
+        (True, [True, False], TaskStatus.PARTIAL, True),
+        (True, [True, True], TaskStatus.SUCCESS, True),
+    ],
+)
+def test_turbine_tool_reports_execution_and_acceptance_separately(
+    isolated_container, monkeypatch, design_accepted, scan, expected, usable
+):
+    from engine_agent.engineering.turbine.application import simulate
+    from engine_agent.engineering.turbine.full_pipeline_contracts import (
+        TurbineConditionResult,
+        TurbinePipelineResult,
+    )
+    from engine_agent.orchestration.presentation.turbine_results import turbine_summary_message
+    from engine_agent.web.services import WebServices
+    from engine_agent.web.services.simulation_runs import project_simulation_runs
+
+    def condition(*, design, accepted):
+        return TurbineConditionResult(
+            condition=NS(is_design_point=design, model_dump=lambda **kwargs: {"is_design_point": design}),
+            performance={"massflow": 0.86, "ExpRatio": 2.07, "isEff": 0.88},
+            accepted=accepted,
+            rejection_reason=None if accepted else "outside tolerance",
+            execution_status="success",
+        )
+
+    def pipeline(**kwargs):
+        root = Path(kwargs["pipeline_settings"].runs_root) / kwargs["case_id"]
+        result_file = root / "cfd" / "solve" / "design_point" / "design.res"
+        result_file.parent.mkdir(parents=True)
+        result_file.write_bytes(b"CFX result fixture")
+        design_point = condition(design=True, accepted=design_accepted)
+        return TurbinePipelineResult(
+            status="success",
+            cfd_design_point=design_point,
+            conditions=[design_point, *(
+                condition(design=False, accepted=value) for value in (scan or [])
+            )],
+        )
+
+    monkeypatch.setattr(simulate, "run_turbine_pipeline", pipeline)
+    container = isolated_container
+    action = "simulate" if scan is None else "characteristic"
+    tool_name = "turbine_simulation_tool" if scan is None else "turbine_characteristic_line_tool"
+    task = container.invoke_registered_tool("turbine", tool_name, {}, context=context(container))
+
+    assert task.status is expected
+    assert task.data["execution_status"] == "success"
+    assert task.data["cfd_design_point"]["accepted"] is design_accepted
+    assert task.data["results_usable"] is usable
+    assert task.data["publish_partial"] is (expected is TaskStatus.PARTIAL)
+    run_id = task.data["run_id"]
+    record = container.session_repository.get_run(run_id)
+    assert record["metadata"]["domain_status"] == expected.value
+    services = WebServices.from_container(container)
+    try:
+        cards = project_simulation_runs(services, "owner")
+    finally:
+        services.close()
+    assert cards[0]["run_id"] == run_id
+    assert cards[0]["computation"]["status"] == (
+        "partial" if expected is TaskStatus.PARTIAL else "completed"
+    )
+    summary = turbine_summary_message(action, task.data)
+    if scan is not None:
+        assert f"{sum(scan)}/{len(scan)}" in summary
+    elif not design_accepted:
+        assert "验收未通过" in summary
+        assert "outside tolerance" in summary
+
+
+def test_turbine_design_persists_effective_generated_and_explicit_seeds(
+    isolated_container, monkeypatch
+):
+    from engine_agent.engineering.turbine.application import design
+    from engine_agent.engineering.turbine.design.contracts import TurbineDesignResult
+    from engine_agent.engineering.turbine.design.parameter_space import load_parameter_space
+
+    seeds = iter([511, 819])
+    monkeypatch.setattr(design.secrets, "randbits", lambda _: next(seeds))
+    observed = []
+    space = load_parameter_space()
+    parameters = ((space.upper_array() + space.lower_array()) / 2).tolist()
+
+    def run_design(**kwargs):
+        observed.append(kwargs["settings"].random_seed)
+        return TurbineDesignResult(status="success", selected_params_66d=parameters)
+
+    monkeypatch.setattr(design, "run_turbine_design_stage", run_design)
+    container = isolated_container
+    for index, (payload, expected_seed) in enumerate([({}, 511), ({}, 819), ({"seed": 0}, 0)]):
+        task = container.invoke_registered_tool(
+            "turbine", "turbine_design_tool", payload,
+            context=context(container, execution=f"design-{index}"),
+        )
+        assert task.status is TaskStatus.SUCCESS
+        assert task.data["_config"]["seed"] == expected_seed
+        run_id = task.data["run_id"]
+        run = container.session_repository.get_run(run_id)
+        assert run["metadata"]["generation_seed"] == expected_seed
+        artifact = next(
+            record for record in container.session_repository.list_artifacts(run_id=run_id)
+            if record["name"] == "result_source.json"
+        )
+        result_source = container.run_manager.verify_artifact_record(artifact)
+        assert json.loads(result_source.read_text(encoding="utf-8"))["generation_seed"] == expected_seed
+    assert observed == [511, 819, 0]

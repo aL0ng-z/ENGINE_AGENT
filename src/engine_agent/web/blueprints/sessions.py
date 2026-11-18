@@ -430,6 +430,8 @@ def _merge_chat_images(*groups: list[dict]) -> list[dict]:
 def _interactive_artifacts(
     services, session_id: str, component_id: str | None = None
 ) -> list[dict]:
+    from engine_agent.web.services.artifacts import viewer_artifact_type
+
     public_url = services.artifacts.visualization_public_base_url()
     result = []
     component_by_run = (
@@ -442,17 +444,13 @@ def _interactive_artifacts(
             != component_id
         ):
             continue
-        if (
-            not artifact.get("is_directory")
-            or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES
-            or artifact.get("kind") not in {"cfd", "structural"}
-        ):
+        viz_type = viewer_artifact_type(artifact)
+        if not viz_type or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES:
             continue
         artifact_id = str(artifact["artifact_id"])
         if services.artifacts.resolve_artifact(artifact_id) is None:
             continue
         kind = str(artifact.get("kind") or "")
-        viz_type = "structural" if "structural" in kind else "cfd"
         encoded_artifact = quote(artifact_id, safe="")
         encoded_session = quote(session_id, safe="")
         result.append(
@@ -1053,20 +1051,26 @@ def manual_save_session():
         session_id = validate_session_id(data.get("session_id", "default"))
         if "full_access_mode" in data and not isinstance(data["full_access_mode"], bool):
             return jsonify({"status": "error", "message": "full_access_mode 必须是布尔值"}), 400
-        memory = services.container.session_registry.get(session_id)
-        with memory._lock:
+        registry = services.container.session_registry
+        with registry.session(session_id) as memory, memory._lock:
+            previous = memory.current_state.get("full_access_mode")
             if "full_access_mode" in data:
                 memory.current_state["full_access_mode"] = data["full_access_mode"]
-                cached = services.state.get_or_create_state(session_id).get("state")
-                if isinstance(cached, dict):
-                    cached["full_access_mode"] = data["full_access_mode"]
-            services.container.session_registry.save(session_id)
+            try:
+                registry.save(session_id)
+            except Exception:
+                if previous is None:
+                    memory.current_state.pop("full_access_mode", None)
+                else:
+                    memory.current_state["full_access_mode"] = previous
+                raise
+            mode = bool(memory.current_state.get("full_access_mode", False))
         return jsonify(
             {
                 "status": "success",
                 "message": "会话已保存",
                 "session_id": session_id,
-                "full_access_mode": bool(memory.current_state.get("full_access_mode", False)),
+                "full_access_mode": mode,
             }
         )
     except ValueError as exc:

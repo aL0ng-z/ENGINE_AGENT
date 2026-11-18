@@ -125,14 +125,20 @@ def compact_workspaces(workspaces):
     }
 
 
+RECENT_TERMINAL_TASKS = 8
+
+
 def compact_tasks(tasks):
     # 仓库按创建时间倒序返回；保留全部活动任务及最近八条终态通知。
     selected = []
     terminal_count = 0
     for task in tasks:
+        if "older_terminal_task_count" in task:
+            terminal_count += task["older_terminal_task_count"]
+            continue
         if task.get("status") not in {"queued", "running", "waiting", "stopping"}:
             terminal_count += 1
-            if terminal_count > 8:
+            if terminal_count > RECENT_TERMINAL_TASKS:
                 continue
         selected.append(
             {
@@ -141,8 +147,8 @@ def compact_tasks(tasks):
                 if key in task
             }
         )
-    if terminal_count > 8:
-        selected.append({"older_terminal_task_count": terminal_count - 8})
+    if terminal_count > RECENT_TERMINAL_TASKS:
+        selected.append({"older_terminal_task_count": terminal_count - RECENT_TERMINAL_TASKS})
     return selected
 
 

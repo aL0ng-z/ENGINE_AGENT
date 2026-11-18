@@ -164,7 +164,7 @@ def test_explicit_component_counts_remain_independent(tmp_path):
             (
                 _probe(component, name, model, observed),
                 {
-                    key: count,
+                    key: 400 if component == "turbine" else count,
                     "user_parameter_sources": {key: quote},
                 },
             )
@@ -177,6 +177,67 @@ def test_explicit_component_counts_remain_independent(tmp_path):
             **targets,
             "compressor": {**targets["compressor"], "design_task_id": None},
         }
+    finally:
+        workflow.close()
+
+
+def test_scheme_reference_cannot_supply_another_components_count(tmp_path):
+    observed = {}
+    probe = _probe("combustion", "combustion_design_tool", CombustionDesignInput, observed)
+    workflow, registry, _ = _workflow(tmp_path, [(probe, {
+        "candidate_count": 5, "user_parameter_sources": {"candidate_count": "总体方案5"}
+    })])
+    try:
+        result = _run(workflow, registry, state("用总体方案5，涡轮生成四个，燃烧室按配置"))
+        assert result["workflow_status"] == "completed"
+        assert "candidate_count" not in observed["combustion"]
+    finally:
+        workflow.close()
+
+
+def test_conflicting_counts_wait_then_apply_clarification_before_execution(tmp_path):
+    observed = {}
+    probe = _probe("turbine", "turbine_design_tool", TurbineDesignInput, observed)
+    workflow, registry, _ = _workflow(tmp_path, [(probe, {"candidate_count": 3})])
+    try:
+        pending = _run(workflow, registry, state("涡轮生成3个或4个方案"))
+        assert pending["pending_interaction"]["field"] == "candidate_count"
+        assert observed == {}
+        result = _run(workflow, registry, state("四"))
+        assert result["workflow_status"] == "completed"
+        assert observed["turbine"]["candidate_count"] == 4
+    finally:
+        workflow.close()
+
+
+def test_qualified_generation_ranking_and_solver_scopes():
+    from engine_agent.orchestration.adapters.langgraph.native_parameters import apply_user_parameters
+
+    def resolve(component, tool, text):
+        return apply_user_parameters(component, tool, {}, {}, {"user_input": text},
+                                     lambda question: pytest.fail(str(question)), "call")
+
+    assert resolve("performance", "overall_design_tool", "总体生成20个候选，保留前5个方案，采样一百步") == {
+        "candidate_count": 20, "top_k": 5, "sampling_steps": 100,
+    }
+    assert resolve("turbine", "turbine_design_tool", "使用涡轮第 5 个方案") == {}
+    assert resolve("compressor", "cfd_simulation_tool", "先做压气机优化迭代100轮，再做压气机CFD") == {}
+
+
+def test_clarified_core_count_is_reused_from_preflight_to_simulation(tmp_path):
+    seen = {}
+    calls = []
+    for tool in ("combustion_preflight_tool", "combustion_simulation_tool"):
+        seen[tool] = {}
+        spec = _probe("combustion", tool, CombustionSimulationInput, seen[tool], "simulation")
+        calls.append((spec, {"geometry_id": "scheme_01"}))
+    workflow, registry, _ = _workflow(tmp_path, calls)
+    try:
+        pending = _run(workflow, registry, {**state("燃烧室预检后仿真，用8核或12核"), "full_access_mode": True})
+        assert pending["pending_interaction"]["field"] == "cores"
+        result = _run(workflow, registry, {**state("12"), "full_access_mode": True})
+        assert result["workflow_status"] == "completed"
+        assert [output["combustion"]["cores"] for output in seen.values()] == [12, 12]
     finally:
         workflow.close()
 

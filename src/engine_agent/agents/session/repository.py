@@ -616,8 +616,54 @@ class SqliteSessionRepository:
                 parameters.append(value)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self._fetch_all(
-            f"SELECT * FROM runs {where} ORDER BY created_at DESC",
+            f"SELECT * FROM runs {where} ORDER BY created_at DESC, run_id DESC",
             parameters,
+        )
+        return [self._run_record(row) for row in rows]
+
+    def conversation_task_rows(self, session_id: str, terminal_limit: int) -> list[dict]:
+        """对话只消费活动任务和最近的终态，旧任务只计数。"""
+        rows = self._fetch_all(
+            """
+            WITH ranked AS (
+                SELECT run_id, created_at, status IN ('queued','running','waiting','stopping') AS active,
+                       row_number() OVER (
+                           PARTITION BY status IN ('queued','running','waiting','stopping')
+                           ORDER BY created_at DESC, run_id DESC
+                       ) AS position,
+                       count(*) OVER (
+                           PARTITION BY status IN ('queued','running','waiting','stopping')
+                       ) AS group_size
+                FROM runs WHERE session_id = ? AND kind = 'agent_task'
+            )
+            SELECT r.run_id AS task_id, r.turn_id, r.status, r.metadata_json,
+                   CASE WHEN active THEN 0 ELSE max(group_size - ?, 0) END AS omitted
+            FROM ranked JOIN runs r USING (run_id)
+            WHERE active OR position <= ?
+            ORDER BY ranked.created_at DESC, r.run_id DESC
+            """,
+            (validate_session_id(session_id), terminal_limit, terminal_limit),
+        )
+        summaries = []
+        for row in rows:
+            task = dict(row)
+            metadata = self._decode_optional(task.pop("metadata_json")) or {}
+            task["goal"] = metadata.get("goal", "")
+            task["message"] = metadata.get("message", "")
+            summaries.append(task)
+        return summaries
+
+    def updated_agent_tasks(self, session_id: str, since: str) -> list[dict]:
+        rows = self._fetch_all(
+            """
+            SELECT * FROM runs WHERE session_id = :session_id AND kind = 'agent_task'
+                AND (julianday(updated_at) >= julianday(:since)
+                     OR status IN ('queued','running','stopping')
+                     OR julianday(:since) IS NULL
+                     OR julianday(:since) > julianday('now'))
+            ORDER BY created_at DESC, run_id DESC
+            """,
+            {"session_id": validate_session_id(session_id), "since": since},
         )
         return [self._run_record(row) for row in rows]
 

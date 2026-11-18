@@ -820,6 +820,31 @@
           "partial"
         ]
       }
+    },
+    {
+      "event_schemas": [
+        "complete"
+      ],
+      "site": {
+        "callee": "publish",
+        "file": "web/services/chat_turn.py",
+        "function": "cancel_chat_turn",
+        "line": 77
+      },
+      "source": {
+        "event_types": [
+          "complete"
+        ],
+        "fields": {
+          "message": "dynamic",
+          "progress": "integer",
+          "stage": "string",
+          "type": "string"
+        },
+        "stages": [
+          "stopped"
+        ]
+      }
     }
   ],
   "transport_exemptions": [

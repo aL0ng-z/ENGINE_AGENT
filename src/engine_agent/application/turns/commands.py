@@ -7,11 +7,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class ChatTurnCommand:
-    """Validated, HTTP-independent inputs for one chat turn.
-
-    ``full_access_mode`` is ``None`` when the client did not supply a value and
-    the turn should inherit it from persisted session state.
-    """
+    """Validated, HTTP-independent inputs for one chat turn."""
 
     session_id: str
     turn_id: str | None
@@ -19,4 +15,3 @@ class ChatTurnCommand:
     language: str
     workspace_component_id: str
     planning_mode: str | None = None
-    full_access_mode: bool | None = None

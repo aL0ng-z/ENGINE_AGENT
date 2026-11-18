@@ -327,6 +327,22 @@ def test_env_example_declares_cfx_stop_confirmation_timeout():
     assert "ENGINE_AGENT_CFX_STOP_CONFIRM_TIMEOUT_SECONDS=60" in text
 
 
+def test_env_example_asset_root_relocates_default_assets(tmp_path):
+    from dotenv import dotenv_values
+
+    sample = Path(__file__).parents[2] / ".env.example"
+    environ = {**dotenv_values(sample), "ENGINE_AGENT_ASSET_DIR": "shared-assets"}
+    settings = Settings.from_env(environ, project_root=tmp_path)
+    for path in (
+        settings.model_dir,
+        settings.overall_model_path,
+        settings.geometry_asset_dir,
+        settings.cfx_seed_dir,
+        settings.structural_asset_dir,
+    ):
+        assert path.is_relative_to(tmp_path / "shared-assets")
+
+
 def test_export_canonical_environment_does_not_overwrite_by_default(tmp_path):
     settings = Settings.from_env(
         {"API_KEY": "legacy-key"},

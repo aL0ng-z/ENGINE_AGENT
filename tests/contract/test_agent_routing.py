@@ -1211,8 +1211,8 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
         "task_19700101_000000_design_1_"
     )
     assert compressor_design_payload["top_k"] == 3
-    assert compressor_design_payload["batch_size"] == 200
-    assert compressor_design_payload["timesteps"] == 200
+    assert compressor_design_payload["batch_size"] == 50
+    assert compressor_design_payload["timesteps"] == 100
     assert compressor_cfd_payload["partition"] == 30
     assert compressor_cfd_payload["max_iterations"] == 10
     assert compressor_cfd_payload["outlet_pressure"] == pytest.approx(
@@ -1229,8 +1229,8 @@ def test_overall_integrated_intent_runs_components_in_order_without_characterist
     assert turbine_payload["rotation_speed_rpm"] == pytest.approx(61000.0)
     assert combustion_design_payload["candidate_count"] == 3
     assert turbine_design_payload["candidate_count"] == 3
-    assert turbine_design_payload["batch_size"] == 200
-    assert turbine_design_payload["sampling_steps"] == 200
+    assert turbine_design_payload["batch_size"] == 50
+    assert turbine_design_payload["sampling_steps"] == 100
     assert combustion_payload["cores"] == 30
     assert combustion_payload["iterations"] == 10
     assert combustion_payload["air_mass_flow_kg_s"] == pytest.approx(0.176)
@@ -2187,9 +2187,9 @@ def test_overall_design_honors_requested_scheme_count_and_reports_all_performanc
     )
 
     assert calls[0]["candidate_count"] == 5
-    assert calls[0]["top_k"] == 5
-    assert calls[0]["batch_size"] == 200
-    assert calls[0]["sampling_steps"] == 200
+    assert calls[0]["top_k"] == 1
+    assert calls[0]["batch_size"] == 50
+    assert calls[0]["sampling_steps"] == 100
     assert any(kind == "plan" for _message, kind in plans)
     assert any("生成 5 个总体候选方案" in message for message, _kind in plans)
     assert "5 个候选方案" in result["final_result"]
@@ -2373,8 +2373,8 @@ def test_turbine_plan_honors_candidate_count_and_executes_composite_request(monk
         "turbine_visualization_tool",
     ]
     assert calls[0][1]["candidate_count"] == 3
-    assert calls[0][1]["batch_size"] == 200
-    assert calls[0][1]["sampling_steps"] == 200
+    assert calls[0][1]["batch_size"] == 50
+    assert calls[0][1]["sampling_steps"] == 100
     assert [item[1]["scheme_index"] for item in calls[-3:]] == [1, 2, 3]
     assert result["component_state"]["visualized_scheme_indices"] == [1, 2, 3]
     assert len(result["component_state"]["visualization_all_schemes"]) == 3

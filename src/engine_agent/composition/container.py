@@ -6,18 +6,15 @@ from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 import os
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, ContextManager, TYPE_CHECKING
-
-from dotenv import dotenv_values
 
 from engine_agent.composition.startup import StartupCoordinator
 from engine_agent.platform.artifacts import ArtifactCategory, RuntimeArtifactStore
 from engine_agent.platform.paths import RuntimePaths
 from engine_agent.platform.run_manager import RunManager
 from engine_agent.platform.runtime_owner import RuntimeOwner
-from engine_agent.platform.settings import Settings, discover_project_root
+from engine_agent.platform.settings import Settings, load_project_settings
 from engine_agent.tooling.contracts import (
     CancellationToken,
     ComponentModule,
@@ -249,18 +246,7 @@ def _load_settings(
 ) -> Settings:
     if settings is not None and (environ is not None or project_root is not None):
         raise ValueError("pass either settings or environment/project_root overrides")
-    resolved_root = (
-        discover_project_root()
-        if project_root is None
-        else Path(project_root).expanduser().resolve()
-    )
-    source = environ
-    if settings is None and source is None:
-        source = dict(os.environ)
-        for name, value in dotenv_values(resolved_root / ".env").items():
-            if name not in source and value is not None:
-                source[name] = value
-    return settings or Settings.from_env(source, project_root=resolved_root)
+    return settings or load_project_settings(environ, project_root=project_root)
 
 
 def _build_viewer_launcher(

@@ -116,7 +116,7 @@ def test_storage_maintenance_does_not_boot_full_application(monkeypatch, tmp_pat
     from engine_agent.platform import settings as settings_module
 
     settings = Settings.from_env({}, project_root=tmp_path)
-    monkeypatch.setattr(settings_module, 'load_settings', lambda: settings)
+    monkeypatch.setattr(settings_module, 'load_project_settings', lambda: settings)
 
     def fail_if_booted():
         raise AssertionError('storage CLI must not run application startup recovery')
@@ -128,3 +128,31 @@ def test_storage_maintenance_does_not_boot_full_application(monkeypatch, tmp_pat
     assert maintenance.runtime_paths.data_dir == settings.data_dir
     assert maintenance.repository.database_path == maintenance.runtime_paths.state_db
     assert maintenance.viewer_launcher is None
+
+
+def test_standalone_entries_share_project_env_and_lock(tmp_path, monkeypatch, capsys):
+    from engine_agent.composition.container import create_application_container
+    from engine_agent.platform import settings as settings_module
+    from engine_agent.viewer import app as viewer_module
+
+    (tmp_path / ".env").write_text(
+        "ENGINE_AGENT_DATA_DIR=project-runtime\nENGINE_AGENT_VIZ_PORT=9011\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_module, "discover_project_root", lambda: tmp_path)
+    monkeypatch.delenv("ENGINE_AGENT_DATA_DIR", raising=False)
+    monkeypatch.setenv("ENGINE_AGENT_VIZ_PORT", "9012")
+    monkeypatch.setattr(cli, "_harden_console", lambda: None)
+    calls = []
+    monkeypatch.setattr(viewer_module, "run_cfd_web_viewer", lambda **kwargs: calls.append(kwargs))
+    container = create_application_container(project_root=tmp_path, recover_runtime=True)
+    try:
+        assert cli.viewer_main([]) == 0
+        viewer, = calls
+        assert viewer["port"] == container.settings.viewer_port == 9012
+        assert viewer["viewer_runtime"].runtime_paths.data_dir == container.runtime_paths.data_dir
+        assert cli._storage_maintenance().runtime_paths.data_dir == tmp_path / "project-runtime"
+        assert cli.storage_main(["reconcile"]) == 1
+        assert "runtime owner" in json.loads(capsys.readouterr().err)["error"]["message"]
+    finally:
+        container.close()

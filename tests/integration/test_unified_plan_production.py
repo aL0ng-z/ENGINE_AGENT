@@ -85,7 +85,7 @@ def _latest(messages, tool):
 
 def _arguments(tool, messages):
     if tool == "overall_design_tool":
-        return {"candidate_count": 2, "top_k": 2, "seed": 20260830}
+        return {"candidate_count": 2, "user_parameter_sources": {"candidate_count": "生成2个总体方案"}}
     if tool == "blade_design_tool":
         return {"MassOut": 0.88, "IsEff2": 0.75, "PressRatio": 4.68, "top_k": 1}
     if tool in {"blade_performance_evaluation_tool", "compressor_geometry_tool"}:
@@ -318,6 +318,10 @@ def _install_fake_tools(container, monkeypatch, *, omit_compressor_performance=F
 
 
 def _post(client, session, message, component="performance"):
+    saved = client.post(
+        "/api/sessions/save", json={"session_id": session, "full_access_mode": True}
+    )
+    assert saved.status_code == 200
     return client.post(
         "/api/chat",
         json={
@@ -325,7 +329,6 @@ def _post(client, session, message, component="performance"):
             "message": message,
             "component_id": component,
             "planning_mode": "fast",
-            "full_access_mode": True,
         },
     )
 
@@ -355,7 +358,6 @@ def test_overall_design_uses_native_request_scope_and_checkpoint(
     )["state"].get("tool_results")
     assert len(calls) == 1
     assert calls[0][2]["candidate_count"] == 2
-    assert calls[0][2]["seed"] == 20260830
     state = _state(isolated_container, "production-plan", calls)
     assert (
         state["component_workspaces"]["performance"]["component_state"]["candidates"][0]["rank"]

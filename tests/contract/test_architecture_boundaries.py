@@ -213,7 +213,6 @@ def test_cli_obtains_web_factory_without_global_app_module():
     # web/app.py 保留 WSGI 合同：re-export + 模块级 app。
     assert "from .factory import create_app" in app
     assert "app = LocalProxy(_get_application)" in app
-    assert "recover_runtime=True" in app
     # factory 只定义 create_app，无模块级 app（import 不创建容器）。
     assert "def create_app" in factory
     assert "app = create_app" not in factory

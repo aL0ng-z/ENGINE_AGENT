@@ -274,8 +274,9 @@ def test_preflight_inherits_overall_boundary_without_changing_source():
     assert bound["overall_simulation_boundaries"]["air_mass_flow_kg_s"] == 0.176
 
 
+@pytest.mark.parametrize("explicit_cores", [None, 8])
 def test_native_preflight_inherits_published_overall_and_geometry_without_new_runs(
-    isolated_container, tmp_path, monkeypatch
+    isolated_container, tmp_path, monkeypatch, explicit_cores
 ):
     from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
     from test_native_graph import ScriptedModel, call, report, state, turn_report
@@ -342,7 +343,9 @@ def test_native_preflight_inherits_published_overall_and_geometry_without_new_ru
             report(),
         ],
         "combustion": [call("delegate_combustion_simulation", {"goal": "只读预检"}), report()],
-        "combustion.simulation": [call("combustion_preflight_tool"), report()],
+        "combustion.simulation": [call("combustion_preflight_tool", {
+            "cores": explicit_cores, "user_parameter_sources": {"cores": "燃烧室用8核"}
+        } if explicit_cores else {}), report()],
     }
     models = {name: ScriptedModel(responses=script) for name, script in scripts.items()}
     workflow = NativeAgentWorkflow(
@@ -363,7 +366,8 @@ def test_native_preflight_inherits_published_overall_and_geometry_without_new_ru
         with container.agent_execution_scope(
             session_id="s_test", execution_id="e_test", turn_id="t_test"
         ):
-            result = workflow.run_turn(state("按选定总体边界只读预检压气机与燃烧室"))
+            message = "按选定总体边界只读预检压气机与燃烧室"
+            result = workflow.run_turn(state(message + ("，燃烧室用8核" if explicit_cores else "")))
         facts = {fact["tool"]: fact for fact in result["tool_results"]}
         comp = facts["compressor_preflight_tool"]
         comb = facts["combustion_preflight_tool"]
@@ -375,7 +379,9 @@ def test_native_preflight_inherits_published_overall_and_geometry_without_new_ru
         assert comb["data"]["effective_inputs"]["geometry_id"] == "scheme_09"
         assert comb["data"]["effective_inputs"]["scheme_index"] == 2
         assert comb["data"]["effective_inputs"]["air_mass_flow_kg_s"] == 0.176
-        assert comb["data"]["effective_inputs"]["cores"] == 17
+        assert comb["data"]["effective_inputs"]["cores"] == (
+            explicit_cores or container.settings.fluent_solve_cores
+        )
         assert comp["data"]["license_status"] == comb["data"]["license_status"] == "unverified"
         assert not comp["data"]["static_ready"]  # 隔离目录无真实机器资产。
         assert not comb["data"]["static_ready"]

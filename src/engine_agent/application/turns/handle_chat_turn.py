@@ -103,7 +103,6 @@ class HandleChatTurn:
         language = command.language
         workspace_component_id = command.workspace_component_id
         planning_mode = command.planning_mode
-        raw_full_access_mode = command.full_access_mode
 
         repository = self._repository
         memory_token = None
@@ -115,16 +114,21 @@ class HandleChatTurn:
         try:
             memory_token = self._registry.activate(session_id)
             memory = self._registry.get(session_id)
-            full_access_mode = (
-                bool(memory.current_state.get("full_access_mode", False))
-                if raw_full_access_mode is None
-                else raw_full_access_mode
-            )
+            full_access_mode = bool(memory.current_state.get("full_access_mode", False))
             existing_turn = repository.get_turn(turn_id)
             if existing_turn is not None:
                 return conflict(turn_id)
             history_start = len(memory.conversation_history)
             checkpoint = repository.get_checkpoint(session_id)
+            discard_checkpoint = getattr(workflow, "discard_checkpoint", None)
+            if (
+                checkpoint is not None
+                and checkpoint["stage"] == "terminal"
+                and (checkpoint.get("state") or {}).get("workflow_status") == "stopped"
+                and discard_checkpoint is not None
+                and not discard_checkpoint(session_id)
+            ):
+                raise RuntimeError("未能清理已取消轮次的执行位置，请重试")
             revision_tracker = self._repository.new_revision_tracker(
                 int(checkpoint["revision"]) if checkpoint is not None else 0
             )
@@ -158,7 +162,6 @@ class HandleChatTurn:
                 checkpoint_stage=(str(checkpoint.get("stage")) if checkpoint is not None else None),
             )
             memory_before_acceptance = memory.snapshot()
-            memory.current_state["full_access_mode"] = full_access_mode
             memory.add_user_message(user_message, turn_id=turn_id)
             try:
                 accepted_expected = revision_tracker.expected()
@@ -265,6 +268,7 @@ class HandleChatTurn:
                 )
 
             final_state = self._attach_workspace(dict(run_result.state))
+            final_state["full_access_mode"] = full_access_mode
             workflow_state = final_state
             self._cached_state.get_or_create_state(session_id)["state"] = dict(final_state)
             self._stamp_messages(memory, history_start, turn_id)
@@ -291,9 +295,6 @@ class HandleChatTurn:
                     )
                     memory.current_state.update(
                         planning_mode=final_state.get("planning_mode", planning_mode),
-                        full_access_mode=bool(
-                            final_state.get("full_access_mode", full_access_mode)
-                        ),
                         workspace_component_id=workspace_component_id,
                     )
             else:
@@ -302,9 +303,6 @@ class HandleChatTurn:
                 memory.current_state["component_id"] = final_state.get("component_id", component_id)
                 memory.current_state["planning_mode"] = final_state.get(
                     "planning_mode", planning_mode
-                )
-                memory.current_state["full_access_mode"] = bool(
-                    final_state.get("full_access_mode", full_access_mode)
                 )
                 memory.current_state["component_state"] = deepcopy(
                     final_state.get("component_state") or {}

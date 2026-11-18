@@ -179,7 +179,7 @@ class ObjectivePolicy:
         return abs(predicted - target) / abs(target)
 
     @staticmethod
-    def _valid(performance: Performance) -> bool:
+    def is_valid_performance(performance: Performance) -> bool:
         if "error" in performance:
             return False
         return all(
@@ -190,7 +190,7 @@ class ObjectivePolicy:
     def base_objective(self, performance: Performance) -> float:
         """Return a minimization objective; default efficiency uses ``-IsEff2``."""
 
-        if not self._valid(performance):
+        if not self.is_valid_performance(performance):
             return FAILED_OBJECTIVE
         if (
             len(self.objectives) == 1
@@ -216,7 +216,7 @@ class ObjectivePolicy:
 
         if self.constraint_mode != "hard":
             return np.empty(0, dtype=float)
-        if not self._valid(performance):
+        if not self.is_valid_performance(performance):
             return np.full(len(self.constraints), FAILED_OBJECTIVE, dtype=float)
         values = []
         for constraint in self.constraints:
@@ -256,7 +256,7 @@ class ObjectivePolicy:
     def feasibility(self, performance: Performance) -> dict[str, Any]:
         rows = []
         total_violation = 0.0
-        valid = self._valid(performance)
+        valid = self.is_valid_performance(performance)
         for constraint in self.constraints:
             metric = str(constraint["metric"])
             target = float(constraint["value"])
@@ -294,6 +294,8 @@ class ObjectivePolicy:
         }
 
     def selection_key(self, performance: Performance) -> tuple[float, float, float]:
+        if not self.is_valid_performance(performance):
+            return (2.0, FAILED_OBJECTIVE, FAILED_OBJECTIVE)
         report = self.feasibility(performance)
         if self.constraint_mode == "hard":
             return (

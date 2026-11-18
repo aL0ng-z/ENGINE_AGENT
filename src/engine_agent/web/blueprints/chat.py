@@ -22,7 +22,9 @@ from engine_agent.web.controllers.chat import handle_chat
 from engine_agent.web.services import get_web_services
 from engine_agent.web.services.background_tasks import WorkflowUnavailable
 from engine_agent.web.services.runtime import ServiceClosing
-from engine_agent.web.services.chat_turn import _log_assistant_response_persisted
+from engine_agent.web.services.chat_turn import _log_assistant_response_persisted, cancel_chat_turn
+
+from ._shared import system_busy_response
 
 blueprint = Blueprint("engine_agent_chat", __name__)
 
@@ -45,7 +47,9 @@ def background_tasks():
         session_id = validate_session_id(request.args.get("session_id", "default"))
     except ValueError as exc:
         return jsonify({"error": sanitize_public_text(str(exc))}), 400
-    return jsonify(get_web_services().background_tasks.snapshot(session_id))
+    return jsonify(get_web_services().background_tasks.snapshot(
+        session_id, since=request.args.get("since")
+    ))
 
 
 @blueprint.route("/api/tasks/<task_id>/reply", methods=["POST"])
@@ -87,8 +91,13 @@ def cancel_chat():
     except ValueError as exc:
         return jsonify({"error": sanitize_public_text(str(exc))}), 400
     services = get_web_services()
-    workflow = services.runtime_config.workflow
-    cancelled = bool(workflow and workflow.cancel(session_id))
+    try:
+        with services.runtime_config.use_workflow() as workflow:
+            cancelled = cancel_chat_turn(services, workflow, session_id)
+    except ServiceClosing as exc:
+        return jsonify({"error": str(exc), "type": "shutting_down"}), 503
+    if cancelled is None:
+        return system_busy_response()
     return jsonify({"cancelled": cancelled, "session_id": session_id})
 
 

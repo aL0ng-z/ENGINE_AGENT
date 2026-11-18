@@ -354,6 +354,52 @@ def test_all_keeps_all_results_when_only_one_algorithm_succeeds(
     assert {item["constraint_mode"] for item in result["all_results"]} == {"soft"}
 
 
+@pytest.mark.parametrize("constraint_mode", ["soft", "hard"])
+@pytest.mark.parametrize("finite_sibling", [False, True])
+def test_nonfinite_populations_fail_without_selecting_or_publishing_them(
+    monkeypatch, constraint_mode, finite_sibling
+):
+    batch_count = 0
+    publications = []
+
+    def evaluate(rows):
+        nonlocal batch_count
+        batch_count += 1
+        efficiency = 0.85 if batch_count == 1 else float("nan")
+        flow = 15.0
+        if finite_sibling and batch_count > 2:
+            efficiency = 0.9
+            flow = 15.4 if constraint_mode == "soft" else 15.0
+        return [_performance(flow, efficiency) for _ in rows]
+
+    def write_artifacts(*args, **kwargs):
+        publications.append(kwargs["selected"]["algorithm"])
+        return {}
+
+    monkeypatch.setattr(service, "_unit_batch_evaluator", lambda *_: evaluate)
+    monkeypatch.setattr(service, "_write_artifacts", write_artifacts)
+    result = service.optimize_blade_simple(
+        service.params_to_actual(np.full(22, 0.5)),
+        algorithms=["ga", "pso"] if finite_sibling else ["ga"],
+        optimization_config={"constraint_mode": constraint_mode},
+        max_generations=1,
+        population_size=4,
+        runtime=object(),
+        verbose=False,
+        seed=1,
+    )
+
+    assert result["status"] == ("partial" if finite_sibling else "error")
+    assert result["algorithm_results"][0]["algorithm"] == "ga"
+    assert result["algorithm_results"][0]["success"] is False
+    assert result["selected_algorithm"] == ("pso" if finite_sibling else None)
+    assert publications == (["pso"] if finite_sibling else [])
+    if finite_sibling:
+        assert result["optimized_performance"]["IsEff2"] == 0.9
+        assert result["feasible"] is (constraint_mode == "hard")
+    json.dumps(result, allow_nan=False)
+
+
 def test_algorithm_subset_keeps_order_diagnostics_and_selects_nonfinal_best(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

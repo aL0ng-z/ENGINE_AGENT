@@ -408,6 +408,8 @@ class ProgressBroker:
             message["token"] = progress_data.get("token", "")
         if stage == "simulation_start":
             message["target_task"] = progress_data.get("target_task", "cfd_visualization")
+        if stage == "simulation_complete" and "status" in progress_data:
+            message["status"] = progress_data["status"]
         if stage == "characteristic_progress":
             for field, default in (
                 ("event", ""),

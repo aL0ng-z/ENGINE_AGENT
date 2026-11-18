@@ -51,7 +51,7 @@ vm.runInContext(progress.slice(progress.indexOf('async function sendMessage('),p
   await context.sendMessage();
   assert.equal(posts.at(-1).url,'/api/conversation');
   assert.equal(posts.at(-1).body.session_id,'new');
-  assert.equal(posts.at(-1).body.full_access_mode,false);
+  assert.equal(Object.hasOwn(posts.at(-1).body,'full_access_mode'),false);
   const earlier=context.setFullAccessMode(true);
   await context.setFullAccessMode(true,{persist:false});
   pending.shift().reject(Error('superseded failure'));await earlier;
@@ -83,7 +83,9 @@ const context=vm.createContext({sessionId:'s',isConfigured:true,isProcessing:fal
   addMessage(){},closeProgressStream(){},connectProgressStream(){},createProgressTurnId:()=> 'turn',
   fetch:(url,options)=>{
     posts.push({url,body:JSON.parse(options.body)});
-    if(url==='/api/conversation')return Promise.resolve({ok:false,status:503,json:async()=>({})});
+    if(url==='/api/conversation')return Promise.resolve({ok:false,status:503,json:async()=>({
+      full_access_mode: saved.get('engine_agent_full_access_mode_s') !== 'true'
+    })});
     return new Promise((resolve,reject)=>pending.push({resolve,reject}));
   }
 });
@@ -113,18 +115,19 @@ const succeed=(request,value)=>request.resolve({ok:true,json:async()=>({status:'
     assert.equal(context.sendButton.disabled,false);
   }
   await context.sendMessage();
-  assert.equal(posts.at(-1).body.full_access_mode,false);
+  assert.equal(Object.hasOwn(posts.at(-1).body,'full_access_mode'),false);
+  assert.equal(mode(),false);
   context.userInput.value='成功后发送';
   const enabling=context.toggleFullAccessMode();
   succeed(pending.shift(),true);await enabling;
   assert.equal(mode(),true);assert.equal(saved.get('engine_agent_full_access_mode_s'),'true');
-  await context.sendMessage();assert.equal(posts.at(-1).body.full_access_mode,true);
+  await context.sendMessage();assert.equal(mode(),true);
   context.userInput.value='成功后发送';
   const disabling=context.toggleFullAccessMode();
   const before=posts.length;await context.sendMessage();
   assert.equal(posts.length,before);assert.equal(context.userInput.value,'成功后发送');
   succeed(pending.shift(),false);await disabling;
-  await context.sendMessage();assert.equal(posts.at(-1).body.full_access_mode,false);
+  await context.sendMessage();assert.equal(mode(),false);
   // 旧请求成功/失败均不能覆盖新会话或同会话恢复，也不能解除新请求的保存状态。
   for(const switchSession of [false,true])for(const lateSuccess of [false,true]){
     await context.setFullAccessMode(false,{persist:false});
@@ -145,6 +148,110 @@ const succeed=(request,value)=>request.resolve({ok:true,json:async()=>({status:'
   context.isProcessing=true;
   pending.shift().reject(Error('busy'));await saving;
   assert.equal(context.sendButton.disabled,true);
+  console.log('verified');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+
+def test_workspace_restore_does_not_replay_earlier_permission(node_executable):
+    _run_node(node_executable, r"""
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert/strict');
+const read=name=>fs.readFileSync(path.join(process.argv[1],name),'utf8');
+const core=read('core.js'),sessions=read('sessions.js');
+const accessKey='engine_agent_full_access_mode_s';
+const saved=new Map([[accessKey,'true']]);
+const requests=new Map();
+const context=vm.createContext({sessionId:'s',isProcessing:false,sessionViewEpoch:0,
+  sessionRestoreRequest:0, activeComponentId:'compressor',COMPONENT_CONFIG:{compressor:{}},
+  SESSION_ID_PATTERN:/^[a-z]+$/,sessionStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)},
+  document:{getElementById:()=>null},sendButton:{},console,alert(){},persistActiveSession(){},
+  updateComponentWorkspace(){},fetch:url=>new Promise(resolve=>requests.set(url,resolve))});
+vm.runInContext(core.slice(core.indexOf('function fullAccessModeStorageKey('),core.indexOf('async function toggleFullAccessMode(')),context);
+vm.runInContext(sessions.slice(sessions.indexOf('async function tryRestoreSession('),sessions.indexOf('async function startNewSession(')),context);
+const mode=()=>vm.runInContext('fullAccessMode',context);
+const restore=()=>context.tryRestoreSession('s',{skipExistenceCheck:true,restoreConversation:false,workspaceAlreadyReset:true});
+const respond=(url,data)=>requests.get(url)({ok:true,json:async()=>({status:'success',...data})});
+(async()=>{
+  for(const stage of ['before_save','during_save','while_pending']) {
+    await context.setFullAccessMode(true,{persist:false});
+    const existing=stage==='before_save' ? restore() : null;
+    const saving=context.setFullAccessMode(false);
+    const restoring=existing || restore();
+    const restored=()=>respond('/api/sessions/s/restore',{component_id:'compressor',full_access_mode:true});
+    if(stage==='while_pending') {
+      restored();assert.equal(await restoring,true);
+      assert.equal(mode(),true);assert.equal(context.sendButton.disabled,true);
+    }
+    respond('/api/sessions/save',{full_access_mode:false});assert.equal(await saving,true);
+    if(stage!=='while_pending') {restored();assert.equal(await restoring,true);}
+    assert.equal(mode(),false);assert.equal(saved.get(accessKey),'false');
+  }
+  const current=restore();
+  respond('/api/sessions/s/restore',{component_id:'compressor',full_access_mode:true});
+  assert.equal(await current,true);assert.equal(mode(),true);
+  console.log('verified');
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+
+def test_viewer_card_activates_then_opens_and_retries_without_using_stale_view(node_executable):
+    _run_node(node_executable, r"""
+const fs=require('fs'),path=require('path'),vm=require('vm'),assert=require('assert/strict');
+const source=fs.readFileSync(path.join(process.argv[1],'visualization.js'),'utf8');
+class Element {
+  constructor(){this.children=[];this.style={};this.dataset={};this.listeners={};}
+  appendChild(child){this.children.push(child);}
+  replaceChildren(){this.children=[];}
+  addEventListener(event,listener){this.listeners[event]=listener;}
+}
+const placeholder=new Element(),requests=[],popups=[];
+const context=vm.createContext({sessionId:'old',activeComponentId:'turbine',URL,
+  activeHistoryFilter:'flowfield_interactive',runningSolves:{},
+  SIMULATION_TERMINAL_STATUSES:new Set(['completed']),
+  componentDisplayName:()=> 'Turbine',artifactUrlFromPayload:()=> '',updateSimulationPauseButton(){},
+  document:{getElementById:id=>id==='galleryPlaceholder'?placeholder:null,createElement:()=>new Element()},
+  window:{location:{origin:'http://127.0.0.1:5002'},open:url=>{
+    assert.equal(url,'about:blank');
+    const popup={opened:'',closed:false,opener:{},close(){this.closed=true;},
+      location:{replace(url){popup.opened=url;}}};
+    popups.push(popup);return popup;
+  }},fetch:(url,options)=>new Promise(resolve=>requests.push({url,options,resolve}))});
+vm.runInContext(source.slice(0,source.indexOf('function requiredGalleryDom(')),context);
+vm.runInContext(source.slice(source.indexOf('let simulationRunsById ='),source.indexOf('let runningSolves =')),context);
+const runId='r_0000000000000001',artifactId='a_0000000000000001';
+const readyUrl='http://127.0.0.1:9000/?artifact_id='+artifactId;
+const restore=(id=artifactId)=>context.restoreSimulationRuns([{run_id:runId,analysis_type:'structural',
+  computation:{status:'completed'},presentation:{status:'ready',artifact_id:id,visualization_url:readyUrl}}]);
+const card=()=>placeholder.children[0];
+const button=()=>card().children.at(-1).children[0];
+const run=()=>context.window.simulationRunsById[runId];
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
+const respond=(request,ok,payload)=>request.resolve({ok,json:async()=>payload});
+(async()=>{
+  restore();
+  assert.equal(button().textContent,'打开结构后处理');
+  button().listeners.click();
+  assert.equal(popups.length,1);assert.equal(popups[0].opener,null);
+  assert.equal(popups[0].opened,'');assert.equal(run().viewerStatus,'activating');
+  assert.equal(requests[0].url,`/api/visualization/${artifactId}/activate`);
+  assert.equal(requests[0].options.method,'POST');
+  assert.deepEqual(JSON.parse(requests[0].options.body),{session_id:'old'});
+  respond(requests.shift(),false,{message:'启动失败'});await tick();
+  assert.equal(popups[0].closed,true);assert.equal(popups[0].opened,'');
+  assert.match(card().children[1].textContent,/启动失败/);
+  assert.equal(button().textContent,'重试 Viewer');
+  button().listeners.click();
+  respond(requests.shift(),true,{presentation:{visualization_url:readyUrl}});await tick();
+  assert.equal(popups[1].opened,readyUrl);assert.equal(run().viewerStatus,'ready');
+  assert.equal(run().retryable,false);
+
+  button().listeners.click();
+  vm.runInContext('visualizationViewGeneration += 1; sessionId = "new"',context);
+  const currentArtifact='a_0000000000000002';
+  restore(currentArtifact);
+  respond(requests.shift(),true,{presentation:{visualization_url:readyUrl}});await tick();
+  assert.equal(popups[2].closed,true);assert.equal(popups[2].opened,'');
+  assert.equal(run().artifactId,currentArtifact);assert.equal(run().viewerStatus,'ready');
   console.log('verified');
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)

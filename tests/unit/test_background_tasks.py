@@ -7,9 +7,82 @@ from engine_agent.orchestration.adapters.langgraph.native_graph import TurnResul
 from engine_agent.web.factory import create_app
 from engine_agent.web.services.background_tasks import BackgroundTaskService
 from engine_agent.orchestration.adapters.langgraph.native_graph import NativeAgentWorkflow
+from engine_agent.orchestration.adapters.langgraph.native_context import compact_tasks
 from engine_agent.tooling.adapters.agent_execution import current_tool_execution
 from engine_agent.tooling.contracts import TaskResult, TaskStatus
 from test_native_graph import ScriptedModel, call, report, setup_graph, turn_report
+
+
+@pytest.mark.parametrize("history_size", [4, 160])
+def test_task_context_limit_and_poll_delta(isolated_container, monkeypatch, history_size):
+    from engine_agent.agents.session import repository as repository_module
+
+    session_id = "task-history"
+    repository = isolated_container.session_repository
+    stamp = "2020-11-01T00:00:00+00:00"
+    monkeypatch.setattr(repository_module, "_utc_now", lambda: stamp)
+    with repository.unit_of_work() as uow:
+        for status in ("queued", "running", "waiting", "stopping"):
+            uow.save_run(
+                run_id=f"task_{status}", session_id=session_id, kind="agent_task",
+                status=status, metadata={"goal": "活动任务"},
+            )
+        for index in range(history_size):
+            time_index = index if index == history_size - 1 else index - index % 2
+            stamp = (
+                f"2020-11-01T00:00:{1 + time_index // 60:02d}."
+                f"{time_index % 60 * 10_000:06d}+00:00"
+            )
+            uow.save_run(
+                run_id=f"task_{index:03d}", session_id=session_id, kind="agent_task",
+                status="succeeded", metadata={
+                    "goal": f"历史任务 {index}", "message": f"工程结果 {index}",
+                    "result": {"values": [0] * 100},
+                },
+            )
+        cutoff = stamp
+        uow.save_run(
+            run_id="task_other", session_id="other-session", kind="agent_task", status="running"
+        )
+
+    app = create_app({"TESTING": True}, container=isolated_container, initialize=False)
+    services = app.extensions["engine_agent.web_services"]
+    summaries = compact_tasks(services.background_tasks.conversation_task_summaries(session_id))
+    active = {f"task_{status}" for status in ("queued", "running", "waiting", "stopping")}
+    assert {
+        task["task_id"] for task in summaries
+        if "task_id" in task and task["status"] != "completed"
+    } == active
+    terminal = [task for task in summaries if task.get("status") == "completed"]
+    assert [(task["task_id"], task["goal"], task["message"]) for task in terminal] == [
+        (f"task_{index:03d}", f"历史任务 {index}", f"工程结果 {index}")
+        for index in reversed(range(max(history_size - 8, 0), history_size))
+    ]
+    counts = [task["older_terminal_task_count"] for task in summaries if "older_terminal_task_count" in task]
+    assert counts == ([history_size - 8] if history_size > 8 else [])
+    assert all("result" not in summary for summary in summaries)
+
+    with repository.unit_of_work() as uow:
+        uow.save_run(run_id="task_000", metadata={"goal": "更新后的任务"})
+    client = app.test_client()
+    query = {"session_id": session_id}
+    full = client.get("/api/tasks", query_string=query).json["tasks"]
+    assert len(full) == history_size + len(active)
+    assert [task["task_id"] for task in terminal] == [task["task_id"] for task in full[:len(terminal)]]
+    delta = client.get("/api/tasks", query_string={**query, "since": cutoff}).json["tasks"]
+    assert {task["task_id"] for task in delta} == (active - {"task_waiting"}) | {
+        "task_000", f"task_{history_size - 1:03d}"
+    }
+    updated = next(task for task in delta if task["task_id"] == "task_000")
+    assert updated["updated_at"] == cutoff
+    assert updated["revision"] == 2
+    assert updated["goal"] == "更新后的任务"
+
+    # 服务器时钟向后调整时，用完整结果替代未来游标。
+    recovered = client.get(
+        "/api/tasks", query_string={**query, "since": "2999-01-01T00:00:00+00:00"}
+    ).json["tasks"]
+    assert {task["task_id"] for task in recovered} == {task["task_id"] for task in full}
 
 
 def test_background_notification_does_not_answer_an_unrelated_chat_turn(isolated_container):
@@ -313,6 +386,72 @@ def test_native_background_confirmation_is_task_scoped(isolated_container, tmp_p
     finally:
         services.background_tasks.close()
         workflow.close()
+
+
+@pytest.mark.parametrize("phase", ["queued", "waiting_question", "waiting_confirmation"])
+def test_background_solver_uses_saved_session_permission(isolated_container, tmp_path, phase):
+    executed = []
+    delegate = {"goal": "仿真", "allow_solver": True}
+    ask = call("ask_user", {"question": "请指定工况"})
+    chief = [call("delegate_compressor", delegate), turn_report()]
+    workflow, registry, _ = setup_graph(
+        tmp_path,
+        {
+            "conversation": [call("submit_background_task", {"goal": "仿真"}), turn_report()],
+            "chief": [ask, *chief] if phase == "waiting_question" else chief,
+            "compressor": [call("delegate_compressor_simulation", delegate), report()],
+            "compressor.simulation": [call("cfd_simulation_tool"), report()],
+        },
+        lambda payload, _context: executed.append(payload.value) or TaskResult(TaskStatus.SUCCESS),
+        tool_name="cfd_simulation_tool",
+    )
+    object.__setattr__(isolated_container, "tool_registry", registry)
+    app = create_app({"TESTING": True}, container=isolated_container, initialize=False)
+    services = app.extensions["engine_agent.web_services"]
+    services.runtime_config.workflow = workflow
+    client = app.test_client()
+
+    def save(mode):
+        result = client.post("/api/sessions/save", json={"session_id": "s", "full_access_mode": mode})
+        assert result.status_code == 200 and result.json["full_access_mode"] is mode
+
+    def wait_for_task():
+        services.background_tasks.executor.submit(lambda: None).result(timeout=10)
+        return client.get("/api/tasks?session_id=s").json["tasks"][0]
+
+    def reply(task, message):
+        response = client.post(
+            f"/api/tasks/{task['task_id']}/reply", json={"session_id": "s", "message": message}
+        )
+        assert response.status_code == 200
+        return wait_for_task()
+
+    try:
+        save(phase != "waiting_confirmation")
+        with services.state.execution_lock:
+            response = client.post("/api/conversation", json={"session_id": "s", "message": "仿真"})
+            assert response.status_code == 200 and response.json["submitted_tasks"]
+            if phase == "queued":
+                save(False)
+        task = wait_for_task()
+        assert task["status"] == "waiting"
+        assert executed == []
+        if phase == "waiting_question":
+            assert task["message"] == "请指定工况"
+            save(False)
+            task = reply(task, "设计点")
+            assert task["status"] == "waiting"
+        assert "是否启动 cfd_simulation_tool" in task["message"]
+        assert executed == []
+        if phase == "waiting_confirmation":
+            save(True)
+            reply(task, "设计点")
+            assert executed == []
+        else:
+            assert reply(task, "确认")["status"] == "completed"
+            assert executed == [1]
+    finally:
+        services.close()
 
 
 def test_cancelled_queue_does_not_run_and_failure_keeps_chat_available(isolated_container):

@@ -10,11 +10,11 @@ from typing import Sequence
 
 
 def _settings():
-    """Compatibility probe for callers that only need the CLI settings snapshot."""
+    """Load the project snapshot without assembling Web services."""
 
-    from .platform.settings import load_settings
+    from .platform.settings import load_project_settings
 
-    return load_settings()
+    return load_project_settings()
 
 
 def _application_container(*, recover_runtime: bool = True):
@@ -112,9 +112,8 @@ def viewer_main(argv: Sequence[str] | None = None) -> int:
     arguments = _viewer_parser().parse_args(argv)
     from .agents.session import SqliteSessionRepository
     from .platform.paths import RuntimePaths
-    from .platform.settings import load_settings
 
-    settings = load_settings()
+    settings = _settings()
     runtime_paths = RuntimePaths.from_settings(settings)
     runtime_paths.ensure_layout()
     repository = SqliteSessionRepository(
@@ -200,9 +199,8 @@ def _storage_maintenance():
     from .platform.maintenance import StorageMaintenance
     from .platform.paths import RuntimePaths
     from .platform.run_manager import RunManager
-    from .platform.settings import load_settings
 
-    settings = load_settings()
+    settings = _settings()
     runtime_paths = RuntimePaths.from_settings(settings)
     runtime_paths.ensure_layout()
     repository = SqliteSessionRepository(

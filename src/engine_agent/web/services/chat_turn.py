@@ -38,6 +38,52 @@ def _new_turn_id() -> str:
     return f"turn_{uuid4().hex[:16]}"
 
 
+def cancel_chat_turn(services, workflow, session_id):
+    """停止当前图，或结束已经持久化的等待轮次。None 表示执行锁忙。"""
+    if workflow is None:
+        return False
+    cancel_active = getattr(workflow, "cancel_active", None)
+    if cancel_active is None:
+        return bool(workflow.cancel(session_id))
+    if cancel_active(session_id):
+        return True
+    if not services.state.begin_exclusive():
+        return None
+    try:
+        lock = services.background_tasks.session_lifecycle_lock(session_id)
+        with lock:
+            repository = services.container.session_repository
+            checkpoint = repository.get_checkpoint(session_id)
+            if not checkpoint or checkpoint["stage"] != "waiting":
+                return False
+            state = checkpoint["state"]
+            turn_id = state.get("turn_id")
+            turn = repository.get_turn(turn_id) if turn_id else None
+            if not turn or turn["session_id"] != session_id or turn["status"] != "waiting":
+                return False
+
+            message = "已取消本轮的后续步骤。"
+            stopped = dict(state, waiting_for_user=False, workflow_status="stopped", final_result=message)
+            for key in ("pending_interaction", "pending_agent", "user_question"):
+                stopped.pop(key, None)
+            with repository.unit_of_work() as uow:
+                uow.save_checkpoint(
+                    session_id, stopped, "terminal", expected_revision=checkpoint["revision"]
+                )
+                uow.update_turn(turn_id, status="stopped")
+            services.state.get_or_create_state(session_id)["state"] = stopped
+            # 业务终态先落库，清理失败时下一轮会在接受新消息前重试。
+            workflow.discard_checkpoint(session_id)
+            services.progress.publish(
+                session_id,
+                {"type": "complete", "stage": "stopped", "message": message, "progress": 100},
+                turn_id=turn_id,
+            )
+            return True
+    finally:
+        services.state.end_exclusive()
+
+
 def _log_assistant_response_persisted(
     *,
     turn_id: str,

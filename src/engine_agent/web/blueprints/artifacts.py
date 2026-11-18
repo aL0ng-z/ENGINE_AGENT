@@ -11,6 +11,7 @@ from engine_agent.agents.session import validate_session_id
 from engine_agent.platform.run_manager import validate_artifact_id
 from engine_agent.web import STATIC_ROOT, TEMPLATE_ROOT
 from engine_agent.web.services import get_web_services
+from engine_agent.web.services.artifacts import viewer_artifact_type
 from engine_agent.platform.public_payload import sanitize_public_text
 
 blueprint = Blueprint("engine_agent_artifacts", __name__)
@@ -83,20 +84,16 @@ def get_visualization_history():
         services = get_web_services()
         history = []
         for artifact in services.container.session_repository.list_artifacts(session_id=session_id):
-            if (
-                not artifact.get("is_directory")
-                or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES
-                or artifact.get("kind") not in {"cfd", "structural"}
-            ):
+            kind = viewer_artifact_type(artifact)
+            if not kind or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES:
                 continue
             artifact_id = str(artifact["artifact_id"])
             if services.artifacts.resolve_artifact(artifact_id) is None:
                 continue
-            kind = str(artifact.get("kind") or "")
             history.append(
                 {
                     "artifact_id": artifact_id,
-                    "type": "structural" if "structural" in kind else "cfd",
+                    "type": kind,
                     "label": artifact.get("name") or kind,
                     "scheme_index": artifact.get("scheme_index") or 1,
                     "version": artifact.get("design_version") or 1,
@@ -159,7 +156,7 @@ def activate_visualization(artifact_id):
             )
         else:
             message = "Viewer 已就绪" if started else "Viewer 暂不可用"
-        viz_type = str(artifact.get("kind") or "")
+        viz_type = viewer_artifact_type(artifact)
         visualization_url = services.artifacts.visualization_url(
             artifact_id,
             session_id=session_id,

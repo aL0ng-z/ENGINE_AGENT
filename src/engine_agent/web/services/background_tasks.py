@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from engine_agent.agents.session import use_session_registry
 from engine_agent.application.turns.responses import ChatTurnKind, ChatTurnResponse, conflict
+from engine_agent.orchestration.adapters.langgraph.native_context import RECENT_TERMINAL_TASKS
 from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError, TurnResult
 from engine_agent.platform.public_payload import sanitize_public_payload, sanitize_public_text
 from engine_agent.orchestration.presentation.tool_views import tool_visualizations
@@ -90,10 +91,29 @@ class BackgroundTaskService:
             raise ValueError("未找到当前会话的后台任务")
         return task
 
-    def list_tasks(self, session_id):
+    def conversation_task_summaries(self, session_id):
+        summaries = self.repository.conversation_task_rows(session_id, RECENT_TERMINAL_TASKS)
+        omitted = 0
+        for task in summaries:
+            omitted = max(omitted, task.pop("omitted"))
+            task["event"] = self.services.progress.latest_event(session_id, task.pop("turn_id"))
+            if task["status"] == "succeeded":
+                task["status"] = "completed"
+            task["goal"] = task["goal"] or ""
+            task["message"] = task["message"] or ""
+        if omitted:
+            summaries.append({"older_terminal_task_count": omitted})
+        return sanitize_public_payload(summaries)
+
+    def list_tasks(self, session_id, *, since=None):
         with self._lock:
             result = []
-            for task in self.repository.list_runs(session_id=session_id, kind="agent_task"):
+            rows = (
+                self.repository.updated_agent_tasks(session_id, since)
+                if since
+                else self.repository.list_runs(session_id=session_id, kind="agent_task")
+            )
+            for task in rows:
                 data = task.get("metadata") or {}
                 logs = data.get("agent_events", data.get("result", {}).get("collaboration_log", []))
                 agent_events = [
@@ -134,17 +154,18 @@ class BackgroundTaskService:
                         "event": self.services.progress.latest_event(session_id, task["turn_id"]),
                         "agent_event": agent_event,
                         "agent_events": agent_events,
+                        "revision": task["revision"],
                         "updated_at": task["updated_at"],
                     }
                 )
             return sanitize_public_payload(result)
 
-    def snapshot(self, session_id):
+    def snapshot(self, session_id, *, since=None):
         """任务历史与当前工作区一起读取，历史任务不决定当前方案。"""
         from engine_agent.agents.session.workspace import collect_component_workspaces
 
         with self._lock:
-            tasks = self.list_tasks(session_id)
+            tasks = self.list_tasks(session_id, since=since)
             memory = self.repository.load(session_id) or {}
             state = memory.get("current_state")
             workspaces = collect_component_workspaces(state) if state else {}
@@ -267,8 +288,9 @@ class BackgroundTaskService:
             registry = services.container.session_registry
             memory = registry.get(session_id)
             baseline = deepcopy(data.get("result") or state)
-            if first_start:
-                with memory._lock:
+            with memory._lock:
+                state["full_access_mode"] = bool(memory.current_state.get("full_access_mode", False))
+                if first_start:
                     latest = build_native_accepted_state(
                         state["user_input"],
                         state.get("language", "zh"),
@@ -427,11 +449,7 @@ class BackgroundTaskService:
         memory = registry.get(session_id)
         with memory._lock:
             previous = deepcopy(memory.current_state)
-            full_access = (
-                previous.get("full_access_mode", False)
-                if command.full_access_mode is None
-                else command.full_access_mode
-            )
+            full_access = bool(previous.get("full_access_mode", False))
             state = build_native_accepted_state(
                 command.user_message,
                 command.language,
@@ -444,7 +462,6 @@ class BackgroundTaskService:
                 full_access_mode=full_access,
             )
             memory.current_state.update(
-                full_access_mode=full_access,
                 planning_mode=state["planning_mode"],
                 component_id="chief",
                 workspace_component_id=command.workspace_component_id,
@@ -469,10 +486,7 @@ class BackgroundTaskService:
                 state,
                 history=history,
                 submit_task=submit_task,
-                list_tasks=lambda: [
-                    {k: task[k] for k in ("task_id", "goal", "status", "message", "event")}
-                    for task in self.list_tasks(session_id)
-                ],
+                list_tasks=lambda: self.conversation_task_summaries(session_id),
                 reply_to_task=lambda task_id: self.reply(session_id, task_id, command.user_message),
             )
             if not isinstance(result, TurnResult):
@@ -501,6 +515,7 @@ class BackgroundTaskService:
             memory.add_assistant_message(message, turn_id=turn_id,
                                          technical_details_requested=technical)
             message_id = memory.conversation_history[-1]["message_id"]
+            full_access = bool(memory.current_state.get("full_access_mode", False))
             memory.current_state.update(workflow_status=outcome, issues=issues)
             with self.repository.unit_of_work() as uow:
                 uow.save_memory(session_id, memory)

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import sqlite3
 import pytest
 
 from langchain_core.messages import AIMessage
@@ -132,6 +133,51 @@ def test_fact_projection_preserves_gallery_views_and_component_identity():
     assert output["workspace_component_id"] == "compressor"
     assert output["visualization_json_path"] == views[1]["json_path"]
     assert output["component_workspaces"]["compressor"]["component_state"]["views"] == views
+
+
+@pytest.mark.parametrize("cleanup_failure", [False, True])
+def test_direct_waiting_cancel_updates_restore_and_recovers_old_interrupt(
+    isolated_container, tmp_path, monkeypatch, cleanup_failure
+):
+    workflow, registry, models = setup_graph(
+        tmp_path,
+        {"chief": [call("ask_user", {"question": "旧任务工况？"}), turn_report("新任务答复")]},
+    )
+    object.__setattr__(isolated_container, "tool_registry", registry)
+    services = WebServices.from_container(isolated_container)
+    services.runtime_config.workflow = workflow
+    client = create_app({"TESTING": True}, services=services, initialize=False).test_client()
+    session = "cancel-waiting"
+    config = {"configurable": {"thread_id": session}}
+
+    def fail_cleanup(_thread_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    try:
+        waiting = client.post("/api/chat", json={"session_id": session, "message": "旧请求"})
+        assert waiting.status_code == 200 and waiting.json["requires_user_input"]
+        turn_id = waiting.json["turn_id"]
+        with monkeypatch.context() as patch:
+            if cleanup_failure:
+                patch.setattr(workflow.checkpointer, "delete_thread", fail_cleanup)
+            cancelled = client.post("/api/chat/cancel", json={"session_id": session})
+            assert cancelled.status_code == 200 and cancelled.json["cancelled"]
+            assert bool(workflow.checkpointer.get_tuple(config)) is cleanup_failure
+            restored = client.post(f"/api/sessions/{session}/restore")
+            assert restored.json["last_turn_status"] == "stopped"
+            assert restored.json["continuation"]["resumable"] is False
+            assert "user_question" not in restored.json["continuation"]
+            snapshot = client.get(f"/api/progress/{session}/snapshot?turn_id={turn_id}")
+            assert snapshot.json["turn_status"] == "stopped"
+            if cleanup_failure:
+                blocked = client.post("/api/chat", json={"session_id": session, "message": "请重试"})
+                assert blocked.status_code == 500
+                assert models["chief"].cursor == 1
+        fresh = client.post("/api/chat", json={"session_id": session, "message": "新请求"})
+        assert fresh.status_code == 200 and fresh.json["message"] == "新任务答复"
+        assert models["chief"].seen[-1][-1].content == "新请求"
+    finally:
+        services.close()
 
 
 @pytest.mark.parametrize("outcome", ["partial", "failed"])

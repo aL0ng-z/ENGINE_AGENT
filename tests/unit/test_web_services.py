@@ -1042,7 +1042,7 @@ def test_session_gallery_and_visualization_history_hide_staged_and_tampered(tmp_
     with container.session_repository.unit_of_work() as uow:
         uow.save_memory(session_id, ConversationMemory(), expected_revision=0)
 
-    def register(name: str, *, directory: bool, status: str):
+    def register(name: str, *, directory: bool, status: str, kind: str | None = None):
         path = container.runtime_paths.designs_dir / f"d_{name * 16}" / "scheme_0001" / "v0001"
         if directory:
             path.mkdir(parents=True)
@@ -1059,12 +1059,13 @@ def test_session_gallery_and_visualization_history_hide_staged_and_tampered(tmp_
             execution_id=f"exec_{name}",
             run_context=None,
             role="result",
-            kind="cfd" if directory else "image",
+            kind=kind or ("cfd" if directory else "image"),
             retention="successful_result",
             status=status,
         )
 
     ready_dir = register("1", directory=True, status="ready")
+    legacy_dir = register("7", directory=True, status="ready", kind="turbine_structural_results")
     register("2", directory=True, status="staged")
     tampered_dir = register("3", directory=True, status="ready")
     (container.runtime_paths.data_dir / tampered_dir.relative_path / "surface.vtu").write_text(
@@ -1079,11 +1080,78 @@ def test_session_gallery_and_visualization_history_hide_staged_and_tampered(tmp_
     history = client.get(f"/api/visualization/history?session_id={session_id}").get_json()
     restored = client.post(f"/api/sessions/{session_id}/restore").get_json()
 
-    assert [item["artifact_id"] for item in history["history"]] == [ready_dir.artifact_id]
-    assert [item["artifact_id"] for item in restored["interactive_visualizations"]] == [
-        ready_dir.artifact_id
-    ]
+    expected = {ready_dir.artifact_id: "cfd", legacy_dir.artifact_id: "structural"}
+    assert {item["artifact_id"]: item["type"] for item in history["history"]} == expected
+    assert {
+        item["artifact_id"]: item["viz_type"] for item in restored["interactive_visualizations"]
+    } == expected
     assert [item["artifact_id"] for item in restored["gallery_images"]] == [ready_image.artifact_id]
+
+
+@pytest.mark.parametrize("kind", ["turbine_structural_results", "structural", "cfd"])
+def test_managed_viewer_restores_and_activates_legacy_and_current_artifacts(tmp_path, kind):
+    session_id = "viewer-restore"
+    cfd = kind == "cfd"
+    component = "compressor" if cfd else "turbine"
+    analysis = "cfd" if cfd else "structural"
+    settings = Settings.from_env({}, project_root=tmp_path, warn_legacy=False)
+    producer = create_application_container(settings, recover_runtime=False)
+    try:
+        producer.session_registry.save(session_id)
+        run = producer.run_manager.start(
+            session_id=session_id, turn_id=None, execution_id="viewer-restore",
+            kind="cfd" if cfd else "turbine_structural", metadata={"component_id": component},
+            design_task_id="task-viewer", scheme_index=1, design_version=1,
+        )
+        directory = run.result_path(producer.runtime_paths, "presentation")
+        directory.mkdir(parents=True)
+        (directory / ("design_flow.csv" if cfd else "tecplot.plt")).write_bytes(b"dataset")
+        artifact = producer.run_manager.register_existing(
+            directory, session_id=session_id, turn_id=None, execution_id="viewer-restore",
+            run_context=run, role="result", kind=kind, retention="successful_result", status="ready",
+        )
+        producer.run_manager.transition(run.run_id, "succeeded", stage="terminal")
+        producer.session_repository.add_run_event(
+            run.run_id, "presentation_ready", session_id=session_id, stage="presentation",
+            status="ready", detail={"artifact_id": "a_0000000000000001", "viewer_status": "ready"},
+        )
+    finally:
+        producer.close()
+
+    attempts = []
+
+    def launch(**kwargs):
+        attempts.append(kwargs["artifact_id"])
+        return len(attempts) == 2
+
+    reopened = create_application_container(settings, viewer_launcher=launch, recover_runtime=False)
+    services = WebServices.from_container(reopened)
+    try:
+        client = create_app({"TESTING": True}, services=services, initialize=False).test_client()
+        restored = client.post(f"/api/sessions/{session_id}/restore?component_id={component}").json
+        card = restored["simulation_runs"][0]
+        assert card["analysis_type"] == analysis
+        assert card["presentation"]["artifact_id"] == artifact.artifact_id
+        assert card["presentation"]["status"] == "ready"
+        assert attempts == []
+
+        url = f"/api/visualization/{artifact.artifact_id}/activate"
+        forbidden = client.post(url, json={"session_id": "other"})
+        assert forbidden.status_code == 404
+        failed = client.post(url, json={"session_id": session_id})
+        assert failed.status_code == 503 and failed.json["presentation"]["retryable"] is True
+        assert failed.json["presentation"]["visualization_url"] == ""
+        unavailable = client.get(f"/api/sessions/{session_id}/simulation-runs").json["simulation_runs"][0]
+        assert unavailable["presentation"]["status"] == "unavailable"
+        assert unavailable["presentation"]["artifact_id"] == artifact.artifact_id
+
+        opened = client.post(url, json={"session_id": session_id})
+        assert opened.status_code == 200
+        assert opened.json["presentation"]["viz_type"] == analysis
+        assert opened.json["presentation"]["visualization_url"] == card["presentation"]["visualization_url"]
+        assert attempts == [artifact.artifact_id, artifact.artifact_id]
+    finally:
+        services.close()
 
 
 @pytest.mark.parametrize(
@@ -1836,7 +1904,7 @@ def test_chat_planning_mode_is_validated_persisted_and_restored(tmp_path):
     assert persisted["current_state"]["planning_mode"] == "fast"
 
 
-def test_full_access_mode_is_validated_persisted_and_restored(tmp_path):
+def test_full_access_mode_is_validated_persisted_and_restored(tmp_path, monkeypatch):
     services = WebServices.from_container(_container(tmp_path))
     observed_modes: list[bool] = []
 
@@ -1845,11 +1913,18 @@ def test_full_access_mode_is_validated_persisted_and_restored(tmp_path):
             observed_modes.append(state["full_access_mode"])
             return {
                 **state,
+                "full_access_mode": not state["full_access_mode"],
                 "messages": [*state.get("messages", []), AIMessage(content="finished")],
                 "final_result": "finished",
                 "waiting_for_user": False,
                 "error_message": None,
             }
+
+        def converse(self, state, **kwargs):
+            from engine_agent.orchestration.adapters.langgraph.native_graph import TurnResult
+
+            observed_modes.append(state["full_access_mode"])
+            return TurnResult(status="completed", summary="finished")
 
     class Callbacks:
         @contextmanager
@@ -1890,6 +1965,20 @@ def test_full_access_mode_is_validated_persisted_and_restored(tmp_path):
     assert enabled.status_code == 200
     assert enabled.get_json()["full_access_mode"] is True
 
+    session_id = "full-access-session"
+    registry = services.container.session_registry
+    with monkeypatch.context() as patch:
+        def fail_save(_session_id):
+            raise RuntimeError("disk error")
+
+        patch.setattr(registry, "save", fail_save)
+        failed = client.post(
+            "/api/sessions/save", json={"session_id": session_id, "full_access_mode": False}
+        )
+    assert failed.status_code == 500
+    assert registry.get(session_id).current_state["full_access_mode"] is True
+    assert services.container.session_repository.load(session_id)["current_state"]["full_access_mode"] is True
+
     inherited = client.post(
         "/api/chat",
         json={
@@ -1897,10 +1986,16 @@ def test_full_access_mode_is_validated_persisted_and_restored(tmp_path):
             "turn_id": "full-access-turn-1",
             "message": "执行压气机设计点仿真",
             "component_id": "compressor",
+            "full_access_mode": False,
         },
     )
     assert inherited.status_code == 200
     assert inherited.get_json()["full_access_mode"] is True
+
+    disabled = client.post(
+        "/api/sessions/save", json={"session_id": session_id, "full_access_mode": False}
+    )
+    assert disabled.status_code == 200
 
     disabled = client.post(
         "/api/chat",
@@ -1909,12 +2004,17 @@ def test_full_access_mode_is_validated_persisted_and_restored(tmp_path):
             "turn_id": "full-access-turn-2",
             "message": "执行涡轮设计点仿真",
             "component_id": "turbine",
-            "full_access_mode": False,
+            "full_access_mode": True,
         },
     )
     assert disabled.status_code == 200
     assert disabled.get_json()["full_access_mode"] is False
-    assert observed_modes == [True, False]
+    interactive = client.post(
+        "/api/conversation", json={"session_id": session_id, "message": "说明", "full_access_mode": True}
+    )
+    assert interactive.status_code == 200
+    assert interactive.get_json()["full_access_mode"] is False
+    assert observed_modes == [True, False, False]
 
     restored = client.post("/api/sessions/full-access-session/restore")
     assert restored.status_code == 200

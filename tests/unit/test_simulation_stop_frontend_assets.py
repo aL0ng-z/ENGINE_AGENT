@@ -110,6 +110,36 @@ def test_partial_solve_end_continues_as_usable_instead_of_showing_failure() -> N
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
+def test_simulation_completion_event_keeps_partial_and_stopped_card_states() -> None:
+    source = PROGRESS_PATH.read_text(encoding="utf-8")
+    start = source.index("if (data.stage === 'simulation_complete') {")
+    end = source.index("if (data.stage === 'simulation_error') {", start)
+    _run_node(
+        """
+const assert = require('node:assert/strict');
+const activeComponentId = 'turbine';
+const statuses = [];
+function hideSimulationProgress() {}
+function eventTargetsActiveWorkspace() { return true; }
+function hideSimulationSolveUI() {}
+function artifactUrlFromPayload() { return ''; }
+function upsertSimulationRun(data, updates) { statuses.push(updates.computationStatus); }
+function renderSimulationRunCards() {}
+function consume(data) {
+"""
+        + source[start:end]
+        + """
+}
+for (const status of ['partial', 'stopped', 'success', undefined]) {
+    consume({stage: 'simulation_complete', status, run_id: 'r_turbine'});
+}
+assert.deepEqual(statuses, ['partial', 'cancelled', 'completed', 'completed']);
+console.log('__ENGINE_AGENT_JS_TEST_DONE__');
+"""
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
 def test_cfd_run_card_formats_only_finite_structured_performance() -> None:
     source = _source()
     functions = "\n".join(

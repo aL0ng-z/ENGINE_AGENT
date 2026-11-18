@@ -483,6 +483,26 @@
       "transport": "progress_sse"
     },
     {
+      "id": "simulation_complete",
+      "optional_fields": {
+        "status": "string"
+      },
+      "required_fields": {
+        "message": "string",
+        "progress": [
+          "integer",
+          "number"
+        ],
+        "stage": "string",
+        "type": "string"
+      },
+      "selector": {
+        "stage": "simulation_complete",
+        "type": "progress"
+      },
+      "transport": "progress_sse"
+    },
+    {
       "id": "complete",
       "optional_fields": {
         "issues": "array",

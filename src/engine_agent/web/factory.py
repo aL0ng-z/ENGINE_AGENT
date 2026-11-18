@@ -48,16 +48,38 @@ def create_app(
     container: ApplicationContainer | None = None,
     services: WebServices | None = None,
 ) -> Flask:
-    """Assemble an isolated Flask app around an injected application container."""
+    """Build an owned Web service by default, or assemble around injected dependencies.
+
+    An uninitialized app is useful for isolated tests. A server entering
+    shutdown should call the Web services' close method before the process exits.
+    """
 
     if services is not None:
         if container is not None and services.container is not container:
             raise ValueError("container and services must describe the same application")
         container = services.container
-    else:
-        container = container or create_application_container()
-        services = WebServices.from_container(container)
+    created_container = container is None
+    if container is None:
+        container = create_application_container(recover_runtime=initialize)
+    try:
+        if services is None:
+            services = WebServices.from_container(container)
+        return _assemble_flask_app(config, initialize, container, services)
+    except BaseException:
+        if created_container:
+            if services is None:
+                container.close()
+            else:
+                services.close()
+        raise
 
+
+def _assemble_flask_app(
+    config: Mapping[str, Any] | None,
+    initialize: bool,
+    container: ApplicationContainer,
+    services: WebServices,
+) -> Flask:
     application = Flask(
         __name__,
         # The artifacts Blueprint owns the public ``/static`` contract so it

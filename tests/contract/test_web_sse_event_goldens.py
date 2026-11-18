@@ -269,6 +269,15 @@ ENGINEERING_SAMPLES = {
         "solve_status": "success",
         "stage": "simulation_solve_end",
     },
+    "simulation_complete": {
+        "analysis_type": "cfd",
+        "component_id": "turbine",
+        "message": "completed with rejected operating points",
+        "progress": 100,
+        "run_id": "r_2222222222222222",
+        "stage": "simulation_complete",
+        "status": "partial",
+    },
     "complete": {
         "message": "done",
         "progress": 100,
@@ -312,6 +321,8 @@ def test_engineering_event_schema_through_real_progress_sse(schema_id, tmp_path)
         if "timestamp" in ENGINEERING_SAMPLES[schema_id]:
             # 续传/恢复使用生产者时间；经过 SSE 适配不能重写或丢弃。
             assert event["timestamp"] == ENGINEERING_SAMPLES[schema_id]["timestamp"]
+        if schema_id == "simulation_complete":
+            assert event["status"] == ENGINEERING_SAMPLES[schema_id]["status"]
     finally:
         response.close()
         services.progress.remove(session_id)
@@ -771,7 +782,7 @@ def test_golden_common_optional_fields_match_progress_adapter_source():
         "chat_stream_json",
         "progress_sse",
     }
-    assert len(GOLDEN["event_schemas"]) == 24
+    assert len(GOLDEN["event_schemas"]) == 25
 
 
 def _static_payload_contract(function):
@@ -1053,8 +1064,8 @@ def test_ast_census_requires_a_contract_or_transport_exemption_for_every_event_e
     expected_entries = [*producer_entries, *exemption_entries]
     expected = _indexed_callsites(expected_entries)
 
-    assert len(actual) == 39
-    assert len(producer_entries) == 33
+    assert len(actual) == 40
+    assert len(producer_entries) == 34
     assert len(exemption_entries) == 6
     assert len(expected) == len(expected_entries)
     assert set(actual) == set(expected)
@@ -1104,6 +1115,7 @@ def _builder_invocations(contract: dict) -> tuple[set[str], set[str], set[str]]:
         function_name,
         "_report",
         "_report_progress",
+        "_report_published_result",
         "_report_visualization_progress",
         "report",
         "reporter",

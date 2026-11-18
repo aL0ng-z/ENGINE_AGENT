@@ -935,6 +935,7 @@ function upsertSimulationRun(data = {}, patch = {}) {
 }
 
 function safeExternalHttpUrl(value) {
+    if (!value) return '';
     try {
         const parsed = new URL(String(value || ''), window.location.origin);
         return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : '';
@@ -1006,35 +1007,56 @@ async function activateSimulationMonitor(runId) {
     }
 }
 
-async function activateSimulationPresentation(runId) {
-    const run = simulationRunsById[runId];
-    if (!run?.artifactId) return;
+async function openViewerArtifact(artifactId) {
     const requestedSessionId = sessionId;
     const requestedGeneration = visualizationViewGeneration;
+    const popup = window.open('about:blank', '_blank');
+    if (!popup) throw new Error('浏览器阻止打开 Viewer，请允许弹出窗口后重试');
+    popup.opener = null;
+    try {
+        const response = await fetch(`/api/visualization/${encodeURIComponent(artifactId)}/activate`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({session_id: requestedSessionId})
+        });
+        const payload = await response.json();
+        if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) {
+            popup.close();
+            return;
+        }
+        const url = safeExternalHttpUrl(payload.presentation?.visualization_url);
+        if (!response.ok || !url) throw new Error(payload.message || 'Viewer 激活失败');
+        popup.location.replace(url);
+        return url;
+    } catch (error) {
+        popup.close();
+        if (isCurrentVisualizationView(requestedSessionId, requestedGeneration)) throw error;
+    }
+}
+
+async function activateSimulationPresentation(runId) {
+    const run = simulationRunsById[runId];
+    if (!run?.artifactId || run.viewerStatus === 'activating') return;
+    const requestedSessionId = sessionId;
+    const requestedGeneration = visualizationViewGeneration;
+    const artifactId = run.artifactId;
+    const isCurrent = () => isCurrentVisualizationView(requestedSessionId, requestedGeneration)
+        && simulationRunsById[runId]?.artifactId === artifactId;
     run.viewerStatus = 'activating';
     renderSimulationRunCards();
     try {
-        const response = await fetch(`/api/visualization/${encodeURIComponent(run.artifactId)}/activate`, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({session_id: sessionId})
+        const url = await openViewerArtifact(artifactId);
+        if (!url || !isCurrent()) return;
+        Object.assign(simulationRunsById[runId], {
+            viewerStatus: 'ready', visualizationUrl: url, retryable: false, presentationMessage: ''
         });
-        const payload = await response.json();
-        if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
-        const presentation = payload.presentation || {};
-        run.viewerStatus = presentation.viewer_status || (response.ok ? 'ready' : 'unavailable');
-        run.visualizationUrl = safeExternalHttpUrl(presentation.visualization_url) || run.visualizationUrl;
-        run.retryable = !response.ok || Boolean(presentation.retryable);
-        run.presentationMessage = payload.message || '';
     } catch (error) {
-        if (!isCurrentVisualizationView(requestedSessionId, requestedGeneration)) return;
-        run.viewerStatus = 'unavailable';
-        run.retryable = true;
-        run.presentationMessage = error.message;
+        if (!isCurrent()) return;
+        Object.assign(simulationRunsById[runId], {
+            viewerStatus: 'unavailable', retryable: true, presentationMessage: error.message
+        });
     }
-    if (isCurrentVisualizationView(requestedSessionId, requestedGeneration)) {
-        renderSimulationRunCards();
-    }
+    renderSimulationRunCards();
 }
 
 function restoreSimulationRuns(items) {
@@ -1230,7 +1252,7 @@ function renderSimulationRunCards() {
                 : {
                     running: '计算中',
                     completed: '计算完成',
-                    partial: '提前结束，结果可用',
+                    partial: run.componentId === 'turbine' ? '计算部分完成' : '提前结束，结果可用',
                     failed: '计算失败',
                     cancelled: '提前结束，结果不可用',
                     interrupted: '已中断'
@@ -1244,6 +1266,9 @@ function renderSimulationRunCards() {
             pending: '等待结果发布'
         }[run.viewerStatus] || '尚无 Viewer');
         status.textContent = `${computeLabel} · ${viewerLabel}`;
+        if (run.viewerStatus === 'unavailable' && run.presentationMessage) {
+            status.textContent += ` · ${run.presentationMessage}`;
+        }
         card.appendChild(status);
 
         const performanceText = run.analysisType === 'cfd'
@@ -1299,11 +1324,15 @@ function renderSimulationRunCards() {
                 ? '打开结构后处理'
                 : '打开 CFD 后处理';
             viewerButton.addEventListener('click', () => {
+                if (run.artifactId && run.analysisType !== 'characteristic') {
+                    void activateSimulationPresentation(run.runId);
+                    return;
+                }
                 const opened = window.open(visualizationUrl, '_blank', 'noopener,noreferrer');
                 if (opened) opened.opener = null;
             });
             actions.appendChild(viewerButton);
-        } else if (run.retryable && run.artifactId) {
+        } else if (run.retryable && run.artifactId && run.analysisType !== 'characteristic') {
             const retryButton = document.createElement('button');
             retryButton.type = 'button';
             retryButton.className = 'simulation-monitor-open-btn';
@@ -1709,7 +1738,19 @@ function showInteractiveVisualizationUI(visualizationUrl, schemeIndex, vizType =
             openButton.style.transform = 'translateY(0)';
             openButton.style.boxShadow = `0 4px 15px ${shadowColor}`;
         });
-        openButton.addEventListener('click', () => {
+        openButton.addEventListener('click', async () => {
+            const artifactId = new URL(fullUrl).searchParams.get('artifact_id');
+            if (artifactId) {
+                openButton.disabled = true;
+                try {
+                    if (await openViewerArtifact(artifactId)) openButton.textContent = buttonText;
+                } catch (error) {
+                    openButton.textContent = `重试 Viewer · ${error.message}`;
+                } finally {
+                    openButton.disabled = false;
+                }
+                return;
+            }
             const opened = window.open(fullUrl, '_blank', 'noopener,noreferrer');
             if (opened) opened.opener = null;
         });

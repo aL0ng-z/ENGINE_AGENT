@@ -1,6 +1,7 @@
 // 后台任务独立刷新；不会关闭主对话的事件流或占用发送按钮。
 const backgroundTaskCards = new Map();
 let backgroundTaskSession = null;
+let backgroundTaskCursor = '';
 let backgroundTaskPollBusy = false;
 let backgroundTaskRefreshRequested = false;
 let backgroundTaskPollTimer = null;
@@ -158,6 +159,7 @@ async function pollBackgroundTasks({restart = true} = {}) {
     if (restart) {
         backgroundTaskRequestVersion++;
         backgroundArtifactRetries = 0;
+        backgroundTaskCursor = '';
     }
     if (backgroundTaskPollBusy) {
         backgroundTaskRefreshRequested = true;
@@ -173,6 +175,7 @@ async function pollBackgroundTasks({restart = true} = {}) {
     const current = () => ownerSession === sessionId && requestVersion === backgroundTaskRequestVersion;
     if (backgroundTaskSession !== ownerSession) {
         backgroundTaskSession = ownerSession;
+        backgroundTaskCursor = '';
         backgroundTaskOpenedAt = Date.now();
         backgroundTaskCards.clear();
         backgroundTaskNotifications.length = 0;
@@ -189,7 +192,10 @@ async function pollBackgroundTasks({restart = true} = {}) {
     }
     backgroundTaskPollBusy = true;
     try {
-        const response = await fetch(`/api/tasks?session_id=${encodeURIComponent(ownerSession)}`);
+        // 手动刷新和协作区补绘需要完整历史。普通轮询只读取变化和在途任务。
+        const incremental = !restart && !backgroundAgentNeedsRender && !isProcessing && backgroundTaskCursor;
+        const since = incremental ? `&since=${encodeURIComponent(backgroundTaskCursor)}` : '';
+        const response = await fetch(`/api/tasks?session_id=${encodeURIComponent(ownerSession)}${since}`);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (!current()) return;
@@ -198,7 +204,7 @@ async function pollBackgroundTasks({restart = true} = {}) {
         if (changedWorkspaces.includes('compressor')) backgroundSolutionsDirty = true;
         needsRefresh = data.tasks.some(task => ['queued', 'running', 'stopping'].includes(task.status));
         let changed = false;
-        document.getElementById('backgroundTasks').hidden = !data.tasks.length;
+        document.getElementById('backgroundTasks').hidden = !(data.tasks.length || (incremental && backgroundTaskCards.size));
         for (const task of data.tasks.slice().reverse()) {
             let elements = backgroundTaskCards.get(task.task_id);
             if (!elements) {
@@ -234,7 +240,8 @@ async function pollBackgroundTasks({restart = true} = {}) {
             const waiting = task.status === 'waiting';
             elements.input.hidden = elements.reply.hidden = !waiting;
             elements.cancel.hidden = !['queued', 'running', 'waiting', 'stopping'].includes(task.status);
-            if (elements.revision !== task.updated_at) {
+            const revision = task.revision ?? task.updated_at;
+            if (elements.revision !== revision) {
                 changed = true;
                 const messages = task.messages?.length ? task.messages : [{role:'assistant',
                     content: task.message || '任务已提交，可以继续在主窗口对话。',
@@ -253,7 +260,7 @@ async function pollBackgroundTasks({restart = true} = {}) {
                         elements.notificationKey = key;
                     }
                 }
-                elements.revision = task.updated_at;
+                elements.revision = revision;
                 elements.status = task.status;
                 applyBackgroundTaskResult(task);
             }
@@ -274,7 +281,7 @@ async function pollBackgroundTasks({restart = true} = {}) {
             flushBackgroundTaskPresentation();
         }
         backgroundArtifactDirty = backgroundArtifactDirty || changed;
-        if (data.tasks.length && (needsRefresh || backgroundArtifactDirty) && typeof fetchPersistedSimulationRuns === 'function') {
+        if (backgroundTaskCards.size && (needsRefresh || backgroundArtifactDirty) && typeof fetchPersistedSimulationRuns === 'function') {
             const runs = await fetchPersistedSimulationRuns(ownerSession);
             if (!current()) return;
             const signature = JSON.stringify(runs);
@@ -285,6 +292,9 @@ async function pollBackgroundTasks({restart = true} = {}) {
             backgroundArtifactDirty = false;
             backgroundArtifactRetries = 0;
             showBackgroundTaskRefreshError('');
+        }
+        for (const task of data.tasks) {
+            if (task.updated_at > backgroundTaskCursor) backgroundTaskCursor = task.updated_at;
         }
     } catch (error) {
         if (!current()) return;

@@ -181,6 +181,7 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
         const componentQuery = Object.hasOwn(COMPONENT_CONFIG, requestedComponent)
             ? `?component_id=${encodeURIComponent(requestedComponent)}`
             : '';
+        const accessVersion = isFullAccessModeSaving() ? null : fullAccessModeUpdateVersion;
         const response = await fetch(
             `/api/sessions/${encodeURIComponent(savedSessionId)}/restore${componentQuery}`,
             { method: 'POST' }
@@ -204,11 +205,14 @@ async function tryRestoreSession(requestedSessionId = null, options = {}) {
                     preserveLiveProgress: options.preserveLiveProgress === true
                 });
             }
+            const switchingSession = sessionId !== savedSessionId;
             sessionId = savedSessionId;
             const restoredEpoch = sessionViewEpoch;
             persistActiveSession();
             if (restoreConversation) setPlanningMode('fast');
-            await setFullAccessMode(Boolean(data.full_access_mode), {persist: false});
+            if (switchingSession || (accessVersion === fullAccessModeUpdateVersion && !isFullAccessModeSaving())) {
+                await setFullAccessMode(Boolean(data.full_access_mode), {persist: false});
+            }
             updateComponentWorkspace();
             console.log('[Session] Restore:', savedSessionId, 'msgs:', (data.conversation_history || []).length);
 

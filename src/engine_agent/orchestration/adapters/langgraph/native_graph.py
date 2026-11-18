@@ -38,6 +38,7 @@ from .native_parameters import (
     USER_PARAMETER_FIELDS,
     apply_user_parameters,
     parameter_sources_field,
+    remember_parameter_reply,
     user_parameter_instructions,
 )
 
@@ -331,19 +332,26 @@ class NativeAgentWorkflow:
             for token in self._active.values():
                 token.cancel()
 
+    def cancel_active(self, thread_id):
+        with self._lock:
+            token = self._active.get(thread_id)
+            if token is None:
+                return False
+            token.cancel()
+        return True
+
+    def discard_checkpoint(self, thread_id):
+        with self._lock:
+            try:
+                self.checkpointer.delete_thread(thread_id)
+            except sqlite3.Error as exc:
+                print(f"[NativeGraph] 停止后的图清理失败: {type(exc).__name__}")
+                return False
+        return True
+
     def cancel(self, session_id):
         with self._lock:
-            token = self._active.get(session_id)
-            if token is not None:
-                token.cancel()
-            else:
-                try:
-                    self.checkpointer.delete_thread(session_id)
-                except sqlite3.Error as exc:
-                    # 已落库的停止结果仍然有效；后续清理可再次删除残留线程。
-                    print(f"[NativeGraph] 停止后的图清理失败: {type(exc).__name__}")
-                    return False
-        return True
+            return self.cancel_active(session_id) or self.discard_checkpoint(session_id)
 
     def _model(self, identity, mode):
         if self.model_factory is not None:
@@ -412,7 +420,7 @@ class NativeAgentWorkflow:
         )
         return result["structured_response"]
 
-    def _build(self, execution, request, completed_facts=None):
+    def _build(self, execution, request, completed_facts=None, *, pending_solver=None):
         catalog = build_agent_catalog(execution.registry)
         agents = {}
         locked = _exact_parameters(request.get("parameter_input", request.get("user_input", "")))
@@ -515,10 +523,12 @@ class NativeAgentWorkflow:
                     optional_field = deepcopy(field)
                     optional_field.default = None
                     if name in parameter_fields:
-                        optional_field.description = (
-                            (field.description or "")
+                        # 先按原文校正模型建议值，正式工程输入模型再检查有效值的范围。
+                        optional_field = Field(
+                            default=None,
+                            description=(field.description or "")
                             + " 仅用户明确指定时填写，并在user_parameter_sources引用用户原话；"
-                            "省略时由程序采用当前配置默认值。"
+                            "省略时由程序采用当前配置默认值。",
                         )
                     optional_fields[name] = (field.annotation | None, optional_field)
             fields = {
@@ -538,6 +548,7 @@ class NativeAgentWorkflow:
             )
 
             def invoke(tool_call_id: Annotated[str, InjectedToolCallId], **payload):
+                nonlocal pending_solver
                 execution.context.check_cancelled()
                 parameter_sources = payload.pop("user_parameter_sources", {})
                 payload = {
@@ -549,8 +560,12 @@ class NativeAgentWorkflow:
                     bind_overall_inputs,
                 )
 
+                # 原生 interrupt 必须位于普通工具错误处理之外，才能保留可续接位置。
+                payload = apply_user_parameters(
+                    spec.component, spec.name, payload, parameter_sources, request, interrupt,
+                    f"{identity}:{tool_call_id}",
+                )
                 try:
-                    payload = apply_user_parameters(spec.name, payload, parameter_sources, request)
                     explicit_parameters = parameter_fields.intersection(payload)
                     configurable = get_config()["configurable"]
                     input_refs = configurable.get("engineering_input_refs", {})
@@ -666,7 +681,8 @@ class NativeAgentWorkflow:
                 if starts_solver(spec.component, spec.name, payload):
                     if not get_config()["configurable"].get("solver_allowed", False):
                         return _json({"status": "failed", "error": "委派约束禁止启动求解。"})
-                    if not request.get("full_access_mode", False):
+                    resuming_confirmation = pending_solver == (identity, spec.name)
+                    if resuming_confirmation or not request.get("full_access_mode", False):
                         approval = interrupt(
                             {
                                 "kind": "solver_confirmation",
@@ -677,6 +693,8 @@ class NativeAgentWorkflow:
                                 "question": f"是否启动 {spec.name}？请确认或取消。",
                             }
                         )
+                        if resuming_confirmation:
+                            pending_solver = None
                         # 确认恢复只接受明确同意，不把任意追问当成授权。
                         if not (
                             approval is True
@@ -982,11 +1000,9 @@ class NativeAgentWorkflow:
         if pending:
             request = deepcopy(snapshot.values.get("request") or request)
             request.setdefault("request_id", uuid4().hex)
-            if any(item.value.get("kind") == "question" for item in snapshot.interrupts):
-                request["user_parameter_instructions"] = [
-                    *user_parameter_instructions(request),
-                    initial_state.get("user_input", ""),
-                ]
+            for item in snapshot.interrupts:
+                if item.value.get("kind") in {"question", "parameter_question"}:
+                    remember_parameter_reply(request, item.value, initial_state.get("user_input", ""))
             recovered = self._checkpoint_facts(config, snapshot, request["request_id"])
             completed_facts.extend(recovered)
             request["planning_mode"] = initial_state.get(
@@ -1001,7 +1017,15 @@ class NativeAgentWorkflow:
             # 恢复仍使用新请求的执行标识，工程数据引用保持原样。
             for key in ("session_id", "turn_id", "execution_id"):
                 request[key] = initial_state.get(key)
-            graph = self._build(execution, request, completed_facts)
+            pending_solver = next(
+                (
+                    (item.value["expert"], item.value["tool"])
+                    for item in snapshot.interrupts
+                    if item.value.get("kind") == "solver_confirmation"
+                ),
+                None,
+            )
+            graph = self._build(execution, request, completed_facts, pending_solver=pending_solver)
             graph_input = Command(
                 resume=initial_state.get("user_input", ""), update={"request": request}
             )

@@ -9,6 +9,8 @@ from engine_agent.engineering.compressor.cfd.performance import (
     resolve_cfd_performance_artifact,
 )
 
+from .artifacts import viewer_artifact_type
+
 _VISIBLE_ARTIFACT_STATUSES = frozenset({"ready", "published", "available"})
 _COMPUTATION_STATUS = {
     "pending": "pending",
@@ -142,14 +144,10 @@ def _is_presentation_artifact(
     artifact: Mapping[str, Any],
     analysis_type: str,
 ) -> bool:
-    if not artifact.get("is_directory"):
-        return False
-    kind = str(artifact.get("kind") or "")
-    if kind == analysis_type:
-        return True
-    # Turbine structural runs published before the generic viewer kind was
-    # normalized use this component-qualified logical-directory kind.
-    return analysis_type == "structural" and kind.endswith("_structural_results")
+    return viewer_artifact_type(artifact) == analysis_type or (
+        analysis_type == "characteristic" and artifact.get("is_directory")
+        and artifact.get("kind") == analysis_type
+    )
 
 
 def _result_view_projection(
@@ -241,11 +239,21 @@ def project_simulation_runs(
         )
         monitor_id = str(monitor_projection.pop("monitor_id") or "")
         presentation_detail = _detail(presentation_event or {})
-        artifact_id = str(
-            presentation_detail.get("artifact_id")
-            or (presentation_artifact or {}).get("artifact_id")
-            or ""
-        )
+        reported_id = str(presentation_detail.get("artifact_id") or "")
+        artifact_id = reported_id or str((presentation_artifact or {}).get("artifact_id") or "")
+        if reported_id and analysis_type != "characteristic":
+            reported_artifact = next(
+                (item for item in artifacts if item.get("artifact_id") == reported_id), None
+            ) or repository.get_artifact(reported_id)
+            if (
+                not reported_artifact
+                or reported_artifact.get("session_id") != session_id
+                or not _is_presentation_artifact(reported_artifact, analysis_type)
+                or reported_artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES
+            ):
+                artifact_id = str((presentation_artifact or {}).get("artifact_id") or "")
+                presentation_event = None
+                presentation_detail = {}
         viewer_status = str(
             presentation_detail.get("viewer_status")
             or (
