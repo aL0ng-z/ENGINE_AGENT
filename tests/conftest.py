@@ -29,7 +29,10 @@ def _protect_user_runtime(event, args):
     elif event in {"os.rename", "os.replace"}:
         paths = args[:2]
     elif event == "socket.connect":
-        raise RuntimeError("非外部测试必须注入网络替身")
+        address = args[1]
+        if isinstance(address, tuple) and address[0] in {"127.0.0.1", "::1"}:
+            return
+        raise RuntimeError("非外部测试仅允许进程间回环连接")
     elif event == "subprocess.Popen":
         command = args[1]
         # Windows argv 使用 list2cmdline；只读可执行文件首项，不用 POSIX

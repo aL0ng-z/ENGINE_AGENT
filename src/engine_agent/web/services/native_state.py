@@ -40,6 +40,7 @@ _DISPLAY_FIELDS = _ENGINEERING_FIELDS | {
     "final_result",
     "error_message",
     "waiting_for_user",
+    "pending_call_id",
     "user_question",
     "pending_agent",
     "collaboration_log",
@@ -85,7 +86,11 @@ def _completed_data(value):
 
 def project_native_display(state):
     """业务库仅保存历史、结果及等待提示，不复制图消息与执行队列。"""
-    return {key: _completed_data(value) for key, value in state.items() if key in _DISPLAY_FIELDS}
+    display = {key: _completed_data(value) for key, value in state.items() if key in _DISPLAY_FIELDS}
+    pending = state.get("pending_interaction") or {}
+    if pending.get("kind") == "solver_confirmation" and pending.get("call_id"):
+        display["pending_call_id"] = pending["call_id"]
+    return display
 
 
 def merge_native_result(current, result, *, baseline=None):

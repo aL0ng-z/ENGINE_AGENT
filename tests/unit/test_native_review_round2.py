@@ -34,7 +34,7 @@ from test_native_graph import (
 class DecisionModel(ScriptedModel):
     request_ids: list[str] = Field(default_factory=list)
 
-    def _generate(self, messages, **kwargs):
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         self.request_ids.append(get_config()["configurable"]["engineering_request_id"])
         if callable(self.responses[self.cursor]):
             self.responses[self.cursor] = self.responses[self.cursor](messages)

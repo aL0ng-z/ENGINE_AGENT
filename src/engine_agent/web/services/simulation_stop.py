@@ -20,7 +20,7 @@ def request_solve_stop(services, *, session_id, scheme_index=None, run_id=None):
     component, tool = STOP_TOOLS["cfd"]
     if run_id is not None:
         run_id = validate_run_id(run_id)
-        record = services.container.session_repository.get_run(run_id)
+        record = services.engineering_results.get_run(run_id)
         if (
             record is None
             or record.get("session_id") != session_id

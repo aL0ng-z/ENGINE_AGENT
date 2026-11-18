@@ -36,7 +36,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from typing import Any
 
-from engine_agent.engineering.compressor.contracts.blade import (
+from engine_agent.core.blade import (
     BLADE_22D_PARAM_NAMES as BLADE_22D_PARAMS_ORDER,
 )
 from engine_agent.orchestration.parsing.b2b import (

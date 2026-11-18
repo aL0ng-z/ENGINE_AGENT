@@ -46,6 +46,7 @@ def update_config():
             return jsonify({"success": False, "error": "请求体必须是 JSON 对象"}), 400
         try:
             model_name = services.runtime_config.configure(data)
+            services.background_tasks.resume_pending(services.runtime_config.workflow)
         except ValueError as exc:
             return jsonify({"success": False, "error": sanitize_public_text(str(exc))}), 400
         return jsonify(
@@ -81,7 +82,7 @@ def runtime_settings():
             payload = services.runtime_config.update_engineering_settings(data["values"])
         except ValueError as exc:
             return jsonify(success=False, error=sanitize_public_text(str(exc))), 400
-        except OSError:
+        except (OSError, RuntimeError):
             return jsonify(success=False, error="无法保存 .env，原配置继续生效，请检查文件写入权限"), 500
         return jsonify(success=True, **payload)
     finally:

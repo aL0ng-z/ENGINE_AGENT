@@ -10,6 +10,11 @@ readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [
     # 四角色图使用官方 Agent、DeepSeek 集成与独立 SQLite checkpointer。
+    "mcp==2.3.0",
+    "fastmcp==4.1.6",
+    "filelock==3.29.0",
+    "uvicorn==0.53.0",
+    "httpx==0.28.1",
     "langchain==1.4.10",
     "langchain-core==1.7.7",
     "langchain-openai==1.7.4",
@@ -44,6 +49,7 @@ dependencies = [
 ]
 
 [project.scripts]
+engine-agent-mcp = "engine_agent.engineering.command:main"
 engine-agent-web = "engine_agent.cli:web_main"
 engine-agent-viewer = "engine_agent.cli:viewer_main"
 engine-agent-storage = "engine_agent.cli:storage_main"
@@ -70,7 +76,7 @@ namespaces = false
 [tool.setuptools.package-data]
 "engine_agent.web" = ["templates/*.html", "static/**/*"]
 "engine_agent.viewer" = ["templates/*.html", "static/**/*"]
-"engine_agent.engineering.compressor.contracts" = ["*.csv"]
+"engine_agent.core" = ["*.csv"]
 "engine_agent.engineering.performance" = ["resources/maps/**/*.data", "resources/maps/**/*.csv"]
 "engine_agent.engineering.turbine" = [
     "resources/configs/**/*.json",

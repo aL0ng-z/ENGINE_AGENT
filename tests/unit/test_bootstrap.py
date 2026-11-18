@@ -679,7 +679,7 @@ def test_web_factory_import_does_not_build_a_container():
 @pytest.mark.parametrize("host", ["127.0.0.1", "192.168.1.10"])
 def test_web_main_builds_exactly_one_container(monkeypatch, host):
     from engine_agent import cli
-    from engine_agent.composition import container as container_module
+    from engine_agent.composition import agent as container_module
     from engine_agent.web import factory as factory_module
 
     built = []
@@ -708,7 +708,7 @@ def test_web_main_builds_exactly_one_container(monkeypatch, host):
 
     monkeypatch.setattr(
         container_module,
-        "create_application_container",
+        "create_agent_container",
         fake_create_container,
     )
     monkeypatch.setattr(factory_module, "create_app", lambda **kwargs: fake_app)

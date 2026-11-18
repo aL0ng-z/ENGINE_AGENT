@@ -74,7 +74,7 @@ def stop_simulation():
             session_id = validate_session_id(data.get("session_id", ""))
         except ValueError as exc:
             return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
-        if services.state.active_job_session_id != session_id:
+        if services.state.active_job_session_id != session_id and (services.engineering is None or not data.get("run_id")):
             return (
                 jsonify(
                     {
@@ -91,7 +91,7 @@ def stop_simulation():
                 run_id = validate_run_id(run_id)
             except ValueError as exc:
                 return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
-            run = services.container.session_repository.get_run(run_id)
+            run = services.engineering_results.get_run(run_id)
             if (
                 run is None
                 or run.get("session_id") != session_id
@@ -144,10 +144,11 @@ def stop_simulation():
                     400,
                 )
             scheme_index = run_scheme
-        raw_stop_result = request_solve_stop(
-            scheme_index=scheme_index,
-            run_id=run_id,
-        )
+        if services.engineering is not None:
+            raw_stop_result = _request_solve_stop(services, session_id=session_id,
+                                                  scheme_index=scheme_index, run_id=run_id)
+        else:
+            raw_stop_result = request_solve_stop(scheme_index=scheme_index, run_id=run_id)
         stop_result = (
             raw_stop_result
             if isinstance(raw_stop_result, dict)

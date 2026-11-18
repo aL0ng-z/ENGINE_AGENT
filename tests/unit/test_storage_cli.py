@@ -12,7 +12,7 @@ from engine_agent.platform.settings import Settings
 class _FakeMaintenance:
     def __init__(self, tmp_path) -> None:
         self.calls = []
-        self.runtime_paths = SimpleNamespace(data_dir=tmp_path)
+        self.runtime_paths = SimpleNamespace(data_dir=tmp_path, owner=None)
 
     def inspect(self):
         self.calls.append(("inspect", None))
@@ -125,13 +125,13 @@ def test_storage_maintenance_does_not_boot_full_application(monkeypatch, tmp_pat
 
     maintenance = cli._storage_maintenance()
 
-    assert maintenance.runtime_paths.data_dir == settings.data_dir
+    assert maintenance.runtime_paths.data_dir == settings.data_dir / "engineering"
     assert maintenance.repository.database_path == maintenance.runtime_paths.state_db
     assert maintenance.viewer_launcher is None
 
 
 def test_standalone_entries_share_project_env_and_lock(tmp_path, monkeypatch, capsys):
-    from engine_agent.composition.container import create_application_container
+    from engine_agent.platform.runtime_owner import RuntimeOwner
     from engine_agent.platform import settings as settings_module
     from engine_agent.viewer import app as viewer_module
 
@@ -145,14 +145,78 @@ def test_standalone_entries_share_project_env_and_lock(tmp_path, monkeypatch, ca
     monkeypatch.setattr(cli, "_harden_console", lambda: None)
     calls = []
     monkeypatch.setattr(viewer_module, "run_cfd_web_viewer", lambda **kwargs: calls.append(kwargs))
-    container = create_application_container(project_root=tmp_path, recover_runtime=True)
+    settings = settings_module.load_project_settings()
+    engineering_root = settings.data_dir / "engineering"
+    owner = RuntimeOwner.acquire(engineering_root)
     try:
         assert cli.viewer_main([]) == 0
         viewer, = calls
-        assert viewer["port"] == container.settings.viewer_port == 9012
-        assert viewer["viewer_runtime"].runtime_paths.data_dir == container.runtime_paths.data_dir
-        assert cli._storage_maintenance().runtime_paths.data_dir == tmp_path / "project-runtime"
+        assert viewer["port"] == settings.viewer_port == 9012
+        assert viewer["viewer_runtime"].runtime_paths.data_dir == engineering_root
+        assert cli._storage_maintenance().runtime_paths.data_dir == tmp_path / "project-runtime" / "engineering"
         assert cli.storage_main(["reconcile"]) == 1
         assert "runtime owner" in json.loads(capsys.readouterr().err)["error"]["message"]
     finally:
-        container.close()
+        owner.close()
+
+def test_offline_prune_owns_both_stores_and_resumes_chat_cleanup(tmp_path, monkeypatch, capsys):
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from engine_agent.agents.session.repository import SqliteAgentRepository
+    from engine_agent.platform.paths import RuntimePaths
+    from engine_agent.platform.runtime_owner import RuntimeOwner
+    from engine_agent.platform.session_trash import SessionTrashManager
+
+    settings = Settings.from_env({}, project_root=tmp_path)
+    monkeypatch.setattr(cli, "_settings", lambda: settings)
+    monkeypatch.setattr(cli, "_harden_console", lambda: None)
+    maintenance = cli._storage_maintenance()
+    paths = RuntimePaths.for_agent(settings)
+    chat = SqliteAgentRepository(paths.state_db)
+    engineering = maintenance.repository
+    key = "old_session"
+    chat.begin_turn(key, "turn_1", status="waiting")
+    with chat.unit_of_work() as uow:
+        uow.save_task(task_id="task_1", session_id=key, turn_id="turn_1", status="waiting")
+        uow.trash_session(key)
+        uow.connection.execute("UPDATE sessions SET trashed_at='2000-01-01' WHERE session_id=?", (key,))
+    engineering.create_context(key)
+    SessionTrashManager(maintenance.runtime_paths, engineering).trash(key)
+    with engineering.unit_of_work() as uow:
+        uow.connection.execute("UPDATE contexts SET trashed_at='2000-01-01' WHERE context_id=?", (key,))
+    with SqliteSaver.from_conn_string(str(paths.graph_state_db)) as saver:
+        saver.setup()
+        for thread_id in (key, "task_1"):
+            saver.conn.execute(
+                "INSERT INTO writes(thread_id,checkpoint_ns,checkpoint_id,task_id,idx,channel,type,value) "
+                "VALUES(?, '', 'checkpoint', 'task', 0, 'channel', 'bytes', x'01')", (thread_id,)
+            )
+        saver.conn.commit()
+
+    assert cli.storage_main(["prune"]) == 0
+    assert json.loads(capsys.readouterr().out)["agent_purge_sessions"] == [key]
+    owner = RuntimeOwner.acquire(paths.data_dir)
+    try:
+        assert cli.storage_main(["prune", "--apply"]) == 1
+        assert "runtime owner" in json.loads(capsys.readouterr().err)["error"]["message"]
+        assert engineering.get_context(key)["status"] == "trashed"
+    finally:
+        owner.close()
+
+    original = SessionTrashManager.purge
+    def interrupt_chat(manager, sid):
+        if manager.runtime_paths.owner == "agent":
+            raise RuntimeError("controlled interruption")
+        return original(manager, sid)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SessionTrashManager, "purge", interrupt_chat)
+        assert cli.storage_main(["prune", "--apply"]) == 1
+        assert "controlled interruption" in capsys.readouterr().err
+    assert engineering.get_context(key) is None
+    assert chat.get_session_status(key) == "trashed"
+
+    assert cli.storage_main(["prune", "--apply"]) == 0
+    assert json.loads(capsys.readouterr().out)["agent_purged_sessions"] == [key]
+    assert chat.get_session_status(key) is None
+    with SqliteSaver.from_conn_string(str(paths.graph_state_db)) as saver:
+        assert saver.conn.execute("SELECT COUNT(*) FROM writes").fetchone()[0] == 0

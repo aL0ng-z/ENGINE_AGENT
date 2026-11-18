@@ -60,7 +60,12 @@ def create_app(
         container = services.container
     created_container = container is None
     if container is None:
-        container = create_application_container(recover_runtime=initialize)
+        if initialize:
+            from engine_agent.composition.agent import create_agent_container
+
+            container = create_agent_container()
+        else:
+            container = create_application_container(recover_runtime=False)
     try:
         if services is None:
             services = WebServices.from_container(container)
@@ -122,6 +127,7 @@ def _assemble_flask_app(
         application.register_blueprint(blueprint)
     if initialize and not services.runtime_config.initialized:
         services.runtime_config.initialize_from_env()
+        services.background_tasks.resume_pending(services.runtime_config.workflow)
     return application
 
 

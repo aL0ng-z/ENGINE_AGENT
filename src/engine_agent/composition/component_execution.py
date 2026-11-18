@@ -3,26 +3,26 @@
 from engine_agent.application.workflows.execute_component_plan import ExecuteComponentPlan
 from engine_agent.compatibility.legacy_execution_policy import LegacyExecutionPolicy
 from engine_agent.core.workflow.model import ComponentId
-from engine_agent.engineering.performance.application.stage_executor import (
+from engine_agent.orchestration.planning.performance_stages import (
     PerformanceStageExecutor,
     PerformanceStageInputResolver,
 )
-from engine_agent.engineering.combustion.application.stage_executor import (
+from engine_agent.orchestration.planning.combustion_stages import (
     CombustionStageExecutor,
     CombustionStageInputResolver,
 )
-from engine_agent.engineering.turbine.application.stage_executor import (
+from engine_agent.orchestration.planning.turbine_stages import (
     TurbineStageExecutor,
     TurbineStageInputResolver,
 )
 from engine_agent.orchestration.component_catalog import ComponentCatalog
-from engine_agent.engineering.performance.application.stage_executor import (
+from engine_agent.orchestration.planning.performance_stages import (
     _TOOL_BY_ACTION as PERFORMANCE_TOOLS,
 )
-from engine_agent.engineering.combustion.application.stage_executor import (
+from engine_agent.orchestration.planning.combustion_stages import (
     _TOOL_BY_ACTION as COMBUSTION_TOOLS,
 )
-from engine_agent.engineering.turbine.application.stage_executor import (
+from engine_agent.orchestration.planning.turbine_stages import (
     _TOOL_BY_ACTION as TURBINE_TOOLS,
 )
 from engine_agent.application.workflows.execute_plan import ExecutePlan
@@ -45,11 +45,11 @@ _TOOLS = {
 def build_component_use_case(component, tools, *, registry=None, observers=(), projector=None):
     executor_type, resolver_type = _COMPONENT_EXECUTION[component]
     executor = executor_type(tools)
-    resolver = (
-        resolver_type(current_execution_settings())
-        if component == "performance"
-        else resolver_type()
-    )
+    if component == "performance":
+        remote = hasattr(registry, "client")
+        resolver = resolver_type(None if remote else current_execution_settings(), server_defaults=remote)
+    else:
+        resolver = resolver_type()
     if registry is not None:
         catalog = ComponentCatalog.from_registry(registry.components)
         catalog.bind_executor(ComponentId(component), executor)

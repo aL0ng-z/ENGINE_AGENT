@@ -62,9 +62,14 @@ def cancel_chat_turn(services, workflow, session_id):
             if not turn or turn["session_id"] != session_id or turn["status"] != "waiting":
                 return False
 
+            call_id = state.get("pending_call_id")
+            if services.engineering is not None and call_id:
+                services.engineering.call("call_cancel", {
+                    "context_id": session_id, "call_id": call_id,
+                })
             message = "已取消本轮的后续步骤。"
             stopped = dict(state, waiting_for_user=False, workflow_status="stopped", final_result=message)
-            for key in ("pending_interaction", "pending_agent", "user_question"):
+            for key in ("pending_interaction", "pending_agent", "user_question", "pending_call_id"):
                 stopped.pop(key, None)
             with repository.unit_of_work() as uow:
                 uow.save_checkpoint(

@@ -15,7 +15,7 @@ from test_native_graph import ScriptedModel, call, report, setup_graph, turn_rep
 
 @pytest.mark.parametrize("history_size", [4, 160])
 def test_task_context_limit_and_poll_delta(isolated_container, monkeypatch, history_size):
-    from engine_agent.agents.session import repository as repository_module
+    from engine_agent.platform import sqlite_records as repository_module
 
     session_id = "task-history"
     repository = isolated_container.session_repository

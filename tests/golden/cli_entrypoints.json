@@ -1,6 +1,7 @@
 {
   "contract": "engine-agent-0.1-cli-entrypoints",
   "entrypoints": {
+    "engine-agent-mcp": "engine_agent.engineering.command:main",
     "engine-agent-storage": "engine_agent.cli:storage_main",
     "engine-agent-viewer": "engine_agent.cli:viewer_main",
     "engine-agent-web": "engine_agent.cli:web_main"

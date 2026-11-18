@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
 from typing import Any
 
@@ -85,7 +85,7 @@ def build_compressor_runtime(
     """为一个 ApplicationContainer 构建独占且惰性加载的运行时。"""
 
     expected_runtime_paths = RuntimePaths.from_settings(settings)
-    if runtime_paths != expected_runtime_paths:
+    if replace(runtime_paths, owner=None) != expected_runtime_paths:
         raise ValueError("runtime_paths 必须来自同一个 Settings 快照")
 
     config = CompressorConfig.from_settings(settings)

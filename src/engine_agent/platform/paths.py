@@ -43,6 +43,7 @@ class RuntimePaths:
     project_root: Path
     data_dir: Path
     allow_legacy: bool = False
+    owner: str | None = None
 
     _RUNTIME_AREAS: ClassVar[Mapping[str, Path]] = {
         "state": Path("state"),
@@ -80,6 +81,14 @@ class RuntimePaths:
         )
 
     @classmethod
+    def for_agent(cls, settings: Settings) -> "RuntimePaths":
+        return cls(settings.project_root, settings.data_dir / "agent", owner="agent")
+
+    @classmethod
+    def for_engineering(cls, settings: Settings) -> "RuntimePaths":
+        return cls(settings.project_root, settings.data_dir / "engineering", owner="engineering")
+
+    @classmethod
     def from_env(
         cls,
         environ: Mapping[str, str] | None = None,
@@ -111,15 +120,15 @@ class RuntimePaths:
 
     @property
     def state_dir(self) -> Path:
-        return self.write_path("state")
+        return self.data_dir if self.owner else self.write_path("state")
 
     @property
     def state_db(self) -> Path:
-        return self.write_path("state", "engine_agent.sqlite3")
+        return self.state_dir / ("state.sqlite3" if self.owner else "engine_agent.sqlite3")
 
     @property
     def graph_state_db(self) -> Path:
-        return self.write_path("state", "agent_graph.sqlite3")
+        return self.state_dir / ("graph.sqlite3" if self.owner else "agent_graph.sqlite3")
 
     @property
     def designs_dir(self) -> Path:
@@ -164,6 +173,9 @@ class RuntimePaths:
     def ensure_layout(self) -> None:
         """Create only the canonical runtime directories required at startup."""
 
+        if self.owner == "agent":
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+            return
         for directory in (
             self.state_dir,
             self.designs_dir,

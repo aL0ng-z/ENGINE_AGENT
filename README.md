@@ -120,11 +120,11 @@ ENGINE_AGENT_CFX_MAX_ITERATIONS=100
 
 ## 开发者架构导览
 
-系统以模块化单体组织：`composition` 装配应用依赖，`application` 管理对话和计划执行，`orchestration` 组织智能体、规划与展示，`engineering` 实现总体、压气机、燃烧室和涡轮的工程能力，`tooling`/`platform` 连接工具、配置、进程和存储。
+Web 管理聊天、LangGraph 和后台编排。工程服务持有四个领域的 38 个工具、模型、求解进程、运行记录和结果文件。Web 启动时通过 MCP 发现工具的专业归属。
 
-- 应用装配入口：`composition/container.py`；Flask 工厂：`web/factory.py`。
+- Web 装配入口为 `composition/agent.py`，工程服务入口为 `engineering/server.py`。
 - 生产工作流：`orchestration/adapters/langgraph/native_graph.py`；角色、专家与 38 个工具的许可映射：`orchestration/agent_catalog.py`。
-- 模型使用官方 `ChatDeepSeek`；`planning_mode=fast/deep` 分别关闭/开启原生思考，均由 LLM 决策。图恢复由独立的 `state/agent_graph.sqlite3` 与官方 `SqliteSaver` 管理。
+- 模型使用官方 `ChatDeepSeek`。图检查点由 `AsyncSqliteSaver` 保存于 `agent/graph.sqlite3`。
 - 会话、SQLite 和多轮上下文的实际实现：`agents/session/`。
 - 系统图、模块职责、执行流程、四角色与六类专家、完整工具清单及能力限制统一见 [项目架构](docs/ARCHITECTURE.md)。旧规则规划与计划执行模块保留为兼容库，不再决定 Web 新请求的生产路由。
 
@@ -157,13 +157,39 @@ engine-agent-web
 engine-agent-web --host 127.0.0.1 --port 5002
 ```
 
-终端中按 `Ctrl+C` 开始关闭：停止接受新请求，取消排队任务，并通过已有停止机制结束运行任务；后台与在途请求收尾后才释放运行目录锁并退出。尚未返回的模型请求可能需要继续等待；等待用户回答的任务会保留，重启后可继续。缺少 API 配置时仍可打开网页，但需配置后才能对话；启动网页不会自动执行模型设计或商业求解。同一运行目录只能有一个主服务，监听端口需要可用。以上说明依据当前安装配置，尚未完成全新机器的完整安装及工程链验收。
+Web 启动时自动连接或拉起本机工程 MCP 服务。按 `Ctrl+C` 关闭 Web 后，工程服务继续处理已受理的调用。缺少模型配置时仍可浏览网页并配置模型。
+
+### 独立工程服务与客户端
+
+```powershell
+engine-agent-mcp start
+engine-agent-mcp status
+engine-agent-mcp stop
+```
+
+服务默认位于 `http://127.0.0.1:8765/mcp`。在项目 `.env` 中设置 `ENGINE_AGENT_MCP_URL` 可以更换回环端口。外部 MCP 客户端选择 Streamable HTTP，在客户端私有配置中将占位符替换为本机 `var/runtime/control/credentials.json` 中的 `tools` 值。
+
+```json
+{
+  "mcpServers": {
+    "engine-agent": {
+      "type": "http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "headers": {"Authorization": "Bearer <tools>"}
+    }
+  }
+}
+```
+
+先调用 `context_create` 获取 `context_id`。领域工具接收 `context_id`、稳定的 `request_id`、工程参数 `arguments` 和可选的 `input_refs`。通过 `call_get` 查询终态及完整结果，用 `call_events` 按游标获取进度。`host` 凭据用于宿主配置和管理。聊天与工程数据分别位于 `var/runtime/agent` 和 `var/runtime/engineering`。Web 调用日志位于 `var/runtime/agent/web.log`，工程服务启动日志位于 `var/runtime/control/engineering.log`。
+
+支持用户确认的外部客户端可在协议协商时声明 elicitation 能力。MCP 2.3 SDK 可用 `ClientSession.discover()` 协商新版协议，再对服务返回的确认请求答复。缺少该能力时，求解调用保持 `awaiting_confirmation`。
 
 ## 开发验证
 
 完整前端行为验证还需要安装 Node.js，并确保 `node` 在 `PATH` 中（可用 `node --version` 检查）。未安装时，相关用例会明确跳过；这种结果不代表前端行为已通过验证。
 
-非外部测试在收集前隔离默认 Settings、SQLite 和运行目录，并拒绝访问真实 `.env`、`var`、网络或商业程序。依赖本机资产的测试通过 `external_assets` 单独排除；商业求解器验收另行遵守授权边界。使用 `turbo-agent` 环境及 `pyproject.toml` 锁定的 LangChain/LangGraph 1.x、DeepSeek 与 SQLite 集成依赖：
+非外部测试在收集前隔离默认 Settings、SQLite 和运行目录，并拒绝访问真实 `.env`、`var`、非回环网络或商业程序。依赖本机资产的测试通过 `external_assets` 单独排除；商业求解器验收另行遵守授权边界。使用 `turbo-agent` 环境及 `pyproject.toml` 锁定的 LangChain/LangGraph 1.x、DeepSeek 与 SQLite 集成依赖：
 
 ```powershell
 $env:PYTHONPATH = "$PWD\src"

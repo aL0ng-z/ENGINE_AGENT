@@ -58,6 +58,8 @@ def get_artifact(artifact_id):
                 ),
             }
         )
+    if services.engineering is not None:
+        return services.artifacts.download(artifact_id, record)
     active_document = path.suffix.lower() in {".html", ".htm", ".svg"}
     response = send_file(
         path,
@@ -83,7 +85,7 @@ def get_visualization_history():
     try:
         services = get_web_services()
         history = []
-        for artifact in services.container.session_repository.list_artifacts(session_id=session_id):
+        for artifact in services.engineering_results.list_artifacts(session_id=session_id):
             kind = viewer_artifact_type(artifact)
             if not kind or artifact.get("status") not in _VISIBLE_ARTIFACT_STATUSES:
                 continue
@@ -138,15 +140,15 @@ def activate_visualization(artifact_id):
                 ),
                 404,
             )
-        runtime = services.container.component_runtime("compressor")
         error_code = None
         try:
-            started = bool(
-                runtime.viewer_launcher(
-                    port=services.container.settings.viewer_port,
-                    artifact_id=artifact_id,
-                )
-            )
+            if services.engineering is not None:
+                started = services.engineering.call("viewer_activate", {
+                    "context_id": session_id, "artifact_id": artifact_id})["started"]
+            else:
+                runtime = services.container.component_runtime("compressor")
+                started = bool(runtime.viewer_launcher(port=services.container.settings.viewer_port,
+                                                       artifact_id=artifact_id))
         except Exception as exc:
             started = False
             message = "Viewer 启动失败，请稍后重试"
@@ -175,7 +177,7 @@ def activate_visualization(artifact_id):
             "message": message,
             **({"error_code": error_code} if error_code else {}),
         }
-        if isinstance(run_id, str) and run_id:
+        if services.engineering is None and isinstance(run_id, str) and run_id:
             services.container.session_repository.add_run_event(
                 run_id,
                 "presentation_ready" if started else "presentation_unavailable",

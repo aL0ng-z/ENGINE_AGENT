@@ -9,13 +9,45 @@ from ..fluent_runner import _validate_fluent_executable, load_template, render_j
 
 
 def bind_preflight_inputs(context, *, spec, payload, input_refs):
-    """只读预检可直接消费交接的库方案身份，显式字段保持优先。"""
+    """根据同上下文已发布的库选型批次绑定方案编号及几何。"""
+    import json
+
     values = dict(payload)
-    if spec.name == "combustion_preflight_tool":
-        source = input_refs.get("combustion") or input_refs.get("design_ref") or input_refs
-        for field in ("geometry_id", "scheme_index"):
-            if source.get(field) is not None:
-                values.setdefault(field, source[field])
+    if "geometry_id" not in spec.input_model.model_fields:
+        return values
+    source = input_refs.get("combustion") or input_refs.get("design_ref") or input_refs
+    run_id = source.get("source_run_id") or source.get("run_id")
+    identity = {k: source[k] for k in ("geometry_id", "scheme_index") if k in source}
+    if run_id:
+        manager = context.metadata["run_manager"]
+        run = manager.repository.get_run(run_id)
+        if (
+            not run
+            or run["session_id"] != context.session_id
+            or run["kind"] != "combustion_design"
+            or run["status"] not in {"succeeded", "recovered"}
+        ):
+            raise ValueError("需要当前工程上下文发布的燃烧室选型运行")
+        matches = [
+            a
+            for a in manager.repository.list_artifacts(run_id=run_id)
+            if a["kind"] == "combustion_design_batch" and a["status"] == "ready"
+        ]
+        if len(matches) != 1:
+            raise ValueError("燃烧室选型批次未发布")
+        batch = json.loads(manager.verify_artifact_record(matches[0]).read_text(encoding="utf-8"))
+        scheme = identity.get("scheme_index", values.get("scheme_index"))
+        candidates = [
+            row for row in batch["candidates"] if scheme is None or row["scheme_index"] == scheme
+        ]
+        if len(candidates) != 1:
+            raise ValueError("请指定已发布的燃烧室方案编号")
+        selected = candidates[0]
+        identity = {key: selected[key] for key in ("geometry_id", "scheme_index")}
+    for key, value in identity.items():
+        if key in values and values[key] != value:
+            raise ValueError(f"燃烧室输入与选型引用 {key} 不一致")
+        values[key] = value
     return values
 
 

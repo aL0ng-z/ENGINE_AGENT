@@ -23,7 +23,7 @@ from ..ports.session_repository import (
     SessionRegistry,
     TurnRepository,
 )
-from ..ports.workflow_runner import WorkflowRunner
+from ..ports.workflow_runner import WorkflowDetached, WorkflowRunner
 from .commands import ChatTurnCommand
 from .responses import (
     ChatTurnResponse,
@@ -87,15 +87,17 @@ class HandleChatTurn:
         self._sanitize_visualization_schemes = sanitize_visualization_schemes
         self._merge_native_result = merge_native_result
 
-    def execute(self, command: ChatTurnCommand, *, workflow: Any) -> ChatTurnResponse:
+    def execute(self, command: ChatTurnCommand, *, workflow: Any, resume_pending: bool = False) -> ChatTurnResponse:
         if not self._lease.acquire(command.session_id):
             return busy()
-        return self._execute_turn(command, workflow)
+        return self._execute_turn(command, workflow, resume_pending=resume_pending)
 
     def _execute_turn(
         self,
         command: ChatTurnCommand,
         workflow: Any,
+        *,
+        resume_pending: bool,
     ) -> ChatTurnResponse:
         session_id = command.session_id
         turn_id = command.turn_id or self._ids.new_turn_id()
@@ -116,7 +118,7 @@ class HandleChatTurn:
             memory = self._registry.get(session_id)
             full_access_mode = bool(memory.current_state.get("full_access_mode", False))
             existing_turn = repository.get_turn(turn_id)
-            if existing_turn is not None:
+            if existing_turn is not None and not resume_pending:
                 return conflict(turn_id)
             history_start = len(memory.conversation_history)
             checkpoint = repository.get_checkpoint(session_id)
@@ -161,32 +163,40 @@ class HandleChatTurn:
                 full_access_mode=full_access_mode,
                 checkpoint_stage=(str(checkpoint.get("stage")) if checkpoint is not None else None),
             )
-            memory_before_acceptance = memory.snapshot()
-            memory.add_user_message(user_message, turn_id=turn_id)
-            try:
-                accepted_expected = revision_tracker.expected()
-                with repository.unit_of_work() as uow:
-                    uow.save_memory(session_id, memory)
-                    uow.begin_turn(session_id, turn_id, status="accepted")
-                    accepted_revision = uow.save_checkpoint(
-                        session_id,
-                        workflow_state,
-                        "accepted",
-                        expected_revision=accepted_expected,
+            if resume_pending:
+                if (not existing_turn or existing_turn["status"] not in {"accepted", "running"}
+                        or not checkpoint or checkpoint["stage"] != "accepted"
+                        or checkpoint["state"].get("turn_id") != turn_id):
+                    return conflict(turn_id)
+                workflow_state = deepcopy(checkpoint["state"])
+                execution_id = workflow_state["execution_id"]
+            else:
+                memory_before_acceptance = memory.snapshot()
+                memory.add_user_message(user_message, turn_id=turn_id)
+                try:
+                    accepted_expected = revision_tracker.expected()
+                    with repository.unit_of_work() as uow:
+                        uow.save_memory(session_id, memory)
+                        uow.begin_turn(session_id, turn_id, status="accepted")
+                        accepted_revision = uow.save_checkpoint(
+                            session_id,
+                            workflow_state,
+                            "accepted",
+                            expected_revision=accepted_expected,
+                        )
+                    self._repository.advance_checkpoint_revision(
+                        revision_tracker,
+                        expected=accepted_expected,
+                        saved_revision=accepted_revision,
                     )
-                self._repository.advance_checkpoint_revision(
-                    revision_tracker,
-                    expected=accepted_expected,
-                    saved_revision=accepted_revision,
-                )
-            except Exception:
-                self._registry.set(
-                    self._restore_memory(memory, memory_before_acceptance),
-                    session_id,
-                )
-                memory = None
-                workflow_state = None
-                raise
+                except Exception:
+                    self._registry.set(
+                        self._restore_memory(memory, memory_before_acceptance),
+                        session_id,
+                    )
+                    memory = None
+                    workflow_state = None
+                    raise
 
             self._progress.discard_inactive_turns(session_id, keep_turn_id=turn_id)
             self._progress.clear(session_id, turn_id=turn_id)
@@ -204,6 +214,7 @@ class HandleChatTurn:
             presentation_sink = self._make_presentation_sink(session_id, turn_id)
             execution_metadata = {
                 "settings": self._settings,
+                "resume_pending": resume_pending,
             }
             if not getattr(workflow, "native_checkpointing", False):
                 execution_metadata["checkpoint_callback"] = (
@@ -496,6 +507,10 @@ class HandleChatTurn:
                 ),
                 response_data,
             )
+        except WorkflowDetached:
+            return ChatTurnResponse(ChatTurnKind.UNCONFIGURED, {
+                "type": "detached", "turn_id": turn_id, "message": "Web 将在重启后继续接收工程结果"
+            })
         except Exception as exc:
             traceback.print_exc()
             if memory is not None and workflow_state is not None:

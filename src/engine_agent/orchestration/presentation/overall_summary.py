@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
-from engine_agent.engineering.performance.component import (
+from engine_agent.core.component_contracts import (
     project_component_simulation_requirements,
 )
 

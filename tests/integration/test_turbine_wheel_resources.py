@@ -1,6 +1,11 @@
 """从实际wheel安装目录读取涡轮契约和模板，不依赖源码资源目录。"""
 
 import os
+import json
+import socket
+import time
+
+import httpx
 from pathlib import Path
 import shutil
 import subprocess
@@ -59,3 +64,66 @@ assert (bundle.cfx_template / 'cfx_build.pre').is_file()
 assert bundle.cfdpost_template.is_file()
 assert next(bundle.repository_root.glob('examples/*.csv')).is_file()
 """, str(installed), cwd=tmp_path)
+
+
+    # 从 wheel 安装目录的 console_scripts 启动，子进程均在仓库外工作。
+    program = "import sys;from importlib.metadata import distribution;name=sys.argv.pop(1);sys.exit(distribution('engine-agent').entry_points.select(name=name)[0].load()())"
+    def port():
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            return listener.getsockname()[1]
+
+    web_port, viewer_port, mcp_port = port(), port(), port()
+    environment.update(PYTHONPATH=str(installed), PYTHONUTF8="1",
+                       ENGINE_AGENT_DATA_DIR=str(tmp_path / "runtime"),
+                       ENGINE_AGENT_MCP_URL=f"http://127.0.0.1:{mcp_port}/mcp",
+                       OPENAI_API_KEY="", OPENAI_MODEL_NAME="")
+    def command(name, *args):
+        return [sys.executable, "-c", program, "engine-agent-" + name, *args]
+
+    def cli(name, *args):
+        result = subprocess.run(command(name, *args), cwd=tmp_path, env=environment,
+                                capture_output=True, timeout=90)
+        assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+        return json.loads(result.stdout.decode("utf-8"))
+
+    children = []
+    def start(name, probe_port, path):
+        log_path = tmp_path / (name + ".log")
+        with log_path.open("wb") as log:
+            child = subprocess.Popen(command(name, "--port", str(probe_port)),
+                cwd=tmp_path, env=environment, stdout=log, stderr=log,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        children.append(child)
+        with httpx.Client(trust_env=False) as http:
+            until = time.monotonic() + 90
+            while time.monotonic() < until and child.poll() is None:
+                try:
+                    response = http.get(f"http://127.0.0.1:{probe_port}{path}", timeout=3)
+                    if response.is_success:
+                        return
+                except httpx.TransportError:
+                    pass
+                time.sleep(0.2)
+        pytest.fail(log_path.read_text(encoding="utf-8", errors="replace")[-4000:])
+
+    try:
+        start("web", web_port, "/api/status")
+        assert cli("mcp", "status")["service"] == "EngineAgent Engineering"
+        start("viewer", viewer_port, "/healthz")
+        inventory = cli("storage", "inspect")
+        assert "calls" in inventory["database"]["table_counts"]
+        assert "agent_tasks" in inventory["agent_database"]["table_counts"]
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=10)
+        cli("mcp", "stop")
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            try:
+                with socket.create_connection(("127.0.0.1", mcp_port), timeout=1):
+                    time.sleep(0.1)
+            except OSError:
+                break

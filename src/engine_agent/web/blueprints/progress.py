@@ -8,7 +8,6 @@ import queue
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from engine_agent.agents.session import validate_session_id
-from engine_agent.engineering.compressor.capabilities import capability_status
 from engine_agent.web.services import get_web_services
 from engine_agent.platform.public_payload import sanitize_public_payload, sanitize_public_text
 
@@ -100,15 +99,18 @@ def progress_snapshot(session_id):
 
 @blueprint.route("/api/status", methods=["GET"])
 def get_api_status():
-    runtime = get_web_services().runtime_config
+    services = get_web_services()
+    runtime = services.runtime_config
+    if services.engineering is not None:
+        capabilities = services.engineering.call("host_web_capabilities", {"initialized": runtime.initialized})
+    else:
+        from engine_agent.engineering.compressor.capabilities import capability_status
+        capabilities = capability_status(runtime.settings, llm_initialized=runtime.initialized)
     return jsonify(
         {
             "initialized": runtime.initialized,
             "model": runtime.settings.openai_model_name or "unknown",
-            "capabilities": capability_status(
-                runtime.settings,
-                llm_initialized=runtime.initialized,
-            ),
+            "capabilities": capabilities,
         }
     )
 

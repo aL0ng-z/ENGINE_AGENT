@@ -21,14 +21,6 @@ from .paths import RuntimePaths, validate_run_id
 from .run_manager import ArtifactRecord, RunManager
 from .session_trash import SessionTrashManager
 
-_DATABASE_TABLES = (
-    "sessions",
-    "turns",
-    "checkpoints",
-    "runs",
-    "artifacts",
-    "run_events",
-)
 _STATUS_COLUMNS = {
     "sessions": "status",
     "turns": "status",
@@ -122,6 +114,17 @@ class StorageMaintenance:
         artifacts = self.repository.list_artifacts()
         runs = self.repository.list_runs()
         database = self._database_inventory()
+        agent_inventory = {}
+        if self.runtime_paths.owner == "engineering":
+            agent_db = self._root.parent / "agent" / "state.sqlite3"
+            if agent_db.is_file():
+                connection = sqlite3.connect(agent_db.resolve().as_uri() + "?mode=ro", uri=True)
+                try:
+                    counts = {table: connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+                              for table in ("sessions", "turns", "checkpoints", "agent_tasks")}
+                    agent_inventory["agent_database"] = {"table_counts": counts}
+                finally:
+                    connection.close()
 
         declared: Counter[str] = Counter()
         present: Counter[str] = Counter()
@@ -176,6 +179,7 @@ class StorageMaintenance:
             "operation": "inspect",
             "runtime_root": str(self._root),
             "database": database,
+            **agent_inventory,
             "retention_bytes": dict(sorted(present.items())),
             "retention_declared_bytes": dict(sorted(declared.items())),
             "missing_files": sorted(missing, key=lambda item: item["artifact_id"]),
@@ -955,14 +959,19 @@ class StorageMaintenance:
         marker.unlink()
         return expected_relative
 
-    def prune(self, *, apply: bool = False) -> dict[str, Any]:
+    def prune(self, *, apply: bool = False, retain_sessions: frozenset[str] = frozenset()) -> dict[str, Any]:
         """Plan retention cleanup, applying it only when explicitly requested."""
 
         self._validate_runtime_root()
         candidates, skipped = self._prune_candidates()
         removed: list[str] = []
         skipped_apply: list[dict[str, Any]] = []
-        purge_sessions = self._expired_trash_sessions()
+        purge_sessions = [sid for sid in self.expired_trash_sessions() if sid not in retain_sessions]
+        if retain_sessions:
+            protected = {self._relative(self.runtime_paths.trash_dir / sid) for sid in retain_sessions}
+            candidates = [item for item in candidates if item["path"] not in protected]
+            skipped.extend({"session_id": sid, "reason": "agent_session_under_retention"}
+                           for sid in sorted(retain_sessions))
         purged_sessions: list[str] = []
         if apply:
             session_trash_paths = {
@@ -1032,10 +1041,11 @@ class StorageMaintenance:
             "purged_sessions": purged_sessions,
         }
 
-    def _expired_trash_sessions(self) -> list[str]:
+    def expired_trash_sessions(self, repository=None) -> list[str]:
         cutoff = self._utc_now() - self.policy.trash_age
         expired = []
-        for session in self.repository.list_sessions(
+        source = self.repository if repository is None else repository
+        for session in source.list_sessions(
             include_archived=True,
             include_trashed=True,
         ):
@@ -1068,7 +1078,11 @@ class StorageMaintenance:
                 str(row[0])
                 for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             }
-            for table in _DATABASE_TABLES:
+            columns = _STATUS_COLUMNS
+            if self.runtime_paths.owner == "engineering":
+                columns = {"contexts": "status", "calls": "state", "call_events": None,
+                           "runs": "status", "artifacts": "status", "run_events": "status"}
+            for table, column in columns.items():
                 if table not in existing:
                     counts[table] = 0
                     statuses[table] = {}
@@ -1076,7 +1090,8 @@ class StorageMaintenance:
                 counts[table] = int(
                     connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
                 )
-                column = _STATUS_COLUMNS[table]
+                if column is None:
+                    continue
                 rows = connection.execute(
                     f'SELECT "{column}", COUNT(*) FROM "{table}" '
                     f'GROUP BY "{column}" ORDER BY "{column}"'

@@ -1,9 +1,4 @@
-"""Dependency-free extension point for a future MCP transport adapter.
-
-EngineAgent 0.3 deliberately does not depend on FastMCP.  A later transport can
-implement this protocol while continuing to consume the same canonical
-``ToolSpec`` objects used by the in-process registry and LangChain adapter.
-"""
+"""由同一组 ToolSpec 注册标准 MCP 工具。"""
 
 from __future__ import annotations
 
@@ -15,9 +10,22 @@ from .contracts import ToolSpec
 
 @runtime_checkable
 class McpToolAdapter(Protocol):
-    """Minimal registration boundary expected from a future MCP transport."""
+    """Canonical tool registration boundary for an MCP server."""
 
     def register_tool(self, spec: ToolSpec) -> None: ...
+
+
+class FastMcpToolAdapter:
+    """将正式工具注册到当前工程服务的 FastMCP 实例。"""
+
+    def __init__(self, server, service):
+        self.server = server
+        self.service = service
+
+    def register_tool(self, spec: ToolSpec) -> None:
+        from engine_agent.engineering.mcp_tool import EngineeringTool
+
+        self.server.add_tool(EngineeringTool.from_spec(spec, self.service))
 
 
 def register_specs_with_mcp(
@@ -34,4 +42,4 @@ def register_specs_with_mcp(
         adapter.register_tool(spec)
 
 
-__all__ = ["McpToolAdapter", "register_specs_with_mcp"]
+__all__ = ["FastMcpToolAdapter", "McpToolAdapter", "register_specs_with_mcp"]

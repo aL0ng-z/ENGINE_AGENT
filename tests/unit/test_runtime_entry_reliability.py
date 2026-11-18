@@ -123,32 +123,38 @@ def test_recovery_requires_one_owner_and_read_only_build_keeps_running_turn(tmp_
 
 
 def test_wsgi_and_default_factory_share_production_ownership(tmp_path, monkeypatch):
-    from engine_agent.composition import container as composition
+    from types import SimpleNamespace
+    from engine_agent.composition import agent
+    from engine_agent.engineering import client, connection
+    from engine_agent.engineering.storage import EngineeringRepository
+    from engine_agent.platform.paths import RuntimePaths
     from engine_agent.platform.runtime_owner import RuntimeOwner
     from engine_agent.web import app as wsgi
 
     configured = Settings.from_env({}, project_root=tmp_path)
-    seed = create_application_container(configured)
-    try:
-        seed.session_registry.save("owner-test")
-        seed.session_repository.begin_turn("owner-test", "owner-turn", status="running")
-    finally:
-        seed.close()
-
-    monkeypatch.setattr(composition, "_load_settings", lambda *args, **kwargs: configured)
+    paths = RuntimePaths.for_engineering(configured)
+    engineering = EngineeringRepository(paths.state_db, runtime_root=paths.data_dir)
+    engineering.create_context("owner-test")
+    original, _ = engineering.accept_call("owner-test", "request", "slow_tool", {}, {})
+    engineering.update_call(original["call_id"], "running")
+    monkeypatch.setattr(agent, "load_project_settings", lambda: configured)
+    monkeypatch.setattr(connection, "ensure_service", lambda settings: None)
+    monkeypatch.setattr(client, "EngineeringClient", lambda *args: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(client, "build_remote_registry", lambda client: SimpleNamespace(tools={}))
     monkeypatch.setattr(wsgi, "_application", None)
     first = wsgi._get_application().extensions["engine_agent.web_services"]
     try:
-        assert first.container.session_repository.get_turn("owner-turn")["status"] == "interrupted"
+        assert first.container.runtime_paths.data_dir == configured.data_dir / "agent"
         with pytest.raises(RuntimeError, match="runtime owner"):
             create_app()
         with pytest.raises(RuntimeError, match="runtime owner"):
-            RuntimeOwner.acquire(configured.data_dir)
+            RuntimeOwner.acquire(configured.data_dir / "agent")
     finally:
         first.close()
 
     second = create_app().extensions["engine_agent.web_services"]
     second.close()
+    assert engineering.get_call("owner-test", call_id=original["call_id"])["state"] == "running"
 
 
 def test_restore_releases_lock_on_invalid_component_and_load_error(isolated_container, monkeypatch):

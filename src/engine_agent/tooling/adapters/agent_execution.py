@@ -127,6 +127,17 @@ def invoke_component_operation(
     execution = current_tool_execution()
     if execution is None:
         raise RuntimeError("component operation requires an active application execution")
+    if hasattr(execution.registry, "client"):
+        context = execution.context
+        return execution.registry.client.call(
+            "host_operation",
+            {
+                "context_id": context.metadata.get("engineering_context_id") or context.session_id,
+                "execution_id": context.execution_id, "turn_id": context.turn_id,
+                "component": component_id, "name": operation_name,
+                "args": list(args), "kwargs": kwargs,
+            },
+        )["value"]
     operations = execution.context.metadata.get("component_operations", {})
     component_operations = (
         operations.get(component_id, {}) if isinstance(operations, Mapping) else {}

@@ -51,7 +51,7 @@ class ScriptedModel(BaseChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
 
-    def _generate(self, messages, **kwargs):
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         self.seen.append(messages)
         response = self.responses[self.cursor]
         self.cursor += 1

@@ -182,6 +182,12 @@ class NativeContextBudget(AgentMiddleware):
         self.window_tokens = int(window_tokens)
 
     def wrap_model_call(self, request, handler):
+        return handler(self._budgeted(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._budgeted(request))
+
+    def _budgeted(self, request):
         messages = [_model_message(message) for message in request.messages]
         tools = [convert_to_openai_tool(tool) for tool in request.tools]
         schema = getattr(request.response_format, "schema", None)
@@ -213,7 +219,7 @@ class NativeContextBudget(AgentMiddleware):
             raise ValueError(
                 "当前请求、约束及工具上下文超过配置的上下文预算，请缩小任务范围或提高有效窗口配置"
             )
-        return handler(request.override(messages=messages))
+        return request.override(messages=messages)
 
     @staticmethod
     def _size(messages):

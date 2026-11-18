@@ -10,7 +10,7 @@ from uuid import uuid4
 from engine_agent.agents.session import use_session_registry
 from engine_agent.application.turns.responses import ChatTurnKind, ChatTurnResponse, conflict
 from engine_agent.orchestration.adapters.langgraph.native_context import RECENT_TERMINAL_TASKS
-from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError, TurnResult
+from engine_agent.orchestration.adapters.langgraph.native_graph import NativeWorkflowError, TurnResult, WorkflowDetached
 from engine_agent.platform.public_payload import sanitize_public_payload, sanitize_public_text
 from engine_agent.orchestration.presentation.tool_views import tool_visualizations
 from engine_agent.tooling.contracts import CancellationToken, ExecutionCancelled
@@ -54,11 +54,43 @@ class BackgroundTaskService:
             for task_id, future in tuple(self._futures.items()):
                 if future.done():
                     continue
-                task = self.repository.get_run(task_id)
+                task = self.repository.get_task(task_id)
                 if task and task["status"] in {"queued", "running", "stopping"}:
                     sessions.add(task["session_id"])
                     self.cancel(task["session_id"], task_id)
         return sessions
+
+    def resume_pending(self, workflow):
+        """重新接管本进程退出前排队和运行中的编排任务。"""
+        if self.services.engineering is None or workflow is None:
+            return
+        with self._lock:
+            for state in self.repository.pending_foreground_turns():
+                self.executor.submit(self._resume_foreground, workflow, state)
+            for task in self.repository.list_tasks():
+                task_id = task["run_id"]
+                if task_id in self._futures:
+                    continue
+                if task["status"] == "stopping":
+                    with self.repository.unit_of_work() as uow:
+                        uow.save_task(task_id=task_id, status="stopped")
+                        uow.update_turn(task["turn_id"], status="stopped")
+                elif task["status"] in {"queued", "running"}:
+                    self.repository.update_task(task_id, status="queued")
+                    self._enqueue(task_id, workflow, resume_pending=True)
+
+    def _resume_foreground(self, workflow, state):
+        from engine_agent.application.turns.commands import ChatTurnCommand
+        from .chat_turn import build_chat_turn_use_case
+
+        command = ChatTurnCommand(
+            session_id=state["session_id"], turn_id=state["turn_id"],
+            user_message=state["user_input"], language=state.get("language", "zh"),
+            workspace_component_id=state.get("workspace_component_id", "performance"),
+            planning_mode=state.get("planning_mode"),
+        )
+        with self.services.state.execution_lock:
+            build_chat_turn_use_case(self.services).execute(command, workflow=workflow, resume_pending=True)
 
     def has_pending_tasks(self):
         with self._lock:
@@ -86,8 +118,8 @@ class BackgroundTaskService:
 
     def _owned_task(self, session_id, task_id):
         self._require_available_session(session_id)
-        task = self.repository.get_run(task_id)
-        if not task or task["session_id"] != session_id or task["kind"] != "agent_task":
+        task = self.repository.get_task(task_id)
+        if not task or task["session_id"] != session_id:
             raise ValueError("未找到当前会话的后台任务")
         return task
 
@@ -111,7 +143,7 @@ class BackgroundTaskService:
             rows = (
                 self.repository.updated_agent_tasks(session_id, since)
                 if since
-                else self.repository.list_runs(session_id=session_id, kind="agent_task")
+                else self.repository.list_tasks(session_id=session_id)
             )
             for task in rows:
                 data = task.get("metadata") or {}
@@ -189,11 +221,10 @@ class BackgroundTaskService:
             self._require_available_session(state["session_id"])
             with self.repository.unit_of_work() as uow:
                 uow.begin_turn(state["session_id"], turn_id, status="accepted")
-                uow.save_run(
-                    run_id=task_id,
+                uow.save_task(
+                    task_id=task_id,
                     session_id=state["session_id"],
                     turn_id=turn_id,
-                    kind="agent_task",
                     status="queued",
                     metadata={"goal": goal, "state": initial, "messages": []},
                 )
@@ -215,7 +246,7 @@ class BackgroundTaskService:
             data["state"]["user_input"] = message
             data["messages"].append({"role": "user", "content": message})
             data["message"] = "已收到回答，等待继续执行"
-            self.repository.update_run(task_id, status="queued", metadata=data)
+            self.repository.update_task(task_id, status="queued", metadata=data)
             self.repository.update_turn(task["turn_id"], status="accepted")
             self._enqueue(task_id, workflow)
         return {"task_id": task_id, "status": "queued"}
@@ -228,6 +259,12 @@ class BackgroundTaskService:
                 if token:
                     token.cancel()
                 data = task["metadata"]
+                if self.services.engineering is not None:
+                    call_id = (data.get("result") or {}).get("pending_call_id")
+                    if call_id:
+                        self.services.engineering.call("call_cancel", {
+                            "context_id": session_id, "call_id": call_id,
+                        })
                 data["message"] = "已取消任务的后续步骤。"
                 data["messages"].append({"role": "assistant", "content": data["message"]})
                 memory = self.services.container.session_registry.get(session_id)
@@ -238,7 +275,7 @@ class BackgroundTaskService:
                     )
                     data["notification_id"] = memory.conversation_history[-1]["message_id"]
                     with self.repository.unit_of_work() as uow:
-                        uow.save_run(run_id=task_id, status="stopped", metadata=data)
+                        uow.save_task(task_id=task_id, status="stopped", metadata=data)
                         uow.update_turn(task["turn_id"], status="stopped")
                         uow.save_memory(session_id, memory)
                 workflow = self.services.runtime_config.workflow
@@ -248,23 +285,25 @@ class BackgroundTaskService:
                 token = self._tokens.get(task_id)
                 if token is not None:
                     token.cancel()
-                    self.repository.update_run(task_id, status="stopping")
+                    self.repository.update_task(task_id, status="stopping")
                 else:
-                    self.repository.update_run(task_id, status="interrupted")
+                    self.repository.update_task(task_id, status="interrupted")
                     self.repository.update_turn(task["turn_id"], status="interrupted")
-            return {"task_id": task_id, "status": self.repository.get_run(task_id)["status"]}
+            return {"task_id": task_id, "status": self.repository.get_task(task_id)["status"]}
 
-    def _enqueue(self, task_id, workflow):
+    def _enqueue(self, task_id, workflow, *, resume_pending=False):
         token = CancellationToken()
         self._tokens[task_id] = token
-        self._futures[task_id] = self.executor.submit(self._run, task_id, workflow, token)
+        self._futures[task_id] = self.executor.submit(self._run, task_id, workflow, token, resume_pending)
 
-    def _run(self, task_id, workflow, token):
+    def _run(self, task_id, workflow, token, resume_pending):
         services = self.services
         # 与原来的直接工程 API、配置和会话删除互斥；主对话使用独立入口。
         with services.state.execution_lock:
+            if services.engineering is not None and services.runtime_config.closing:
+                return
             with self._lock:
-                task = self.repository.get_run(task_id)
+                task = self.repository.get_task(task_id)
                 if not task or task["status"] != "queued":
                     self._tokens.pop(task_id, None)
                     self._futures.pop(task_id, None)
@@ -273,13 +312,13 @@ class BackgroundTaskService:
                 state = data["state"]
                 session_id, turn_id = task["session_id"], task["turn_id"]
                 if self.repository.get_session_status(session_id) == "trashed":
-                    self.repository.update_run(task_id, status="stopped")
+                    self.repository.update_task(task_id, status="stopped")
                     self.repository.update_turn(turn_id, status="stopped")
                     self._tokens.pop(task_id, None)
                     self._futures.pop(task_id, None)
                     return
                 first_start = not task.get("started_at")
-                self.repository.update_run(
+                self.repository.update_task(
                     task_id, status="running", started_at=task.get("started_at") or _now()
                 )
                 self.repository.update_turn(turn_id, status="running")
@@ -311,7 +350,7 @@ class BackgroundTaskService:
                 if event.get("stage") == "agent_status":
                     with self._lock:
                         data.setdefault("agent_events", []).append(deepcopy(dict(event)))
-                        self.repository.update_run(task_id, metadata=data)
+                        self.repository.update_task(task_id, metadata=data)
                 services.progress.forward_engineering_event(
                     session_id, dict(event), turn_id=turn_id
                 )
@@ -325,7 +364,7 @@ class BackgroundTaskService:
                     data["result"] = result
                     with self.repository.unit_of_work() as uow:
                         uow.save_memory(session_id, memory)
-                        uow.save_run(run_id=task_id, metadata=data)
+                        uow.save_task(task_id=task_id, metadata=data)
                     baseline = deepcopy(result)
 
             execution = None
@@ -343,6 +382,7 @@ class BackgroundTaskService:
                         metadata={
                             "settings": services.runtime_config.settings,
                             "graph_thread_id": task_id,
+                            "resume_pending": resume_pending,
                             "on_tool_results": publish_tool_results,
                             "presentation_sink": services.callbacks.presentation_sink(
                                 session_id, turn_id
@@ -362,6 +402,11 @@ class BackgroundTaskService:
                     else result.get("final_result")
                 )
                 message = message or result.get("error_message") or "任务已结束"
+            except WorkflowDetached:
+                with self._lock:
+                    self._tokens.pop(task_id, None)
+                    self._futures.pop(task_id, None)
+                return
             except ExecutionCancelled as exc:
                 result = project_native_display(getattr(exc, "recovery_state", {}))
                 status, message = "stopped", "已取消任务的后续步骤。"
@@ -407,8 +452,8 @@ class BackgroundTaskService:
                     saved_status = "succeeded" if status == "completed" else status
                     with self.repository.unit_of_work() as uow:
                         uow.save_memory(session_id, memory)
-                        uow.save_run(
-                            run_id=task_id,
+                        uow.save_task(
+                            task_id=task_id,
                             status=saved_status,
                             metadata=data,
                             finished_at=None if status == "waiting" else _now(),

@@ -10,7 +10,10 @@ from typing import Any, Mapping
 from urllib.parse import quote
 
 from engine_agent.agents.session import validate_session_id
-from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
 from engine_agent.platform.run_manager import validate_run_id
 
 _MONITOR_RUN_KINDS = frozenset(
@@ -343,6 +346,8 @@ class MonitorActivationService:
 
     @staticmethod
     def _monitor_key(run: Mapping[str, Any]) -> MonitorGroupKey:
+        from engine_agent.engineering.compressor.cfd.monitoring import MonitorGroupKey
+
         try:
             return MonitorGroupKey(
                 session_id=str(run["session_id"]),

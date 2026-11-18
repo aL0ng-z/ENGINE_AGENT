@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from engine_agent.engineering.combustion.common import COMBUSTION_SECTOR_COUNT
+from engine_agent.core.component_contracts import COMBUSTION_SECTOR_COUNT
 
 from engine_agent.orchestration.presentation.common import (
     display_number,

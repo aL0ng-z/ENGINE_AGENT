@@ -6,6 +6,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 
+class WorkflowDetached(Exception):
+    """执行者已释放图，后续进程可以接回同一次调用。"""
+
+
 @dataclass(frozen=True, slots=True)
 class WorkflowRunOutcome:
     """Result of one workflow run plus its last-successful-node recovery boundary."""

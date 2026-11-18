@@ -20,9 +20,9 @@ def _settings():
 def _application_container(*, recover_runtime: bool = True):
     """Assemble CLI dependencies through the sole application composition root."""
 
-    from .composition.container import create_application_container
+    from .composition.agent import create_agent_container
 
-    return create_application_container(recover_runtime=recover_runtime)
+    return create_agent_container()
 
 
 def _harden_console() -> None:
@@ -110,13 +110,13 @@ def viewer_main(argv: Sequence[str] | None = None) -> int:
 
     _harden_console()
     arguments = _viewer_parser().parse_args(argv)
-    from .agents.session import SqliteSessionRepository
+    from .engineering.storage import EngineeringRepository
     from .platform.paths import RuntimePaths
 
     settings = _settings()
-    runtime_paths = RuntimePaths.from_settings(settings)
+    runtime_paths = RuntimePaths.for_engineering(settings)
     runtime_paths.ensure_layout()
-    repository = SqliteSessionRepository(
+    repository = EngineeringRepository(
         runtime_paths.state_db,
         runtime_root=runtime_paths.data_dir,
     )
@@ -195,15 +195,15 @@ def _storage_parser() -> argparse.ArgumentParser:
 def _storage_maintenance():
     """Build the lightweight storage service after CLI argument discovery."""
 
-    from .agents.session import SqliteSessionRepository
+    from .engineering.storage import EngineeringRepository
     from .platform.maintenance import StorageMaintenance
     from .platform.paths import RuntimePaths
     from .platform.run_manager import RunManager
 
     settings = _settings()
-    runtime_paths = RuntimePaths.from_settings(settings)
+    runtime_paths = RuntimePaths.for_engineering(settings)
     runtime_paths.ensure_layout()
-    repository = SqliteSessionRepository(
+    repository = EngineeringRepository(
         runtime_paths.state_db,
         runtime_root=runtime_paths.data_dir,
     )
@@ -216,24 +216,60 @@ def _storage_maintenance():
     )
 
 
+def _prune_offline(maintenance, agent_paths, *, apply):
+    """清理两库都已回收的会话，工程侧完成后再释放聊天和图记录。"""
+    from .agents.session.repository import SqliteAgentRepository
+    from .platform.session_trash import SessionTrashManager
+
+    if not agent_paths.state_db.exists():
+        return maintenance.prune(apply=apply)
+    chat = SqliteAgentRepository(agent_paths.state_db, runtime_root=agent_paths.data_dir)
+    engineering = maintenance.repository
+    engineering_expired = set(maintenance.expired_trash_sessions())
+    chat_expired = set(maintenance.expired_trash_sessions(chat))
+    retained = frozenset(sid for sid in engineering_expired
+                         if sid not in chat_expired and chat.get_session_status(sid) is not None)
+    # 工程侧已清除而聊天侧保留的过期记录，是上次清理的恢复入口。
+    chat_candidates = sorted(sid for sid in chat_expired
+                             if sid in engineering_expired or engineering.get_context(sid) is None)
+    result = maintenance.prune(apply=apply, retain_sessions=retained)
+    result["agent_purge_sessions"] = chat_candidates
+    result["agent_purged_sessions"] = []
+    if apply:
+        manager = SessionTrashManager(agent_paths, chat)
+        for session_id in chat_candidates:
+            manager.purge(session_id)
+            result["agent_purged_sessions"].append(session_id)
+    return result
+
+
 def storage_main(argv: Sequence[str] | None = None) -> int:
     """Run a storage operation and emit one stable JSON document."""
 
     _harden_console()
     arguments = _storage_parser().parse_args(argv)
-    owner = None
+    owners = []
     try:
         maintenance = _storage_maintenance()
+        agent_paths = None
+        if arguments.command == "prune" and maintenance.runtime_paths.owner == "engineering":
+            from .platform.paths import RuntimePaths
+
+            paths = maintenance.runtime_paths
+            agent_paths = RuntimePaths(paths.project_root, paths.data_dir.parent / "agent", owner="agent")
         if arguments.command == "reconcile" or getattr(arguments, "apply", False):
             from .platform.runtime_owner import RuntimeOwner
 
-            owner = RuntimeOwner.acquire(maintenance.runtime_paths.data_dir)
+            if agent_paths is not None:
+                owners.append(RuntimeOwner.acquire(agent_paths.data_dir))
+            owners.append(RuntimeOwner.acquire(maintenance.runtime_paths.data_dir))
         if arguments.command == "inspect":
             result = maintenance.inspect()
         elif arguments.command == "reconcile":
             result = maintenance.reconcile()
         elif arguments.command == "prune":
-            result = maintenance.prune(apply=arguments.apply)
+            result = (_prune_offline(maintenance, agent_paths, apply=arguments.apply) if agent_paths is not None
+                      else maintenance.prune(apply=arguments.apply))
         else:
             result = maintenance.recover_visualizations(
                 session_id=arguments.session_id,
@@ -255,7 +291,7 @@ def storage_main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
     finally:
-        if owner is not None:
+        for owner in reversed(owners):
             owner.close()
     print(
         json.dumps(

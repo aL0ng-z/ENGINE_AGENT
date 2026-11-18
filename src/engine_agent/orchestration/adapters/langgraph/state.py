@@ -7,7 +7,7 @@
 from typing import TypedDict, Literal, Optional, Dict, List, Any, Annotated
 from langgraph.graph.message import add_messages
 from langchain_core.messages import BaseMessage
-from engine_agent.engineering.compressor.contracts.blade import (
+from engine_agent.core.blade import (
     BLADE_22D_PARAM_NAMES,
     BLADE_22D_PARAMETER_SPECS,
     BladeParameterSpec,

@@ -12,7 +12,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from engine_agent.engineering.compressor.contracts.blade import (
+from engine_agent.core.blade import (
     BLADE_22D_PARAM_NAMES as BLADE_22D_PARAMS_ORDER,
 )
 

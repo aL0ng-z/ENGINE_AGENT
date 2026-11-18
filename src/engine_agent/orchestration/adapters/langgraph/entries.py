@@ -9,9 +9,9 @@ from typing import Any, Mapping
 
 from langchain_core.messages import HumanMessage
 
-from engine_agent.engineering.combustion.common import COMBUSTION_SECTOR_COUNT
-from engine_agent.engineering.performance.component import project_component_simulation_requirements
-from engine_agent.engineering.turbomachinery_postprocess import (
+from engine_agent.core.component_contracts import COMBUSTION_SECTOR_COUNT
+from engine_agent.core.component_contracts import project_component_simulation_requirements
+from engine_agent.orchestration.parsing.b2b import (
     UnsupportedB2BVariableError,
     is_b2b_postprocess_request,
     parse_b2b_request,

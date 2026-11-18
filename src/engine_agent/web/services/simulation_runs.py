@@ -5,9 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from engine_agent.engineering.compressor.cfd.performance import (
-    resolve_cfd_performance_artifact,
-)
 
 from .artifacts import viewer_artifact_type
 
@@ -117,6 +114,8 @@ def _performance_projection(
 
     if analysis_type != "cfd":
         return {}
+    from engine_agent.engineering.compressor.cfd.performance import resolve_cfd_performance_artifact
+
     try:
         return resolve_cfd_performance_artifact(
             services.container.run_manager,
@@ -196,6 +195,9 @@ def project_simulation_runs(
 ) -> list[dict[str, Any]]:
     """Project persisted run/events/artifacts into refresh-safe UI cards."""
 
+    client = getattr(services.container, "engineering", None)
+    if client is not None:
+        return client.call("host_web_simulations", {"context_id": session_id, "turn_id": turn_id})["items"]
     repository = services.container.session_repository
     projected: list[dict[str, Any]] = []
     for run in repository.list_runs(session_id=session_id):

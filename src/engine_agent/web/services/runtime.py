@@ -44,6 +44,7 @@ class RuntimeConfigService:
         self.settings_factory = settings_factory or load_settings
         self.workflow_factory = workflow_factory or self._create_workflow
         self.connection_tester = connection_tester or self._test_connection
+        self.engineering = None
         self.settings = self.settings_factory()
         self.workflow: Any | None = None
         self.initialized = False
@@ -103,7 +104,9 @@ class RuntimeConfigService:
 
         workflow = NativeAgentWorkflow(
             settings=self.settings,
-            checkpoint_path=RuntimePaths.from_settings(self.settings).graph_state_db,
+            checkpoint_path=(RuntimePaths.for_agent(self.settings) if self.engineering
+                             else RuntimePaths.from_settings(self.settings)).graph_state_db,
+            **({"loop_runner": self.engineering.loop_runner} if self.engineering else {}),
         )
         return workflow
 
@@ -226,9 +229,16 @@ class RuntimeConfigService:
             self.connection_tester(api_key, base_url, model_name)
             self.settings = configured_settings
             self.workflow = self.workflow_factory()
+            if self.engineering and all(client_values.values()):
+                from .runtime_settings import update_env_file
+                update_env_file(self.settings.project_root / ".env", {
+                    "OPENAI_API_KEY": api_key, "OPENAI_BASE_URL": base_url, "OPENAI_MODEL_NAME": model_name})
+                self.engineering.call("host_reload_model", {})
             self.initialized = True
             self.state.clear_all_presentations()
         except Exception:
+            if self.workflow is not previous_workflow and callable(getattr(self.workflow, "close", None)):
+                self.workflow.close()
             self.settings = previous_settings
             self.workflow = previous_workflow
             self.initialized = previous_initialized
@@ -239,10 +249,14 @@ class RuntimeConfigService:
         return model_name
 
     def engineering_settings(self) -> dict:
+        if self.engineering:
+            return self.engineering.call("host_settings_get", {})
         return runtime_settings_payload(self.settings)
 
     def update_engineering_settings(self, values: object) -> dict:
         # 新工程任务从 metadata 取得此快照，不替换工作流或清空会话。
+        if self.engineering:
+            return self.engineering.call("host_settings_update", {"values": values})
         self.settings = save_runtime_settings(self.settings, values)
         return self.engineering_settings()
 

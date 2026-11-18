@@ -18,7 +18,10 @@ from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import InjectedToolCallId, StructuredTool
 from langchain.tools import ToolRuntime
-from langgraph.checkpoint.sqlite import SqliteSaver
+import aiosqlite
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from engine_agent.application.ports.workflow_runner import WorkflowDetached
+from engine_agent.platform.async_loop import AsyncLoop
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.config import get_config, get_stream_writer
 from langgraph.graph import END, START, StateGraph
@@ -275,7 +278,7 @@ def _merge_facts(*groups):
 
 def _exact_parameters(text):
     """只解析显式参数赋值语法，不据文本判断意图或部件。"""
-    from engine_agent.engineering.compressor.contracts.blade import BLADE_22D_PARAM_NAMES
+    from engine_agent.core.blade import BLADE_22D_PARAM_NAMES
 
     values = {}
     number = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
@@ -302,28 +305,41 @@ def _exact_parameters(text):
 class NativeAgentWorkflow:
     native_checkpointing = True
 
-    def __init__(self, *, settings, checkpoint_path, model_factory=None):
+    def __init__(self, *, settings, checkpoint_path, model_factory=None, loop_runner=None):
         self.settings = settings
         path = Path(checkpoint_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(str(path), check_same_thread=False)
-        self.checkpointer = SqliteSaver(
-            self.connection,
-            serde=JsonPlusSerializer(
-                allowed_msgpack_modules=[
-                    (HandoffResult.__module__, HandoffResult.__name__),
-                    (TurnResult.__module__, TurnResult.__name__),
-                ]
-            ),
-        )
-        self.checkpointer.setup()
+        self.loop_runner = loop_runner or AsyncLoop()
+        self._owns_loop = loop_runner is None
+
+        async def initialize():
+            self.connection = await aiosqlite.connect(str(path))
+            self.checkpointer = AsyncSqliteSaver(
+                self.connection,
+                serde=JsonPlusSerializer(
+                    allowed_msgpack_modules=[
+                        (HandoffResult.__module__, HandoffResult.__name__),
+                        (TurnResult.__module__, TurnResult.__name__),
+                    ]
+                ),
+            )
+            await self.checkpointer.setup()
+
+        self.loop_runner.run(initialize())
         self.model_factory = model_factory
         self._active = {}
         self._lock = threading.RLock()
         self._closing = False
 
     def close(self):
-        self.connection.close()
+        with self._lock:
+            if self.connection is None:
+                return
+            connection = self.connection
+            self.connection = None
+        self.loop_runner.run(connection.close())
+        if self._owns_loop:
+            self.loop_runner.close()
 
     def request_shutdown(self):
         """取消活动工程图，保留不在执行中的等待checkpoint。"""
@@ -411,13 +427,13 @@ class NativeAgentWorkflow:
             for item in history
             if item.get("content") and item.get("role") in {"user", "assistant"}
         ]
-        result = agent.invoke(
+        result = self.loop_runner.run(agent.ainvoke(
             {"messages": messages},
             config={
                 "recursion_limit": 128,
                 "configurable": {"engineering_request_id": uuid4().hex},
             },
-        )
+        ))
         return result["structured_response"]
 
     def _build(self, execution, request, completed_facts=None, *, pending_solver=None):
@@ -448,6 +464,12 @@ class NativeAgentWorkflow:
             )
 
         def engineering_tool(spec, identity):
+            if hasattr(spec, "arguments_schema"):
+                from .remote_tool import remote_engineering_tool
+
+                return remote_engineering_tool(
+                    spec, identity, execution, request, completed_facts, locked, emit, _json, lambda: self._closing
+                )
             # 原生委派可只携带精确来源；正式 registry 仍使用原 schema 严格校验。
             bound_fields = {
                 "blade_design_tool": {
@@ -768,7 +790,7 @@ class NativeAgentWorkflow:
             )
 
         def delegate_tool(target):
-            def delegate(
+            async def delegate(
                 goal,
                 runtime: ToolRuntime,
                 constraints=None,
@@ -792,7 +814,7 @@ class NativeAgentWorkflow:
                 # 程序原样传递已完成结果，模型不需要重抄目标、边界与方案身份。
                 upstream = list(get_config()["configurable"].get("engineering_facts", []))
                 upstream.extend(_facts(runtime.state.get("messages", [])))
-                child = agents[target].invoke(
+                child = await agents[target].ainvoke(
                     {
                         "messages": [
                             HumanMessage(
@@ -845,7 +867,7 @@ class NativeAgentWorkflow:
                 name="delegate_" + target.replace(".", "_"),
                 description=catalog[target].description,
                 args_schema=Handoff,
-                func=delegate,
+                coroutine=delegate,
             )
 
         def ask_user(question):
@@ -942,9 +964,9 @@ class NativeAgentWorkflow:
                 + ([require_turn_result] if identity == "chief" else [require_handoff_result]),
             )
 
-        def chief(state):
+        async def chief(state):
             execution.context.check_cancelled()
-            result = agents["chief"].invoke(
+            result = await agents["chief"].ainvoke(
                 {"messages": state["messages"]},
                 config={
                     "recursion_limit": 128,
@@ -978,6 +1000,9 @@ class NativeAgentWorkflow:
         return graph.compile(checkpointer=self.checkpointer)
 
     def run_turn(self, initial_state, *, history=None, recursion_limit=128):
+        return self.loop_runner.run(self.arun_turn(initial_state, history=history, recursion_limit=recursion_limit))
+
+    async def arun_turn(self, initial_state, *, history=None, recursion_limit=128):
         execution = current_tool_execution()
         if execution is None:
             raise RuntimeError("原生图必须在请求级工具执行作用域中运行")
@@ -988,22 +1013,30 @@ class NativeAgentWorkflow:
             "recursion_limit": min(recursion_limit, 128),
         }
         # 先从原生 checkpoint 读取中断上下文；业务库的旧队列不参与恢复。
-        saved = self.checkpointer.get_tuple(config)
+        saved = await self.checkpointer.aget_tuple(config)
         request = deepcopy(dict(initial_state))
         completed_facts = []
         # get_state 才是判断原生待恢复任务的权威接口。
         graph = self._build(execution, request, completed_facts)
-        snapshot = graph.get_state(config)
+        snapshot = await graph.aget_state(config)
         pending = bool(snapshot.interrupts)
         recovered = []
         prior_failure = []
-        if pending:
+        restore_task = bool(initial_state.get("resume_pending") or execution.context.metadata.get("resume_pending"))
+        saved_turn = (snapshot.values.get("request") or {}).get("turn_id")
+        checkpoint_result = restore_task and saved_turn == initial_state.get("turn_id") and (
+            pending or (not snapshot.next and bool(snapshot.values.get("outcome")))
+        )
+        if checkpoint_result:
+            request = deepcopy(snapshot.values["request"])
+            graph_input = None
+        elif pending:
             request = deepcopy(snapshot.values.get("request") or request)
             request.setdefault("request_id", uuid4().hex)
             for item in snapshot.interrupts:
                 if item.value.get("kind") in {"question", "parameter_question"}:
                     remember_parameter_reply(request, item.value, initial_state.get("user_input", ""))
-            recovered = self._checkpoint_facts(config, snapshot, request["request_id"])
+            recovered = await self._checkpoint_facts(config, snapshot, request["request_id"])
             completed_facts.extend(recovered)
             request["planning_mode"] = initial_state.get(
                 "planning_mode", request.get("planning_mode", "fast")
@@ -1029,17 +1062,24 @@ class NativeAgentWorkflow:
             graph_input = Command(
                 resume=initial_state.get("user_input", ""), update={"request": request}
             )
+        elif snapshot.next and hasattr(execution.registry, "client"):
+            # 原生子图从已持久化的模型消息重放同一 tool_call_id。
+            request = deepcopy(snapshot.values["request"])
+            recovered = await self._checkpoint_facts(config, snapshot, request["request_id"])
+            completed_facts.extend(recovered)
+            graph = self._build(execution, request, completed_facts)
+            graph_input = None
         else:
             if snapshot.next:
                 previous_request = snapshot.values.get("request") or {}
-                recovered = self._checkpoint_facts(
+                recovered = await self._checkpoint_facts(
                     config, snapshot, previous_request.get("request_id")
                 )
                 self._project_facts(request, recovered)
                 request["workspace_component_id"] = initial_state.get(
                     "workspace_component_id", "performance"
                 )
-                graph.update_state(config, None, as_node=END)
+                await graph.aupdate_state(config, None, as_node=END)
                 prior_failure = [
                     AIMessage(
                         content=(
@@ -1049,6 +1089,8 @@ class NativeAgentWorkflow:
                     )
                 ]
             request["request_id"] = uuid4().hex
+            request["source_turn_id"] = execution.context.turn_id
+            request["source_execution_id"] = execution.context.execution_id
             graph = self._build(execution, request, completed_facts)
             messages = []
             if not saved:
@@ -1072,38 +1114,42 @@ class NativeAgentWorkflow:
             self._active[thread_id] = execution.context.cancellation_token
             if self._closing:
                 execution.context.cancellation_token.cancel()
-        interrupts = []
+        interrupts = list(snapshot.interrupts) if checkpoint_result else []
         events = []
         observed = [fact for fact in recovered if fact.get("request_id") == request["request_id"]]
         try:
             execution.context.check_cancelled()
-            for _namespace, mode, event in graph.stream(
-                graph_input, config, stream_mode=["updates", "custom"], subgraphs=True
-            ):
-                execution.context.check_cancelled()
-                if mode == "custom":
-                    execution.context.report(**event)
-                    events.append(event)
-                elif mode == "updates":
-                    interrupts.extend(event.get("__interrupt__", []))
-                    previous_facts = observed
-                    for update in event.values():
-                        if isinstance(update, dict):
-                            observed = _merge_facts(
-                                observed,
-                                [
-                                    fact
-                                    for fact in _facts(update.get("messages", []))
-                                    if fact.get("request_id") == request["request_id"]
-                                ],
-                            )
-                    on_tool_results = execution.context.metadata.get("on_tool_results")
-                    if on_tool_results is not None and observed != previous_facts:
-                        # 子工具已返回即可发布业务事实，不等待各层模型完成总结。
-                        partial = deepcopy(dict(initial_state))
-                        self._project_facts(partial, observed)
-                        on_tool_results(partial)
-            snapshot = graph.get_state(config)
+            if not checkpoint_result:
+                async for _namespace, mode, event in graph.astream(
+                    graph_input, config, stream_mode=["updates", "custom"], subgraphs=True, durability="sync"
+                ):
+                    if execution.context.cancellation_token.is_cancelled and hasattr(execution.registry, "client"):
+                        # 让执行中的工具退出并提交子图 checkpoint，流消费者等待其结束。
+                        continue
+                    execution.context.check_cancelled()
+                    if mode == "custom":
+                        execution.context.report(**event)
+                        events.append(event)
+                    elif mode == "updates":
+                        interrupts.extend(event.get("__interrupt__", []))
+                        previous_facts = observed
+                        for update in event.values():
+                            if isinstance(update, dict):
+                                observed = _merge_facts(
+                                    observed,
+                                    [
+                                        fact
+                                        for fact in _facts(update.get("messages", []))
+                                        if fact.get("request_id") == request["request_id"]
+                                    ],
+                                )
+                        on_tool_results = execution.context.metadata.get("on_tool_results")
+                        if on_tool_results is not None and observed != previous_facts:
+                            # 子工具已返回即可发布业务事实，不等待各层模型完成总结。
+                            partial = deepcopy(dict(initial_state))
+                            self._project_facts(partial, observed)
+                            on_tool_results(partial)
+            snapshot = await graph.aget_state(config)
             output = deepcopy(dict(initial_state))
             output.update(
                 component_id="chief",
@@ -1136,13 +1182,15 @@ class NativeAgentWorkflow:
                 )
             return output
         except ExecutionCancelled:
-            snapshot = graph.get_state(config)
+            if self._closing and hasattr(execution.registry, "client"):
+                raise WorkflowDetached("已保存图执行位置") from None
+            snapshot = await graph.aget_state(config)
             recovery = deepcopy(dict(initial_state))
             self._project_facts(
                 recovery,
                 _merge_facts(
                     observed,
-                    self._checkpoint_facts(config, snapshot, request["request_id"]),
+                    await self._checkpoint_facts(config, snapshot, request["request_id"]),
                     completed_facts,
                 ),
             )
@@ -1156,9 +1204,9 @@ class NativeAgentWorkflow:
             )
             raise NativeWorkflowCancelled(recovery) from None
         except Exception as exc:
-            snapshot = graph.get_state(config)
+            snapshot = await graph.aget_state(config)
             facts = _merge_facts(
-                observed, self._checkpoint_facts(config, snapshot, request["request_id"])
+                observed, await self._checkpoint_facts(config, snapshot, request["request_id"])
             )
             recovery = deepcopy(dict(initial_state))
             self._project_facts(recovery, facts)
@@ -1174,14 +1222,14 @@ class NativeAgentWorkflow:
             with self._lock:
                 self._active.pop(thread_id, None)
 
-    def _checkpoint_facts(self, config, snapshot, request_id):
+    async def _checkpoint_facts(self, config, snapshot, request_id):
         """读取本次未完成外层节点下已提交的子工具结果，支持进程重开。"""
         if not request_id:
             return []
         cutoff = snapshot.config["configurable"].get("checkpoint_id", "")
         namespaces = set()
         facts = []
-        for saved in self.checkpointer.list(config):
+        async for saved in self.checkpointer.alist(config):
             checkpoint_config = saved.config["configurable"]
             if checkpoint_config["checkpoint_id"] < cutoff:
                 break

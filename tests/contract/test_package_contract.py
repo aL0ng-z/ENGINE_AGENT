@@ -45,6 +45,7 @@ def test_console_scripts_and_src_discovery_are_declared():
     configuration = tomllib.loads((project_root / "pyproject.toml").read_text(encoding="utf-8"))
 
     assert configuration["project"]["scripts"] == {
+        "engine-agent-mcp": "engine_agent.engineering.command:main",
         "engine-agent-web": "engine_agent.cli:web_main",
         "engine-agent-viewer": "engine_agent.cli:viewer_main",
         "engine-agent-storage": "engine_agent.cli:storage_main",

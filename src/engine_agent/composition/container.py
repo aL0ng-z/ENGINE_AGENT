@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from types import MappingProxyType
 from typing import Any, ContextManager, TYPE_CHECKING
@@ -38,7 +38,7 @@ class ApplicationContainer:
     session_repository: Any
     run_manager: RunManager
     artifact_store: RuntimeArtifactStore
-    session_registry: SessionRegistry
+    session_registry: SessionRegistry | None
     tool_registry: ToolRegistry
     component_runtimes: Mapping[str, Any]
     component_operations: Mapping[str, Mapping[str, Callable[..., Any]]]
@@ -304,7 +304,19 @@ def create_application_container(
         project_root=project_root,
     )
 
-    from engine_agent.agents.session import SessionRegistry, SqliteSessionRepository
+    return _build_container(
+        configured, viewer_launcher, monitor_launcher, recover_runtime, engineering=False
+    )
+
+
+def create_engineering_container(settings: Settings) -> ApplicationContainer:
+    """由工程服务持有组件、求解进程和工程数据库。"""
+    return _build_container(settings, None, None, True, engineering=True)
+
+
+def _build_container(
+    configured, viewer_launcher, monitor_launcher, recover_runtime, *, engineering
+):
     from engine_agent.engineering.compressor.component import (
         build_compressor_component,
     )
@@ -318,36 +330,57 @@ def create_application_container(
         request_turbine_stop_details,
     )
 
-    runtime_paths = RuntimePaths.from_settings(configured)
+    if engineering:
+        runtime_paths = RuntimePaths.for_engineering(configured)
+        configured = replace(configured, data_dir=runtime_paths.data_dir)
+    else:
+        runtime_paths = RuntimePaths.from_settings(configured)
     runtime_owner = RuntimeOwner.acquire(runtime_paths.data_dir) if recover_runtime else None
     try:
         runtime_paths.ensure_layout()
-        session_repository = SqliteSessionRepository(
-            runtime_paths.state_db,
-            runtime_root=runtime_paths.data_dir,
-        )
-        run_manager = RunManager(runtime_paths, session_repository)
-        if recover_runtime:
-            StartupCoordinator(
-                runtime_paths,
+        if engineering:
+            from engine_agent.engineering.storage import EngineeringRepository
+            from engine_agent.platform.maintenance import StorageMaintenance
+
+            session_repository = EngineeringRepository(
+                runtime_paths.state_db, runtime_root=runtime_paths.data_dir
+            )
+            run_manager = RunManager(runtime_paths, session_repository)
+            session_repository.mark_running_interrupted()
+            StorageMaintenance(
+                runtime_paths, session_repository, run_manager=run_manager
+            ).reconcile()
+            session_repository.recover_calls()
+            session_registry = None
+        else:
+            from engine_agent.agents.session import SessionRegistry, SqliteSessionRepository
+
+            session_repository = SqliteSessionRepository(
+                runtime_paths.state_db,
+                runtime_root=runtime_paths.data_dir,
+            )
+            run_manager = RunManager(runtime_paths, session_repository)
+            if recover_runtime:
+                StartupCoordinator(
+                    runtime_paths,
+                    session_repository,
+                    run_manager=run_manager,
+                    owner=runtime_owner,
+                ).recover()
+            max_instances = max(
+                1,
+                int(
+                    configured.environment_value(
+                        "ENGINE_AGENT_MAX_MEMORY_INSTANCES",
+                        "100",
+                    )
+                    or "100"
+                ),
+            )
+            session_registry = SessionRegistry(
                 session_repository,
-                run_manager=run_manager,
-                owner=runtime_owner,
-            ).recover()
-        max_instances = max(
-            1,
-            int(
-                configured.environment_value(
-                    "ENGINE_AGENT_MAX_MEMORY_INSTANCES",
-                    "100",
-                )
-                or "100"
-            ),
-        )
-        session_registry = SessionRegistry(
-            session_repository,
-            max_instances=max_instances,
-        )
+                max_instances=max_instances,
+            )
 
         runtime_holder: dict[str, Any] = {}
 

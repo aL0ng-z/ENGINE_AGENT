@@ -1,6 +1,6 @@
 # EngineAgent 项目架构
 
-本文统一说明系统组成、模块职责、智能体协作、工程能力及数据关系。依据当前 `src/engine_agent/` 实现整理，对应项目版本为 `0.3.0`，更新日期为 2026-11-12；文档与实现冲突时，以代码和 `tests/contract/` 中的可执行合同为准。
+本文统一说明系统组成、模块职责、智能体协作、工程能力及数据关系。依据当前 `src/engine_agent/` 实现整理，对应项目版本为 `0.3.0`，更新日期为 2026-11-18；文档与实现冲突时，以代码和 `tests/contract/` 中的可执行合同为准。
 
 开发阶段和验收记录见 [PLAN.md](PLAN.md)，变更历史及验证证据见 [DevLog.md](DevLog.md)。本文只维护当前架构、能力和限制，不另行重复记录验收进度。
 
@@ -14,7 +14,7 @@
 
 EngineAgent 是运行在本机工程环境中的航空发动机设计与分析系统。用户通过自然语言提出设计目标，系统组织总体性能、压气机、燃烧室和涡轮的设计、评估、优化、几何生成及仿真工作，并把结果保存为可继续使用的方案与工程产物。
 
-系统采用**模块化单体**组织代码：Web、应用用例、智能体编排、工程组件和持久化服务共同装配在一个 Python 应用中；模型推理通过本地 Python 库执行，LLM 通过配置的服务接口调用，商业工程软件通过本机进程接口调用。
+Web 与 LangGraph 在 Agent 进程中运行，本机独立的 FastMCP 工程服务持有模型、运行队列和工程文件。两者以 Streamable HTTP 交换工程调用。
 
 四个业务组件的标识贯穿工具注册、工作区、任务和结果展示：
 
@@ -37,18 +37,18 @@ flowchart TB
     Web --> App[应用用例：对话生命周期]
     App --> Graph[NativeAgentWorkflow：总师 / 部件角色 / 专家]
     Graph <-->|原生 Agent 决策与工具反馈| LLM[官方 ChatDeepSeek]
-    Graph --> Tools[请求级工具入口 / ToolRegistry]
+    Graph -->|Streamable HTTP| Tools[工程 MCP 服务 / ToolRegistry]
     Tools --> Engineering[总体 / 压气机 / 燃烧室 / 涡轮]
     Engineering --> Models[本地生成模型 / 代理模型 / 数值算法]
     Engineering --> Solvers[几何程序 / NUMECA / CFX / Fluent / 结构程序]
-    App --> Store[业务会话 / 运行与产物存储]
-    Graph --> Checkpoint[SqliteSaver：独立图状态数据库]
-    Engineering --> Store
+    App --> AgentDB[会话与后台任务库]
+    Graph --> Checkpoint[AsyncSqliteSaver：独立图状态数据库]
+    Engineering --> Store[工程上下文 / 调用 / Run / Artifact]
     Graph --> Events[事件回调 / ProgressBroker]
     Engineering --> Events
     Events -->|SSE| Browser
     Store -->|Artifact 引用| Web
-    Web --> Viewer[Viewer 与 CFD 监控]
+    Tools --> Viewer[Viewer 与 CFD 监控]
     Viewer -->|场景、云图与监控页面| Browser
 ```
 
@@ -62,7 +62,7 @@ flowchart TB
 
 运行基础为 Python 3.11，当前机器使用已有的 `turbo-agent` 环境。Flask 承担 HTTP 服务，LangGraph 承担图编排，LangChain 适配 LLM 与工具，PyTorch 承担本地模型推理，NumPy/SciPy/pymoo 等承担数值与优化计算，SQLite 承担元数据存储，PyVista 承担工程场景处理。
 
-Web 主应用持有会话缓存、执行锁、工具注册表和四个组件的 runtime。主窗口通过 `/api/conversation` 交流和提交后台任务，工程运行期间可继续对话。后台工程队列保持串行执行，并与直接工程 API 共用执行锁；原生角色与工具交接按顺序执行，数值工具内部仍可使用已有的工程批处理。
+Web 持有会话缓存、后台编排队列、图检查点与 MCP 客户端。工程服务在一个重型 worker 上串行执行计算，状态与停止请求走独立通道。
 
 LLM 调用经网络连接到所配置的端点。本地模型按组件需要加载和缓存。NUMECA、CFX、Fluent 等由工程适配器启动为外部进程，状态和输出由 runtime 管理。Viewer 和 CFD 监控通过容器注入的 launcher 按需启动，当前后台服务器实现使用线程；独立 Viewer CLI 也可启动自己的进程。
 
@@ -101,26 +101,13 @@ src/engine_agent/
 1. `agents/workflow.py` 等旧 Agent 转发模块、`planning/` 和旧图实现保留为兼容库，不是 Web 生产入口；**`agents/session/` 仍是业务会话、SQLite 和历史管理的实际实现**。新图的执行位置单独由官方 checkpointer 管理。
 2. 顶层 `application/` 管通用应用流程，`engineering/<component>/application/` 管部件工程用例。工程目录还保留 `cfd/`、`geometry/`、`design/`、`pipeline/` 等专用模块，四个组件的内部布局并不完全相同。
 
-依赖边界以核心合同和端口为中心：`core` 不依赖其他项目层，顶层 `application` 不导入 Flask、LangGraph 或具体工程实现；`composition` 可以引用所有层进行装配。LangGraph 的状态和图 API 集中在其适配目录。当前 Web/Viewer 的部分查询和解析服务仍直接复用工程读取函数，因此阅读代码时应区分通用用例入口与这些专用读取路径。
+依赖边界以核心合同和端口为中心：`core` 不依赖其他项目层，顶层 `application` 不导入 Flask、LangGraph 或具体工程实现；`composition` 可以引用所有层进行装配。LangGraph 的状态和图 API 集中在其适配目录。Web 通过 MCP 查询工程结果。Viewer、监控与产物解析在工程进程内复用领域读取函数。
 
 ## 4. 应用装配和启动
 
-[`composition/container.py`](../src/engine_agent/composition/container.py) 中的 `create_application_container()` 是主应用的装配根，顺序为：
+Web 启动时从 `composition/agent.py` 装配 Agent 容器，获取聊天库的所有权锁，通过本机 HTTP 核对工程服务的身份、合同版本与运行目录。服务未启动时，Web 在同一 Python 环境中启动独立进程，再通过 MCP 发现工具并绑定专家。
 
-1. 取得 `Settings`，由 `RuntimePaths` 计算数据路径。
-2. 对需要执行启动恢复的实例，取得运行目录的 `RuntimeOwner` 文件锁。
-3. 创建 SQLite repository、`RunManager`；按启动参数执行恢复。
-4. 创建 `SessionRegistry`，并为四个组件构造各自的 runtime、工具和辅助 operations。
-5. 将四个 `ComponentModule` 注册到同一个 `ToolRegistry`。
-6. 创建 `RuntimeArtifactStore`，返回 `ApplicationContainer`。
-
-容器主要持有三组依赖：配置与路径；会话、运行、产物等共用服务；四个组件的 runtime、工具及辅助操作。runtime 保存组件私有的模型缓存、进程状态和注入的工程适配器。
-
-[`web/factory.py`](../src/engine_agent/web/factory.py) 把容器交给 `WebServices`，注册聊天、配置、会话、仿真、产物和进度 Blueprint。WebServices 提供 HTTP 层需要的状态服务、回调绑定、进度 broker、配置和产物访问服务。
-
-`web/services/runtime.py` 仅创建 `NativeAgentWorkflow`，使用 `RuntimePaths.graph_state_db`；配置更换或应用关闭时释放图数据库连接，没有新旧调度隐式回退。
-
-三个命令入口共享项目配置加载逻辑。进程环境变量优先于项目 `.env`，缺省项采用程序默认值。Web CLI 和默认 WSGI 工厂先取得运行目录所有权，再恢复状态。每个运行目录支持一个 Web worker。WSGI 宿主应在退出前调用 `app.extensions["engine_agent.web_services"].close()`，等待在途写入和任务完成后释放所有权。
+工程服务由 `engineering/server.py` 装配。服务端创建四个工程 runtime、RunManager、ArtifactStore 和工具注册表。一次调用用 `context_id + request_id` 识别。客户端按 `call_id` 查询结果并按游标取得事件。宿主配置使用独立授权。Web 退出时释放客户端和聊天库，工程服务通过 `engine-agent-mcp stop` 单独关闭。
 
 ## 5. 一轮请求怎样执行
 
@@ -137,7 +124,7 @@ sequenceDiagram
     participant A as HandleChatTurn
     participant S as 业务 SQLite
     participant G as NativeAgentWorkflow
-    participant C as SqliteSaver
+    participant C as AsyncSqliteSaver
     participant E as ToolRegistry / 工程组件
     B->>W: 消息、session_id、planning_mode、工作区提示
     W->>A: ChatTurnCommand
@@ -295,7 +282,7 @@ flowchart TD
 | 燃烧室 / `combustion` | 7 | 库选型与导出、绘图复合 | 独立库 STEP 导出 | 无独立评估工具 | 无独立优化工具 | 只读预检；固定设计点 case/data 上的 Fluent 管线 | 库内 STEP 展示 |
 | 涡轮 / `turbine` | 12 | 生成并评分 | 独立参数几何入口 | 独立工具 | 独立工具 | 可复用已有合格几何的 CFD / 结构 / 特性线管线 | 已有几何与已有 CFD B2B |
 
-共 38 个正式工具，包含只读预检、状态、停止与报告工具；全部在 [`agent_catalog.py`](../src/engine_agent/orchestration/agent_catalog.py) 的 `TOOL_OWNERS` 显式映射。各领域清单的职责列对应 `<role>.<specialty>`；`performance` 工具归 `chief`。六类职责完整定义，但没有工具的专业不开放可执行委派，不能宣称已有 24 个能力完整的专家。
+共 38 个正式工具，包含只读预检、状态、停止与报告工具；专业归属由 [工程工具目录](../src/engine_agent/tooling/engineering_catalog.py) 发布。各领域清单的职责列对应 `<role>.<specialty>`；`performance` 工具归 `chief`。六类职责完整定义，但没有工具的专业不开放可执行委派，不能宣称已有 24 个能力完整的专家。
 
 `compressor_preflight_tool` 与 `combustion_preflight_tool` 归属相应仿真专家，但不触发求解授权或创建工程 Run。返回 `static_ready`、逐项 `checks`、带来源的 `effective_inputs`，并始终明确 `license_status=unverified`、`solver_started=false`。工具成功表示检查动作执行成功，不表示缺项已解决或软件运行已验证；首次运行待生成的网格、DEF、结果 RES 不作为前置缺项，模板种子文件仍须存在。
 
@@ -437,7 +424,7 @@ flowchart TD
 |---|---|
 | `session_id` | 一段长期会话，关联历史、工作区、turn、run 和产物 |
 | `turn_id` | 一次用户请求，关联应答、进度通道和本轮运行 |
-| 后台 `task_id` | `kind=agent_task` 的后台任务及独立图线程；不是工程 `r_*` Run |
+| 后台 `task_id` | `agent_tasks` 的后台任务及独立图线程；不是工程 `r_*` Run |
 | `execution_id` | 当前编排执行身份；一个后台任务可以包含多次工程工具调用 |
 | `request_id`、`tool_call_id` | 原生请求与具体工具调用；中断恢复保持稳定，不同调用区分默认设计身份 |
 | `stage_id` | 计划内的阶段实例，区分动作及恢复位置 |
@@ -458,7 +445,7 @@ flowchart TD
 - 顶层 `tool_results` 是本轮事实列表，工作区的 `tool_results` 是按工具名索引的字典；写回只把新增或变化的事实合并到最新工作区，不用旧任务快照覆盖其他任务结果。
 - `web/services/native_state.py` 为新请求构建总师状态，只保留公开历史、工作区和已完成结果；旧 `state_factory.py` 不再负责 Web 新图恢复。
 
-业务 SQLite 默认位于 `var/runtime/state/engine_agent.sqlite3`。主要表如下：
+聊天库位于 `var/runtime/agent/state.sqlite3`，工程库位于 `var/runtime/engineering/state.sqlite3`。前者管理 sessions、turns、checkpoints 和 agent_tasks，后者管理 contexts、calls、call_events、runs、artifacts 和 run_events。
 
 | 表 | 保存内容 |
 |---|---|
@@ -471,13 +458,13 @@ flowchart TD
 
 新请求的业务快照使用 `accepted`、`waiting`、`terminal` 等阶段记录用户可见状态；旧数据中仍可能存在 `planned`、`before_tool`、`after_tool`。关键保存使用事务与 revision 检查，启动恢复协调运行记录和本机产物。
 
-图执行状态单独存放于 `var/runtime/state/agent_graph.sqlite3`，由官方 `SqliteSaver` 管理。直接执行的线程 ID 对应 `session_id`，后台任务的线程 ID 对应 `task_id`；工程上下文仍使用原 `session_id`，保留方案和产物归属。后台任务以 `runs.kind=agent_task` 保存目标、状态和展示结果，完成反馈追加到主会话历史。重启后未完成的执行不会自动重放，待回答任务可通过定向答复恢复。
+图执行状态位于 `var/runtime/agent/graph.sqlite3`，由官方 `AsyncSqliteSaver` 管理。直接聊天与后台任务分别以会话编号和任务编号作为图线程。Web 通过稳定请求号取得已受理的工程调用，重连后继续读取进度和结果。
 
 `interrupt()` 追问和求解确认从图数据库通过 `Command(resume=...)` 恢复，避免与业务库同名表冲突。旧会话首次进入新图时加载历史及已完成结果，忽略旧待执行队列和旧求解授权。取消时先保存已经完成的工具事实、Run 和产物引用，再清理图执行位置；不自动重放工程调用。后台任务的确认不会由无关的主对话自动恢复。
 
 新排队任务首次出队时读取最新已完成工作区；明确指定的方案、版本、Run、Artifact 和参数保持绑定。已经等待批准的任务从原图请求恢复，不因其他任务产生新结果而替换批准对象。恢复会话读取活跃 memory 的快照，不替换缓存实例；有活动请求时删除返回 409，防止旧请求在永久删除后重新写入历史。
 
-仅真实待回答的 interrupt 进入恢复分支；模型异常后收到的新消息会终止旧待执行链，再按最新指令规划，保留历史和已完成工具事实。移入回收站与恢复保留图状态；永久清除会话时，Web 和 CLI 统一清除主线程及所属后台任务线程的所有子图 checkpoint 和中间写入，图清理失败时保留回收站记录和文件。
+Web 启动后从业务记录识别在途轮次，使用原有图线程接回工程调用。等待确认的图保留待回答的 interrupt。移入回收站与恢复保留图状态；永久清除会话时，Web 和 CLI 统一清除主线程及所属后台任务线程的所有子图 checkpoint 和中间写入，两库间中断后可重试完成清理。
 
 ### 8.3 执行上下文与 LLM 上下文
 
@@ -499,18 +486,17 @@ var/
 │   ├── combustion/
 │   └── turbine/
 └── runtime/                        应用运行数据
-    ├── state/engine_agent.sqlite3   会话与工程元数据
-    ├── state/agent_graph.sqlite3    官方 SqliteSaver 图消息及恢复位置
-    ├── designs/                    受管理的设计数据
-    ├── runs/<run_id>/               工程运行目录
-    │   ├── input/
-    │   ├── work/
-    │   ├── result/
-    │   └── logs/
-    ├── cache/scenes/                临时 Viewer 场景
-    ├── diagnostics/                诊断输出
-    ├── trash/                      回收数据
-    └── components/                 部件专用的工作文件布局
+    ├── agent/
+    │   ├── state.sqlite3            会话、轮次和后台任务
+    │   └── graph.sqlite3            图消息及恢复位置
+    ├── engineering/
+    │   ├── state.sqlite3            调用、Run、Artifact 和事件
+    │   ├── designs/
+    │   ├── runs/<run_id>/           input、work、result 和 logs
+    │   ├── cache/scenes/
+    │   ├── diagnostics/
+    │   └── trash/
+    └── control/                    本机凭据、启动锁与服务日志
 ```
 
 上图是默认逻辑布局；实际数据根目录由 `Settings` 决定，组件专用路径还由各自的路径对象管理。`var/assets` 与 `var/runtime` 均为本机数据区域，源码包中的小型合同、示例和参考数据位于各组件的 `contracts/`、`resources/`。

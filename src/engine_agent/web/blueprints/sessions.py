@@ -25,7 +25,19 @@ blueprint = Blueprint("engine_agent_sessions", __name__)
 _VISIBLE_ARTIFACT_STATUSES = frozenset({"ready", "published", "available"})
 
 
+def _trash_manager(services):
+    if services.engineering is not None:
+        from engine_agent.web.services.remote_engineering import RemoteSessionLifecycle
+        return RemoteSessionLifecycle(services)
+    return SessionTrashManager(services.container.runtime_paths, services.container.session_repository)
+
+
 def _read_design_version_params(container, context, *args, **kwargs):
+    client = getattr(container, "engineering", None)
+    if client is not None:
+        task_id, scheme, version = args
+        return client.call("host_web_design_parameters", {"context_id": context.session_id,
+            "task_id": task_id, "scheme": scheme, "version": version})["parameters"]
     return container.invoke_component_operation(
         "compressor",
         "read_design_version_params",
@@ -388,7 +400,7 @@ def _chat_image_artifacts(services, session_id: str, component_id: str | None = 
     return result
 
 
-def _state_chat_image_artifacts(services, component_state: object) -> list[dict]:
+def _state_chat_image_artifacts(services, component_state: object, verified_ids=None) -> list[dict]:
     """Restore chat-only images explicitly selected from an existing run."""
 
     if not isinstance(component_state, dict):
@@ -401,7 +413,8 @@ def _state_chat_image_artifacts(services, component_state: object) -> list[dict]
         if not isinstance(image, dict):
             continue
         artifact_id = str(image.get("artifact_id") or "")
-        if not artifact_id or services.artifacts.resolve_artifact(artifact_id) is None:
+        if not artifact_id or (artifact_id not in verified_ids if verified_ids is not None
+                               else services.artifacts.resolve_artifact(artifact_id) is None):
             continue
         result.append(
             {
@@ -497,7 +510,7 @@ def get_current_session_solutions():
             solution_state = compressor_workspace
         elif compressor_workspace:
             rebuilt = _compressor_artifact_solution_state(
-                services.container.session_repository.list_artifacts(session_id=session_id),
+                services.engineering_results.list_artifacts(session_id=session_id),
                 compressor_workspace,
             )
             if rebuilt:
@@ -586,6 +599,11 @@ def get_saved_sessions():
             include_archived=_truthy(request.args.get("include_archived")),
             include_trashed=_truthy(request.args.get("include_trashed")),
         )
+        if services.engineering is not None and sessions:
+            sizes = services.engineering.call("host_web_session_sizes", {
+                "context_ids": [item["session_id"] for item in sessions]})
+            for item in sessions:
+                item.update(sizes[item["session_id"]])
         return jsonify(
             _sanitize_public_payload(
                 {"status": "success", "sessions": sessions, "total": len(sessions)}
@@ -623,10 +641,7 @@ def empty_session_trash():
             include_trashed=True,
         )
         targets = [str(item["session_id"]) for item in summaries if item.get("status") == "trashed"]
-        manager = SessionTrashManager(
-            services.container.runtime_paths,
-            services.container.session_repository,
-        )
+        manager = _trash_manager(services)
         purged_session_ids = []
         reclaimed_bytes = 0
         failures = []
@@ -718,9 +733,7 @@ def restore_session(session_id):
         lifecycle_lock = lock
         background_restore = any(
             task["status"] in {"queued", "running", "waiting", "stopping"}
-            for task in services.container.session_repository.list_runs(
-                session_id=session_id, kind="agent_task"
-            )
+            for task in services.container.session_repository.list_tasks(session_id=session_id)
         )
         session_metadata = services.container.session_repository.get_session_metadata(session_id)
         if session_metadata is None:
@@ -804,36 +817,48 @@ def restore_session(session_id):
             selected_workspace = restored_state
         design_tasks = snapshot.get("current_state", {}).get("design_tasks", {})
         conversation_count = len(snapshot.get("conversation_history", []))
-        gallery_images = _artifact_gallery(
-            services,
-            session_id,
-            requested_component_id,
-        )
-        chat_images = _merge_chat_images(
-            _chat_image_artifacts(
-                services,
-                session_id,
-                requested_component_id,
-            ),
-            _state_chat_image_artifacts(
-                services,
-                selected_workspace.get("component_state"),
-            ),
-        )
         simulation_runs = [
             item
             for item in project_simulation_runs(services, session_id)
             if item.get("component_id") == requested_component_id
         ]
-        interactive_visualizations = (
-            []
-            if simulation_runs
-            else _interactive_artifacts(
+        if services.engineering is not None:
+            component_state = selected_workspace.get("component_state") or {}
+            image_ids = [item["artifact_id"] for item in component_state.get("chat_image_history", [])
+                         if isinstance(item, dict) and isinstance(item.get("artifact_id"), str)]
+            projected = services.engineering.call("host_web_gallery", {"context_id": session_id,
+                "component": requested_component_id, "state_image_ids": image_ids})
+            gallery_images = projected["gallery"]
+            chat_images = _merge_chat_images(projected["chat_images"], _state_chat_image_artifacts(
+                services, component_state, set(projected["state_image_ids"])))
+            session_metadata["artifact_bytes"] = projected["artifact_bytes"]
+            interactive_visualizations = [] if simulation_runs else projected["interactive"]
+        else:
+            gallery_images = _artifact_gallery(
                 services,
                 session_id,
                 requested_component_id,
             )
-        )
+            chat_images = _merge_chat_images(
+                _chat_image_artifacts(
+                    services,
+                    session_id,
+                    requested_component_id,
+                ),
+                _state_chat_image_artifacts(
+                    services,
+                    selected_workspace.get("component_state"),
+                ),
+            )
+            interactive_visualizations = (
+                []
+                if simulation_runs
+                else _interactive_artifacts(
+                    services,
+                    session_id,
+                    requested_component_id,
+                )
+            )
         return jsonify(
             _sanitize_public_payload(
                 {
@@ -899,12 +924,16 @@ def archive_session(session_id):
         if not lock.acquire(blocking=False):
             return system_busy_response()
         lifecycle_lock = lock
+        if services.engineering is not None:
+            _trash_manager(services).set_status(session_id, "archived")
         if not services.container.session_repository.archive_session(session_id):
             return jsonify({"status": "error", "message": "会话不存在或已归档"}), 404
         services.state.clear_runtime_state(session_id)
         return jsonify(
             {"status": "success", "session_id": session_id, "session_status": "archived"}
         )
+    except SessionTrashError as exc:
+        return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 409
     except ValueError as exc:
         return jsonify({"status": "error", "message": sanitize_public_text(str(exc))}), 400
     finally:
@@ -953,10 +982,7 @@ def remove_session(session_id):
                 ),
                 400,
             )
-        manager = SessionTrashManager(
-            services.container.runtime_paths,
-            services.container.session_repository,
-        )
+        manager = _trash_manager(services)
         with services.background_tasks._lock:
             manager.trash(session_id)
         services.monitor_activation.close_session(session_id)
@@ -998,10 +1024,7 @@ def untrash_session(session_id):
         if not lock.acquire(blocking=False):
             return system_busy_response()
         lifecycle_lock = lock
-        manager = SessionTrashManager(
-            services.container.runtime_paths,
-            services.container.session_repository,
-        )
+        manager = _trash_manager(services)
         with services.background_tasks._lock:
             manager.untrash(session_id)
         services.container.session_registry.discard(session_id)
@@ -1058,11 +1081,17 @@ def manual_save_session():
                 memory.current_state["full_access_mode"] = data["full_access_mode"]
             try:
                 registry.save(session_id)
+                if services.engineering is not None and "full_access_mode" in data:
+                    services.engineering.call("context_create", {"context_id": session_id})
+                    services.engineering.call("host_set_full_access", {
+                        "context_id": session_id, "enabled": data["full_access_mode"]})
             except Exception:
                 if previous is None:
                     memory.current_state.pop("full_access_mode", None)
                 else:
                     memory.current_state["full_access_mode"] = previous
+                if services.engineering is not None:
+                    registry.save(session_id)
                 raise
             mode = bool(memory.current_state.get("full_access_mode", False))
         return jsonify(

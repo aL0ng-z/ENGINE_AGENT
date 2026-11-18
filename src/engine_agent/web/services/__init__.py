@@ -36,6 +36,17 @@ class WebServices:
     _close_lock: object = field(default_factory=RLock, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
+    @property
+    def engineering(self):
+        return getattr(self.container, "engineering", None)
+
+    @property
+    def engineering_results(self):
+        if self.engineering is None:
+            return self.container.session_repository
+        from .remote_engineering import RemoteResults
+        return RemoteResults(self.engineering)
+
     def close(self):
         """所有写入者退出后才关闭资源和释放目录所有权；允许重复调用。"""
         from .simulation_stop import STOP_TOOLS, request_solve_stop
@@ -45,8 +56,8 @@ class WebServices:
                 return
             self.runtime_config.begin_close()
             active_session = self.state.active_job_session_id
-            sessions = self.background_tasks.request_shutdown()
-            if active_session is not None:
+            sessions = self.background_tasks.request_shutdown() if self.engineering is None else set()
+            if self.engineering is None and active_session is not None:
                 sessions.add(active_session)
             workflow = self.runtime_config.workflow
             if callable(getattr(workflow, "request_shutdown", None)):
@@ -89,12 +100,15 @@ class WebServices:
             state,
             settings_factory=lambda: container.settings,
         )
-        artifacts = ArtifactService(
-            container.settings,
-            container.runtime_paths,
-            container.session_repository,
-            container.artifact_store,
-        )
+        engineering = getattr(container, "engineering", None)
+        runtime_config.engineering = engineering
+        if engineering is not None:
+            from .remote_engineering import RemoteArtifacts
+            artifacts = RemoteArtifacts(engineering, container.settings)
+        else:
+            artifacts = ArtifactService(
+                container.settings, container.runtime_paths, container.session_repository, container.artifact_store
+            )
         services = cls(
             container=container,
             progress=progress,
@@ -111,7 +125,11 @@ class WebServices:
                 1, int(environment.get("ENGINE_AGENT_MAX_MESSAGE_CHARS", "20000"))
             ),
         )
-        services.monitor_activation = MonitorActivationService(services)
+        if engineering is not None:
+            from .remote_engineering import RemoteMonitor
+            services.monitor_activation = RemoteMonitor(engineering)
+        else:
+            services.monitor_activation = MonitorActivationService(services)
         from .background_tasks import BackgroundTaskService
 
         services.background_tasks = BackgroundTaskService(services)
