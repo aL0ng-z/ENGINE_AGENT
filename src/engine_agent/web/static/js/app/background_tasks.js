@@ -248,7 +248,8 @@ async function pollBackgroundTasks({restart = true} = {}) {
                     technical_details_requested: task.technical_details_requested}];
                 elements.result.innerHTML = messages.map(item => renderMarkdownSafe(
                     `${item.role === 'user' ? '任务答复' : '任务反馈'}：\n${item.content}`,
-                    {formatProse: item.role !== 'user', technicalDetailsRequested: item.technical_details_requested === true}
+                    {formatProse: item.role !== 'user', technicalDetailsRequested: item.technical_details_requested === true,
+                        exactNumbers: waiting || item.technical_details_requested === true}
                 )).join('');
                 if (waiting) elements.card.open = true;
                 if (task.message && !['queued', 'running', 'stopping'].includes(task.status)
@@ -256,7 +257,8 @@ async function pollBackgroundTasks({restart = true} = {}) {
                     const key = task.notification_id || `${task.task_id}:${task.status}:${task.message}`;
                     if (elements.notificationKey !== key) {
                         backgroundTaskNotifications.push({text:`任务结果（${backgroundTaskLabel(task.status)}）：\n${task.message}`,
-                            messageId:key, technicalDetailsRequested:task.technical_details_requested === true});
+                            messageId:key, technicalDetailsRequested:task.technical_details_requested === true,
+                            exactNumbers: waiting || task.technical_details_requested === true});
                         elements.notificationKey = key;
                     }
                 }

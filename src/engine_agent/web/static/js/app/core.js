@@ -64,8 +64,8 @@ function createProgressTurnId() {
 const COMPONENT_CONFIG = Object.freeze({
     performance: {
         labelZh: '总体', labelEn: 'Overall Engine',
-        placeholderZh: '例如：高度10000m、马赫0.8、燃料RP3、目标推力413.109808N、压气机进口实际流量0.88kg/s',
-        placeholderEn: 'Altitude 10000 m, Mach 0.8, fuel RP3, target thrust 413.109808 N, compressor inlet actual flow 0.88 kg/s'
+        placeholderZh: '例如：高度 10000 m、马赫数 0.8、燃料 RP3、目标推力 413.11 N、压气机进口实际流量 0.88 kg/s',
+        placeholderEn: 'Altitude 10000 m, Mach 0.8, fuel RP3, target thrust 413.11 N, compressor inlet actual flow 0.88 kg/s'
     },
     compressor: {
         labelZh: '压气机', labelEn: 'Compressor',
@@ -412,14 +412,36 @@ function escapeHtml(value) {
     return String(value == null ? '' : value).replace(/[&<>"']/g, char => entities[char]);
 }
 
-function normalizeAssistantMarkdown(content) {
-    // 只整理已有标题/列表标记与误转义的段落，不改写工程数值或代码。
-    return String(content ?? '').split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`|[A-Za-z]:[\\/][^\s`<>，；。)）]+)/g)
-        .map((part, index) => index % 2 ? part : part
-            .replace(/\\n/g, '\n')
-            .replace(/^【([^【】\n]{1,50})】[ \t]*/gm, '### $1\n\n')
-            .replace(/[；;][ \t]*(?=\d+[)）][ \t]*)/g, '\n')
-            .replace(/^(\d+)[)）][ \t]*/gm, '$1. '))
+function formatEngineeringNumber(value) {
+    if (!Number.isFinite(value)) return '—';
+    if (Number.isSafeInteger(value)) return String(value);
+    const rounded = Number(value.toPrecision(5));
+    return Math.abs(rounded) < 1e-4 ? rounded.toExponential() : String(rounded);
+}
+
+function normalizeAssistantMarkdown(content, {exactNumbers = false} = {}) {
+    // 只处理正文和表格中的独立小数，保留代码、链接目标、路径和原始消息。
+    return String(content ?? '').split(/((?:^|\n)(?: {4}|\t)[^\n]*|```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`+[^`\n]*`+|\]\([^\n)]*\)|https?:\/\/[^\s<>，；。]+|[A-Za-z]:[\\/][^\s`<>，；。)）]+|<[^<>\n]+>)/g)
+        .map((part, index) => {
+            if (index % 2) return part;
+            const prose = part
+                .replace(/\\n/g, '\n')
+                .replace(/^【([^【】\n]{1,50})】[ \t]*/gm, '### $1\n\n')
+                .replace(/[；;][ \t]*(?=\d+[)）][ \t]*)/g, '\n')
+                .replace(/^(\d+)[)）][ \t]*/gm, '$1. ');
+            if (exactNumbers) return prose;
+            return prose.replace(
+                /(?<![\w./\\+-])(?<!\d:)[+-]?\d*\.\d{6,}(?:e[+-]?\d+)?(?=$|[^\w./\\-]|\.(?:\s|$)|(?:kg|mm|Pa|kPa|MPa|rpm|N|K|m|s)\b)/gi,
+                (token, offset) => {
+                    // 同一对比较值舍入后可能相等，正文中的边界表达式保留原值。
+                    if (/[<>≤≥±]=?\s*$/.test(prose.slice(0, offset))
+                        || /^\s*[<>≤≥±]/.test(prose.slice(offset + token.length))) return token;
+                    const value = Number(token);
+                    if (!Number.isFinite(value)) return token;
+                    return (token.startsWith('+') ? '+' : '') + formatEngineeringNumber(value);
+                }
+            );
+        })
         .join('');
 }
 
@@ -456,8 +478,10 @@ function hideTechnicalDetails(content) {
     return text.replace(/\uE000(\d+)\uE001/g, (_, index) => links[Number(index)]);
 }
 
-function renderMarkdownSafe(content, {formatProse = true, technicalDetailsRequested = false} = {}) {
-    const source = formatProse ? normalizeAssistantMarkdown(content) : String(content ?? '');
+function renderMarkdownSafe(content, {formatProse = true, technicalDetailsRequested = false, exactNumbers = technicalDetailsRequested} = {}) {
+    const source = formatProse
+        ? normalizeAssistantMarkdown(content, {exactNumbers})
+        : String(content ?? '');
     const text = formatProse && !technicalDetailsRequested ? hideTechnicalDetails(source) : source;
     if (typeof marked === 'undefined' || typeof DOMPurify === 'undefined') {
         return escapeHtml(text).replace(/\n/g, '<br>');
@@ -484,8 +508,8 @@ if (typeof DOMPurify !== 'undefined') {
 const hintTexts = Object.freeze({
     performance: {
         design: {
-            zh: '设计总体方案：飞行高度10000m、马赫数0.8、燃料RP3、目标推力413.109808N、压气机进口实际流量0.88kg/s，生成5个方案',
-            en: 'Generate five overall schemes at 10000 m, Mach 0.8, fuel RP3, target thrust 413.109808 N and compressor inlet actual flow 0.88 kg/s'
+            zh: '设计总体方案：飞行高度 10000 m、马赫数 0.8、燃料 RP3、目标推力 413.11 N、压气机进口实际流量 0.88 kg/s，生成 5 个方案',
+            en: 'Generate five overall schemes at 10000 m, Mach 0.8, fuel RP3, target thrust 413.11 N and compressor inlet actual flow 0.88 kg/s'
         },
         evaluate: {
             zh: '按照当前目标生成并评估总体设计点',
@@ -676,12 +700,11 @@ const DESIGN_PARAM_LABELS = Object.freeze({
 });
 
 function formatDesignParamValue(value) {
-    if (typeof value === 'number') {
-        if (!Number.isFinite(value)) return '—';
-        return Math.abs(value) >= 1000 ? value.toFixed(3) : Number(value.toPrecision(7)).toString();
-    }
+    if (typeof value === 'number') return formatEngineeringNumber(value);
     if (Array.isArray(value)) return value.map(formatDesignParamValue).join(', ');
-    if (value && typeof value === 'object') return JSON.stringify(value);
+    if (value && typeof value === 'object') {
+        return Object.entries(value).map(([key, item]) => `${key}=${formatDesignParamValue(item)}`).join(', ');
+    }
     return value == null ? '—' : String(value);
 }
 
@@ -689,10 +712,10 @@ function formatComponentTargetValue(key, value) {
     const efficiencyKeys = new Set([
         'isentropic_efficiency', 'efficiency', 'IsEff2', 'efficiency_target'
     ]);
-    const number = Number(value);
-    return efficiencyKeys.has(key) && Number.isFinite(number)
-        ? `${(Math.abs(number) <= 1 ? number * 100 : number).toFixed(4)}%`
-        : formatDesignParamValue(value);
+    if (!efficiencyKeys.has(key)) return formatDesignParamValue(value);
+    const number = Number(value ?? NaN);
+    if (value === '' || !Number.isFinite(number)) return '—';
+    return `${formatEngineeringNumber(Math.abs(number) <= 1 ? number * 100 : number)}%`;
 }
 
 function appendComponentTargetNote(content, target) {
@@ -957,8 +980,8 @@ function renderOverallCandidatePreview(componentState = {}) {
         const performance = candidate?.performance && typeof candidate.performance === 'object'
             ? candidate.performance
             : {};
-        const relativeError = Number(candidate?.thrust_error_relative);
-        const flowError = Number(candidate?.compressor_mass_flow_error_relative);
+        const relativeError = Number(candidate?.thrust_error_relative ?? NaN);
+        const flowError = Number(candidate?.compressor_mass_flow_error_relative ?? NaN);
         const values = [
             rank === null
                 ? (isEn ? 'Invalid candidate' : '未形成有效方案')
@@ -967,9 +990,9 @@ function renderOverallCandidatePreview(componentState = {}) {
                 ? String(candidate?.design_status || (isEn ? 'invalid' : '无效'))
                 : (isEn ? 'Valid' : '有效'),
             formatDesignParamValue(performance.Actual_Thrust),
-            Number.isFinite(relativeError) ? `${(relativeError * 100).toFixed(3)}%` : '—',
+            Number.isFinite(relativeError) ? `${formatEngineeringNumber(relativeError * 100)}%` : '—',
             formatDesignParamValue(candidate?.compressor_inlet_actual_mass_flow_kg_s),
-            Number.isFinite(flowError) ? `${(flowError * 100).toFixed(3)}%` : '—',
+            Number.isFinite(flowError) ? `${formatEngineeringNumber(flowError * 100)}%` : '—',
             formatDesignParamValue(performance.SFC),
             formatDesignParamValue(performance.Thrust_Specific),
             formatDesignParamValue(performance.ExpanRatio_Turb)
@@ -1059,7 +1082,7 @@ function renderTurbineCandidatePreview(componentState = {}) {
     for (const candidate of candidates) {
         const scheme = Number(candidate?.scheme_index || candidate?.rank || 0);
         const performance = candidate?.performance || candidate?.predicted_performance || {};
-        const efficiency = Number(performance.efficiency ?? performance.isEff);
+        const efficiency = performance.efficiency ?? performance.isEff;
         const row = document.createElement('tr');
         if (scheme === selected) row.classList.add('new-scheme-row');
         row.title = isEn
@@ -1070,7 +1093,7 @@ function renderTurbineCandidatePreview(componentState = {}) {
             scheme === selected ? (isEn ? 'Current' : '当前方案') : (candidate?.feasible ? (isEn ? 'Feasible' : '可行') : (isEn ? 'Candidate' : '候选')),
             formatDesignParamValue(performance.mass_flow ?? performance.massflow),
             formatDesignParamValue(performance.expansion_ratio ?? performance.ExpRatio),
-            Number.isFinite(efficiency) ? `${(Math.abs(efficiency) <= 1 ? efficiency * 100 : efficiency).toFixed(4)}%` : '—'
+            formatComponentTargetValue('efficiency', efficiency)
         ];
         for (const value of values) {
             const cell = document.createElement('td');

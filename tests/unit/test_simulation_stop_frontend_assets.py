@@ -142,6 +142,7 @@ console.log('__ENGINE_AGENT_JS_TEST_DONE__');
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")
 def test_cfd_run_card_formats_only_finite_structured_performance() -> None:
     source = _source()
+    core = VISUALIZATION_PATH.with_name("core.js").read_text(encoding="utf-8")
     functions = "\n".join(
         _javascript_function(source, name)
         for name in (
@@ -156,10 +157,11 @@ def test_cfd_run_card_formats_only_finite_structured_performance() -> None:
 
     script = (
         "const assert = require('node:assert/strict');\n"
+        f"{_javascript_function(core, 'formatEngineeringNumber')}\n"
         f"{functions}\n"
         "assert.equal(simulationPerformanceText({"
-        "MassOut: 0.856, IsEff2: 0.7608, PressRatio: 4.675"
-        "}), '流量 0.8560 kg/s · 总压比 4.6750 · 等熵效率 0.7608');\n"
+        "MassOut: 0.856123456789, IsEff2: 0.7608, PressRatio: 4.675"
+        "}), '流量 0.85612 kg/s · 总压比 4.675 · 等熵效率 0.7608');\n"
         "assert.deepEqual(normalizeSimulationPerformance({"
         "MassOut: null, IsEff2: 'NaN', PressRatio: Infinity"
         "}), {});\n"

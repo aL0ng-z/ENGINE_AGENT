@@ -775,7 +775,7 @@ def test_frontend_handles_characteristic_execution_events_with_safe_percentages(
     assert "function characteristicProgressPercent" in progress
     assert "if (safeTotal <= 0)" in progress
     assert "Number.isFinite(numeric)" in progress
-    assert "(fraction * 100).toPrecision(12)" in progress
+    assert "formatEngineeringNumber(fraction * 100)" in progress
     assert "(fraction * 100).toFixed(0)" not in progress
     assert "successful_lines" in progress
     assert "failed_lines" in progress

@@ -345,7 +345,7 @@ const SolutionPreview = {
         }
 
         return params.map(val => {
-            const formatted = typeof val === 'number' ? val.toFixed(2) : val;
+            const formatted = formatDesignParamValue(val);
             return `<td class="param-col">${escapeHtml(formatted)}</td>`;
         }).join('');
     },

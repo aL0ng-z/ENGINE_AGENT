@@ -71,6 +71,28 @@ vm.runInContext(source.slice(start, end), context);
     assert _run_node(script, source) == "ok"
 
 
+def test_solution_values_are_rounded_only_in_the_rendered_cells():
+    scripts = WEB_ROOT / "static/js/app"
+    script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('node:assert/strict');
+const core = fs.readFileSync(process.argv[1], 'utf8');
+const context = vm.createContext({document: {addEventListener() {}}, escapeHtml: String});
+vm.runInContext(core.slice(core.indexOf('function formatEngineeringNumber('),
+    core.indexOf('function normalizeAssistantMarkdown(')), context);
+vm.runInContext(core.slice(core.indexOf('function formatDesignParamValue('),
+    core.indexOf('function appendComponentTargetNote(')), context);
+vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), context);
+const params = Object.freeze(Array(22).fill(0.0000123456789));
+const cells = vm.runInContext('SolutionPreview', context).renderParamCells(params);
+assert.ok(cells.includes('1.2346e-5') && !cells.includes('>0.00<'));
+assert.equal(context.formatComponentTargetValue('efficiency', 0.8743), '87.43%');
+assert.equal(context.formatComponentTargetValue('efficiency', null), '—');
+assert.equal(context.formatDesignParamValue({thrust: 413.10980797848873}), 'thrust=413.11');
+process.stdout.write('ok');
+"""
+    assert _run_node(script, scripts / "core.js", scripts / "solutions.js") == "ok"
+
+
 def test_solution_refresh_keeps_trailing_commit_and_force_refreshes_immediately():
     source = WEB_ROOT / "static" / "js" / "app" / "solutions.js"
     script = r"""

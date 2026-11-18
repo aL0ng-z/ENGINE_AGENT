@@ -20,6 +20,8 @@ import h5py
 import matplotlib
 import numpy as np
 
+from engine_agent.core.display import display_number
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.tri as mtri  # noqa: E402
@@ -1230,7 +1232,7 @@ def _format_value(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, float):
-        return f"{value:.8g}" if math.isfinite(value) else ""
+        return display_number(value) if math.isfinite(value) else ""
     return str(value)
 
 

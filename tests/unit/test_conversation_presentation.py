@@ -7,7 +7,7 @@ import subprocess
 SCRIPTS = Path(__file__).resolve().parents[2] / "src/engine_agent/web/static/js/app"
 
 
-def test_assistant_report_formatting_preserves_values_code_and_user_text(node_executable):
+def test_assistant_report_rounds_display_values_and_preserves_exact_text(node_executable):
     script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert/strict');
 const source = fs.readFileSync(process.argv[1], 'utf8');
@@ -20,14 +20,24 @@ const report = '【方案1】\n流量 0.8809467696558547 kg/s；压比 4.6582956
     + '\\n\\n【缺失指标】1) 功率；2) 喘振裕度\n\n' + code + '\n`C:\\new\\notes`';
 const rendered = context.normalizeAssistantMarkdown(report);
 assert.ok(rendered.startsWith('### 方案1\n\n'));
-assert.ok(rendered.includes('0.8809467696558547 kg/s；压比 4.658295631408691。'));
+assert.ok(rendered.includes('0.88095 kg/s；压比 4.6583。'));
 assert.ok(rendered.includes('### 缺失指标\n\n1. 功率\n2. 喘振裕度'));
 assert.ok(rendered.includes(code));
 assert.ok(rendered.includes('`C:\\new\\notes`'));
 assert.equal(context.normalizeAssistantMarkdown('### 图片\\n- 方案1\\n- 方案2'), '### 图片\n- 方案1\n- 方案2');
 assert.equal(context.normalizeAssistantMarkdown('目录 C:\\new\\notes'), '目录 C:\\new\\notes');
 const table = '| 方案 | 流量 |\n| --- | --- |\n| 1 | 0.8809467696558547 |';
-assert.equal(context.normalizeAssistantMarkdown(table), table);
+assert.equal(context.normalizeAssistantMarkdown(table), table.replace('0.8809467696558547', '0.88095'));
+assert.ok(context.renderMarkdownSafe(table, {technicalDetailsRequested: true}).includes('0.8809467696558547'));
+assert.ok(context.renderMarkdownSafe(table, {formatProse: false}).includes('0.8809467696558547'));
+assert.equal(context.normalizeAssistantMarkdown('误差 +1.23456789e-8 N'), '误差 +1.2346e-8 N');
+assert.equal(context.normalizeAssistantMarkdown('thrust:413.10980797848873N'), 'thrust:413.11N');
+const boundary = '0.90000001 ≤ 0.90000002';
+assert.equal(context.normalizeAssistantMarkdown(boundary), boundary);
+assert.equal(context.normalizeAssistantMarkdown('    x = 0.90000001'), '    x = 0.90000001');
+const exact = '`0.8809467696558547` [工况](results?id=0.8809467696558547) ' +
+    'https://example.test/a/0.8809467696558547 v1.23456789 case_1.23456789.csv';
+assert.equal(context.normalizeAssistantMarkdown(exact), exact);
 assert.equal(context.renderMarkdownSafe('【用户原文】\\n\\n', {formatProse:false}), '【用户原文】\\n\\n');
 assert.ok(context.renderMarkdownSafe('<script>alert(1)</script>').includes('&lt;script&gt;'));
 const technical = 'run_id = `r_0123456789abcdef`\n| 方案 | candidate_id | 流量 |\n| --- | --- | --- |\n| 1 | 41 | 0.8809467696558547 |\n'

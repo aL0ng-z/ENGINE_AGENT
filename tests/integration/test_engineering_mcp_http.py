@@ -106,11 +106,14 @@ async def protocol(base, token):
         args = {
             "pipeline_status": "partial",
             "overall_run_id": "r_0000000000000001",
-            "target": {},
+            "target": {"target_thrust_n": 413.10980797848873},
             "target_bridge": {},
             "component_runs": {},
             "component_statuses": {},
-            "component_performance": {},
+            "component_performance": {"overall": {"Actual_Thrust": 413.10980797848873}},
+            "component_designs": {"compressor": {"candidates": [
+                {"predicted_performance": {"MassOut": 0.8809467696558547}}
+            ]}},
             "solver_policy": {},
         }
         request = {"context_id": context, "request_id": "publish_report", "arguments": args}
@@ -145,6 +148,14 @@ async def protocol(base, token):
         assert json.loads(resource.contents[0].text)["pipeline_status"] == "partial"
         response = await http.get(base + "/artifacts/" + artifact_id)
         assert response.json()["pipeline_status"] == "partial"
+        assert response.json()["target"] == args["target"]
+        assert response.json()["component_designs"] == args["component_designs"]
+        report = next(
+            a for a in result["data"]["artifacts"] if a["name"] == "whole_engine_design_report.md"
+        )
+        markdown = (await http.get(base + "/artifacts/" + report["artifact_id"])).text
+        assert "| 推力 (N) | 413.11 | 413.11 |" in markdown
+        assert "0.88095" in markdown and "0.8809467696558547" not in markdown
         return context, artifact_id
 
 

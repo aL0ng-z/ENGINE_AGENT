@@ -656,7 +656,7 @@ def test_turbine_final_performance_query_uses_restored_cfd_and_compares_target(
     assert "CFD实际性能：" in message
     assert "流量：0.8531" in message
     assert "总压膨胀比：2.012" in message
-    assert "等熵效率：87.1400%" in message
+    assert "等熵效率：87.14%" in message
     assert "流量：-0.0279212 kg/s；相对误差 3.1692%" in message
     assert "总压膨胀比：-0.0657351；相对误差 3.1638%" in message
     assert "等熵效率：-0.9200 个百分点；相对误差 1.0447%" in message
@@ -873,7 +873,7 @@ def test_combustion_requirement_query_separates_boundaries_from_solver_controls(
     )
 
     answer = result["final_result"]
-    assert "燃烧效率：99.0000%" in answer
+    assert "燃烧效率：99%" in answer
     assert "1/5扇区空气质量流量：0.17 kg/s" in answer
     assert "1/5扇区燃料质量流量：0.0032 kg/s" in answer
     assert "操作压力：183559 Pa" in answer
@@ -1989,10 +1989,10 @@ def test_integrated_performance_query_compares_saved_target_without_rerun():
     assert result["target"] == component_state["target"]
     assert result["solver_policy"] == component_state["solver_policy"]
     assert "与本轮原始总体目标的误差" in answer
-    assert "| 总体热力设计点推力 | 425 N | 424.312 N |" in answer
-    assert "| 100%转速弱耦合推力 | 425 N | 412.367 N |" in answer
+    assert "| 总体热力设计点推力 | 425 N | 424.31 N |" in answer
+    assert "| 100%转速弱耦合推力 | 425 N | 412.37 N |" in answer
     assert "| 压气机 CFD 流量 | 0.88 kg/s | 0.88945 kg/s |" in answer
-    assert "2.972%" in answer
+    assert "2.9725%" in answer
     assert "当前可比较的 3 项最终验证结果均满足 3% 误差要求" in answer
     assert "没有重新运行" in answer
 
@@ -2236,7 +2236,7 @@ def test_overall_actual_performance_followup_reuses_previous_result_without_new_
     assert result["last_task"] == "report"
     assert result["run_id"] == "r_00000000000000ab"
     assert "没有重新运行" in result["final_result"]
-    assert "443.892" in result["final_result"]
+    assert "443.89 |" in result["final_result"]
 
 
 def test_overall_best_design_parameter_followup_reads_existing_and_uses_query_plan(
@@ -3119,7 +3119,7 @@ def test_combustion_efficiency_query_reads_saved_performance_without_llm():
 
     assert report["mode"] == "performance"
     assert report["include_performance"] is True
-    assert "燃烧效率：98.2000%" in message
+    assert "燃烧效率：98.2%" in message
 
 
 @pytest.mark.parametrize(
@@ -3722,7 +3722,7 @@ def test_combustion_multi_scheme_parameter_and_performance_tables_are_complete()
     assert report["include_performance"] is True
     assert "| 2 | scheme_02 | 主燃孔 |" in message
     assert "| 方案 | CFD状态 | 全环空气流量 (kg/s) | 总压损失 (%) | 温升 (K) | 燃烧效率 |" in message
-    assert "| 1 | 已有实际结果 | — | 4.2 | 905 | 98.2000% |" in message
+    assert "| 1 | 已有实际结果 | — | 4.2 | 905 | 98.2% |" in message
     assert "| 2 | 尚未仿真 | — | — | — | — |" in message
 
 
@@ -4080,7 +4080,7 @@ def test_combustion_explicit_simulation_can_continue_into_performance_answer(mon
         item["result"] for item in result["_component_intermediate_results"]
     )
     assert "总压损失：4.2%" in intermediate_text
-    assert "燃烧效率：98.2000%" in intermediate_text
+    assert "燃烧效率：98.2%" in intermediate_text
     assert "所有任务已完成" in result["final_result"]
 
 
@@ -4496,7 +4496,7 @@ def test_compressor_evaluation_stage_summary_reports_target_errors_and_source():
     assert "压气机性能评估完成，共复核 1 个方案" in summary
     assert "5.0227%" in summary
     assert "0.6681%" in summary
-    assert "74.8000%" in summary
+    assert "74.8%" in summary
     assert "未达标" in summary
     assert "不满足" in summary
     assert "ViT 代理模型" in summary
@@ -4619,7 +4619,7 @@ def test_compressor_solver_stage_summaries_report_convergence_and_result_scope()
 
     assert "impeller、diff_rad、diff_ax" in cfd_summary
     assert "流量：1.246" in cfd_summary
-    assert "等熵效率：71.0800%" in cfd_summary
+    assert "等熵效率：71.08%" in cfd_summary
     assert "收敛判定：未收敛" in cfd_summary
     assert "最终迭代" not in cfd_summary
     assert "求解结果可用性：可用" in cfd_summary
@@ -4694,7 +4694,7 @@ def test_turbine_design_and_evaluation_stage_summaries_keep_key_results():
     assert "`p66`" in design_summary
     assert "流量：1.09" in design_summary
     assert "流量：1.09" in evaluation_summary
-    assert "等熵效率：86.5000%" in evaluation_summary
+    assert "等熵效率：86.5%" in evaluation_summary
     assert "1200 个节点" in structural_summary
     assert "离心载荷、温度载荷" in structural_summary
     assert "| 等效应力 | 321.5 | 2.1 | solver_raw |" in structural_summary

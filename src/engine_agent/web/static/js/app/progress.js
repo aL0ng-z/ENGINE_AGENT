@@ -52,8 +52,7 @@ function characteristicSpeedCount(data = {}) {
 
 function characteristicSpeedLabel(value) {
     const fraction = characteristicFiniteNumber(value, 1.0);
-    const percent = Number((fraction * 100).toPrecision(12));
-    return `${percent}%`;
+    return `${formatEngineeringNumber(fraction * 100)}%`;
 }
 
 function characteristicDirectionLabel(value) {
@@ -966,7 +965,7 @@ function connectProgressStream(turnId = null, resume = false) {
                             ? `，缓存命中 ${Math.floor(cacheHits)}`
                             : '';
                         updateSimulationStep(
-                            `方案${charScheme} ${speedPct}转速 ${characteristicDirectionLabel(data.direction)}：背压 ${characteristicFiniteNumber(data.pressure, 0)} Pa，${caseSummary}，有效点 ${Math.floor(actualPoints)}${cacheSummary}`,
+                            `方案${charScheme} ${speedPct}转速 ${characteristicDirectionLabel(data.direction)}：背压 ${formatEngineeringNumber(characteristicFiniteNumber(data.pressure, NaN))} Pa，${caseSummary}，有效点 ${Math.floor(actualPoints)}${cacheSummary}`,
                             progressPct
                         );
                     } else if (charEvent === 'speed_complete') {
@@ -1619,7 +1618,7 @@ async function sendMessage() {
             // 判断消息类型
             if (data.requires_user_input) {
                 // 反问用户
-                if (restoredProgressTurnId !== turnId) addMessage('question', data.message);
+                if (restoredProgressTurnId !== turnId) addMessage('question', data.message, {exactNumbers: true});
                 const isEnWait = typeof I18N !== 'undefined' && I18N.currentLang === 'en';
                 statusText.textContent = isEnWait ? '💬 Waiting for your response...' : '💬 等待您的回答...';
                 statusIndicator.className = 'status-indicator waiting';

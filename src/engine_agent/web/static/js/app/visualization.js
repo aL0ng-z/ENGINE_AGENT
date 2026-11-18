@@ -815,25 +815,25 @@ function simulationPerformanceText(value) {
     const component = typeof activeComponentId === 'string' ? activeComponentId : 'compressor';
     if (component === 'combustion') {
         if (performance.combustion_efficiency_fraction !== undefined) {
-            parts.push(`燃烧效率 ${performance.combustion_efficiency_fraction.toFixed(4)}`);
+            parts.push(`燃烧效率 ${formatEngineeringNumber(performance.combustion_efficiency_fraction)}`);
         }
         if (performance.total_pressure_loss_pct !== undefined) {
-            parts.push(`总压损失 ${performance.total_pressure_loss_pct.toFixed(3)}%`);
+            parts.push(`总压损失 ${formatEngineeringNumber(performance.total_pressure_loss_pct)}%`);
         }
         if (performance.temperature_rise_k !== undefined) {
-            parts.push(`温升 ${performance.temperature_rise_k.toFixed(2)} K`);
+            parts.push(`温升 ${formatEngineeringNumber(performance.temperature_rise_k)} K`);
         }
         return parts.join(' · ');
     }
     if (performance.MassOut !== undefined) {
-        parts.push(`流量 ${performance.MassOut.toFixed(4)} kg/s`);
+        parts.push(`流量 ${formatEngineeringNumber(performance.MassOut)} kg/s`);
     }
     if (performance.PressRatio !== undefined) {
         const pressureLabel = component === 'turbine' ? '总压膨胀比' : '总压比';
-        parts.push(`${pressureLabel} ${performance.PressRatio.toFixed(4)}`);
+        parts.push(`${pressureLabel} ${formatEngineeringNumber(performance.PressRatio)}`);
     }
     if (performance.IsEff2 !== undefined) {
-        parts.push(`等熵效率 ${performance.IsEff2.toFixed(4)}`);
+        parts.push(`等熵效率 ${formatEngineeringNumber(performance.IsEff2)}`);
     }
     return parts.join(' · ');
 }

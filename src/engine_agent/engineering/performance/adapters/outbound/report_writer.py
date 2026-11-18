@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any, Mapping
+
+from engine_agent.core.display import display_number
 from engine_agent.core.provenance import result_provenance
 
 from engine_agent.engineering.performance.adapters.inbound.tool_specs import (
@@ -17,12 +18,13 @@ def _markdown_value(value: Any) -> str:
     if isinstance(value, bool):
         return "是" if value else "否"
     if isinstance(value, float):
-        return f"{value:.10g}"
-    if isinstance(value, (dict, list, tuple)):
-        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-    else:
-        text = str(value)
-    return text.replace("|", "\\|").replace("\n", " ")
+        return display_number(value)
+    if isinstance(value, Mapping):
+        pairs = (f"{_markdown_value(key)}={_markdown_value(item)}" for key, item in value.items())
+        return "{" + ", ".join(pairs) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_markdown_value(item) for item in value) + "]"
+    return str(value).replace("|", "\\|").replace("\n", " ")
 
 
 def _markdown_mapping_table(values: Mapping[str, Any]) -> list[str]:
@@ -423,7 +425,8 @@ def _build_whole_engine_design_report(
             "",
             "## 11. 机器可读数据",
             "",
-            "与本报告同时发布的 `whole_engine_summary.json` 保存全部目标、边界、运行编号、设计与性能字段，供后续 Agent 连续对话和程序读取。",
+            "表中常规数值按约 5 位有效数字显示。与报告一同发布的 `whole_engine_summary.json` "
+            "保存原始目标、边界、运行编号、设计参数和性能数值，可用于复算和比较接近的方案。",
             "",
         ]
     )

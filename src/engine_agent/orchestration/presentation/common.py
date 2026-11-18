@@ -9,6 +9,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 from copy import deepcopy
+from engine_agent.core.display import display_number
 from engine_agent.core.provenance import result_provenance
 
 
@@ -25,16 +26,6 @@ def sourced_performance(
     return snapshot
 
 
-def display_number(value: Any, *, precision: int = 6) -> str:
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return "—"
-    if not math.isfinite(number):
-        return "—"
-    return f"{number:.{precision}g}"
-
-
 def display_percent_fraction(value: Any) -> str:
     try:
         number = float(value)
@@ -43,7 +34,7 @@ def display_percent_fraction(value: Any) -> str:
     if not math.isfinite(number):
         return "—"
     percent = number * 100.0 if abs(number) <= 1.0 else number
-    return f"{percent:.4f}%"
+    return f"{display_number(percent)}%"
 
 
 def metrics_lines(performance: Mapping[str, Any] | None) -> list[str]:
@@ -73,12 +64,8 @@ def metrics_lines(performance: Mapping[str, Any] | None) -> list[str]:
         if value is None or label in emitted:
             continue
         emitted.add(label)
-        number = float(value)
-        if label == "等熵效率":
-            percent = number * 100.0 if abs(number) <= 1.0 else number
-            lines.append(f"- {label}：{percent:.4f}%")
-        else:
-            lines.append(f"- {label}：{number:.6g}")
+        rendered = display_percent_fraction(value) if label == "等熵效率" else display_number(value)
+        lines.append(f"- {label}：{rendered}")
     return lines
 
 

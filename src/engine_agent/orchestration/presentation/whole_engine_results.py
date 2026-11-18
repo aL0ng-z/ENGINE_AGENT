@@ -295,7 +295,7 @@ def integrated_target_comparison_lines(
             f"| {label} | {display_number(expected)} {unit} | "
             f"{display_number(actual)} {unit} | "
             f"{display_number(absolute_error)} {unit} | "
-            f"{relative_error * 100:.3f}% | {status} |"
+            f"{display_number(relative_error * 100)}% | {status} |"
         )
 
     largest_label, largest_error, signed_difference = max(evaluated, key=lambda item: item[1])
@@ -311,7 +311,7 @@ def integrated_target_comparison_lines(
                     f"{tolerance * 100:g}% criterion."
                 ),
                 f"- The largest available relative error is {largest_label} at "
-                f"{largest_error * 100:.3f}%.",
+                f"{display_number(largest_error * 100)}%.",
             ]
         )
     else:
@@ -326,7 +326,7 @@ def integrated_target_comparison_lines(
                     else f"- 当前至少一项最终验证结果超过 {tolerance * 100:g}% 误差要求。"
                 ),
                 f"- 当前最大相对误差来自“{largest_label}”："
-                f"{largest_error * 100:.3f}%（实际值{direction}），后续改进应优先围绕该项进行匹配。",
+                f"{display_number(largest_error * 100)}%（实际值{direction}），后续改进应优先围绕该项进行匹配。",
             ]
         )
     return lines

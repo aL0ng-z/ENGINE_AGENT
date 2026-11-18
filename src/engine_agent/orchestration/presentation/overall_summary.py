@@ -399,13 +399,13 @@ def overall_candidate_summary_lines(result: Mapping[str, Any], language: str = "
         performance = performance if isinstance(performance, Mapping) else {}
         relative_error = item.get("thrust_error_relative")
         error_text = (
-            f"{float(relative_error) * 100:.3f}%"
+            f"{display_number(relative_error * 100)}%"
             if isinstance(relative_error, (int, float)) and math.isfinite(float(relative_error))
             else "—"
         )
         flow_error = item.get("compressor_mass_flow_error_relative")
         flow_error_text = (
-            f"{float(flow_error) * 100:.3f}%"
+            f"{display_number(flow_error * 100)}%"
             if isinstance(flow_error, (int, float)) and math.isfinite(float(flow_error))
             else "—"
         )
